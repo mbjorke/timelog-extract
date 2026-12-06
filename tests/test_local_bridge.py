@@ -1,0 +1,209 @@
+"""`gittan serve`: request contracts, guards, billing, and a real round trip on synthetic data."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from core.local_bridge import (
+    BadRequest,
+    BridgeConfig,
+    build_billing,
+    customers_args,
+    host_allowed,
+    make_server,
+    normalise_origin,
+    origin_allowed,
+    projects_args,
+    run_gittan,
+)
+
+# The fictional customers the /demo/friday screens already use.
+KETTU = "display_name: Kettu Logistics Oy\nbilling_model: hourly\nhourly_rate_eur: 95\ngittan_customer_keys:\n  - Kettu Logistics Oy\n"
+SAIMAA = "display_name: Saimaa Studio Oy\nhourly_rate_eur: 85\ngittan_customer_keys:\n  - Saimaa Studio Oy\n"
+PROJECTS = {
+    "projects": [
+        {"name": "kettu-portal", "customer": "Kettu Logistics Oy", "match_terms": ["kettu"]},
+        {"name": "saimaa-site", "customer": "Saimaa Studio Oy", "match_terms": ["saimaa"]},
+        {"name": "internal", "match_terms": ["gittan"]},
+    ]
+}
+
+
+def _home(tmp: str) -> Path:
+    home = Path(tmp)
+    folder = home / "invoice" / "customers"
+    folder.mkdir(parents=True)
+    (folder / "kettu.yaml").write_text(KETTU, encoding="utf-8")
+    (folder / "saimaa.yaml").write_text(SAIMAA, encoding="utf-8")
+    (home / "timelog_projects.json").write_text(json.dumps(PROJECTS), encoding="utf-8")
+    return home
+
+
+class ArgsTests(unittest.TestCase):
+    def test_projects_contract(self):
+        self.assertEqual(projects_args({"action": "show"}), ["projects-show", "--json"])
+        self.assertEqual(
+            projects_args({"action": "set", "project": "kettu-portal", "addTerms": ["kettu.fi"], "nocfoContactId": None, "dryRun": True}),
+            ["projects-set", "--json", "--add-term", "kettu.fi", "--nocfo-contact-id", "none", "--dry-run", "--", "kettu-portal"],
+        )
+        for bad in (
+            {"action": "delete"},
+            {"action": "set", "project": "p"},
+            {"action": "set", "project": "--help", "addTerms": ["x"]},
+            {"action": "set", "project": "p", "addTerms": ["-rf"]},
+            {"action": "set", "project": "p", "nocfoContactId": True},
+            {"action": "set", "project": "p", "nocfoContactId": -3},
+        ):
+            with self.assertRaises(BadRequest, msg=bad):
+                projects_args(bad)
+
+    def test_customers_contract(self):
+        self.assertEqual(
+            customers_args({"action": "set", "slug": "kettu", "hourlyRate": 99.5, "addKeys": ["Kettu  Oy"], "create": False}),
+            ["customers-set", "--json", "--hourly-rate", "99.50", "--add-key", "Kettu  Oy", "--", "kettu"],
+        )
+        self.assertEqual(
+            customers_args({"action": "set", "slug": "new-co", "name": "New  Co", "hourlyRate": 90, "create": True}),
+            ["customers-set", "--json", "--name", "New Co", "--hourly-rate", "90", "--create", "--", "new-co"],
+        )
+        for bad in (
+            {"action": "set", "slug": "../etc", "name": "x"},
+            {"action": "set", "slug": "k", "hourlyRate": 1.234},
+            {"action": "set", "slug": "k", "hourlyRate": True},
+            {"action": "set", "slug": "k", "name": 'Quote "Oy"'},
+            {"action": "set", "slug": "k", "create": True, "hourlyRate": 5},
+            {"action": "set", "slug": "k"},
+        ):
+            with self.assertRaises(BadRequest, msg=bad):
+                customers_args(bad)
+
+
+class GuardTests(unittest.TestCase):
+    def test_origins(self):
+        allowed = frozenset({"https://hive.example"})
+        self.assertTrue(origin_allowed(None, allowed))
+        self.assertTrue(origin_allowed("http://localhost:8080", allowed))
+        self.assertTrue(origin_allowed("http://127.0.0.1:5173", allowed))
+        self.assertTrue(origin_allowed("https://hive.example", allowed))
+        self.assertFalse(origin_allowed("https://evil.example", allowed))
+        self.assertFalse(origin_allowed("http://localhost.evil.example", allowed))
+        self.assertFalse(origin_allowed("null", allowed))
+
+    def test_host_header_blocks_rebinding(self):
+        self.assertTrue(host_allowed("127.0.0.1:8787", 8787))
+        self.assertTrue(host_allowed("localhost:8787", 8787))
+        self.assertFalse(host_allowed("evil.example:8787", 8787))
+        self.assertFalse(host_allowed("127.0.0.1:9999", 8787))
+        self.assertFalse(host_allowed(None, 8787))
+
+    def test_normalise_origin(self):
+        self.assertEqual(normalise_origin("https://Hive.Example/"), "https://hive.example")
+        with self.assertRaises(ValueError):
+            normalise_origin("https://hive.example/app")
+
+
+class BillingTests(unittest.TestCase):
+    def test_same_shape_as_billing_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = _home(tmp)
+            billing = build_billing(home / "timelog_projects.json", home)
+        self.assertEqual(billing["schema_version"], "1")
+        self.assertEqual([(c["slug"], c["hourly_rate_eur"]) for c in billing["customers"]], [("kettu", 95.0), ("saimaa", 85.0)])
+        self.assertEqual(billing["projectToCustomer"], {"kettu-portal": "Kettu Logistics Oy", "saimaa-site": "Saimaa Studio Oy"})
+        self.assertEqual(billing["problems"], [])
+
+
+class ServerTests(unittest.TestCase):
+    """A real server on a free port; the CLI runs for real against a synthetic GITTAN_HOME."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = _home(self.tmp.name)
+        self.env = patch.dict(os.environ, {"GITTAN_HOME": str(self.home)})
+        self.env.start()
+        self.config = BridgeConfig(
+            port=0,
+            projects_config=self.home / "timelog_projects.json",
+            allowed_origins=frozenset({"https://hive.example"}),
+            runner=run_gittan,
+        )
+        self.server = make_server(self.config)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def request(self, method, route, body=None, origin=None, host=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.config.port, timeout=60)
+        headers = {"Host": host or f"127.0.0.1:{self.config.port}"}
+        if origin:
+            headers["Origin"] = origin
+        raw = None
+        if body is not None:
+            raw = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        conn.request(method, f"/__gittan/{route}", body=raw, headers=headers)
+        res = conn.getresponse()
+        data = res.read()
+        conn.close()
+        return res.status, dict(res.getheaders()), (json.loads(data) if data else None)
+
+    def test_health_and_billing(self):
+        status, headers, body = self.request("POST", "health", {}, origin="https://hive.example")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), "https://hive.example")
+        status, _, body = self.request("POST", "billing", {})
+        self.assertEqual(len(body["data"]["customers"]), 2)
+
+    def test_refuses_foreign_origin_and_rebinding(self):
+        status, headers, _ = self.request("POST", "billing", {}, origin="https://evil.example")
+        self.assertEqual(status, 403)
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+        status, _, _ = self.request("POST", "billing", {}, host=f"evil.example:{self.config.port}")
+        self.assertEqual(status, 403)
+        status, _, _ = self.request("GET", "billing")
+        self.assertEqual(status, 405)
+
+    def test_preflight_allows_private_network(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.config.port, timeout=10)
+        conn.request("OPTIONS", "/__gittan/customers", headers={
+            "Host": f"127.0.0.1:{self.config.port}",
+            "Origin": "https://hive.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Private-Network": "true",
+        })
+        res = conn.getresponse()
+        res.read()
+        conn.close()
+        self.assertEqual(res.status, 204)
+        self.assertEqual(res.getheader("Access-Control-Allow-Private-Network"), "true")
+
+    def test_edit_a_rate_through_the_bridge(self):
+        status, _, body = self.request("POST", "customers", {"action": "set", "slug": "kettu", "hourlyRate": 99}, origin="http://localhost:8080")
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"], body)
+        self.assertIn("hourly_rate_eur: 99", (self.home / "invoice" / "customers" / "kettu.yaml").read_text())
+        _, _, body = self.request("POST", "customers", {"action": "show"})
+        self.assertEqual({c["slug"]: c["hourly_rate_eur"] for c in body["data"]["customers"]}, {"kettu": 99.0, "saimaa": 85.0})
+
+    def test_bad_request_runs_nothing(self):
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, "{}")
+        status, _, _ = self.request("POST", "customers", {"action": "set", "slug": "../x", "name": "x"})
+        self.assertEqual(status, 400)
+        self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

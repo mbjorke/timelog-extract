@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Feat: `gittan serve` runs a local bridge for the Gittan web view on
+  127.0.0.1 only (default port 8787). It answers the same `/__gittan/projects`
+  and `/__gittan/customers` requests as the web view's dev server, plus
+  `/__gittan/health` and `/__gittan/billing` (the `billing.json` shape), by
+  running the prompt-free `gittan` commands. Guards: loopback peer, loopback
+  `Host` (DNS rebinding), browser `Origin` must be a page on this machine or one
+  passed with `--allow-origin` / `GITTAN_SERVE_ORIGINS`, POST + JSON only,
+  argv without a shell. Data never leaves the machine.
 - Feat: `gittan customers-show --json` and `gittan customers-set SLUG` read and edit
   the customer files in `<gittan home>/invoice/customers/` without prompts (`--name`,
   `--hourly-rate` or `none`, `--billing-model`, `--add-key`/`--remove-key`, `--create`).

@@ -114,12 +114,14 @@ fi
 conflicted="$(git diff --name-only --diff-filter=U 2>/dev/null)"
 if [ -n "$conflicted" ]; then
   printf '%s\n' "$conflicted" | while IFS= read -r f; do
-    if git checkout -q --theirs -- "$f" 2>/dev/null; then
-      git reset -q -- "$f" 2>/dev/null
+    # Stage 3 is the stashed (local) side. Without it the local edit was a
+    # deletion. Clear the conflict only once the file holds the local result.
+    if git ls-files -u -- "$f" | awk '$3 == 3 { found = 1 } END { exit !found }'; then
+      git checkout -q --theirs -- "$f" 2>/dev/null && git reset -q -- "$f" 2>/dev/null \
+        || log "could not resolve $f to the local version; left in conflict"
     else
-      # No local version: the local edit was a deletion. Keep it deleted.
-      git reset -q -- "$f" 2>/dev/null
-      rm -f -- "$f"
+      rm -f -- "$f" && [ ! -e "$f" ] && git reset -q -- "$f" 2>/dev/null \
+        || log "could not keep the local deletion of $f; left in conflict"
     fi
   done
   log "local edits conflicted with upstream; kept the local version (also in git stash): $(printf '%s' "$conflicted" | tr '\n' ' ')"

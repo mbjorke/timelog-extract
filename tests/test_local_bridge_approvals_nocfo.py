@@ -546,6 +546,218 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(body["data"]["code"], "oplog_error")
         cd.assert_not_called()
 
+    def test_reported_rejects_modifying_or_dismissing_per_issue_day(self):
+        for key, hrs in (("ABC-1", 1.5), ("ABC-2", 2.0)):
+            rt.append_record(
+                rt.ReportedTimeRecord(
+                    date="2026-11-24",
+                    project="kettu-portal",
+                    hours=hrs,
+                    source="session",
+                    state="confirmed",
+                    origin_ref=["2026-11-24T0900", "2026-11-24T1300"],
+                    issue_key=key,
+                ),
+                data_dir=self.home,
+            )
+
+        # Changing the total on a per-issue day must fail cleanly without losing issue keys.
+        status_edit, _, body_edit = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-25",
+                        "approved": True,
+                        "hours": 1.0,
+                        "observedHours": 1.0,
+                        "originRef": ["2026-11-25T1000"],
+                    },
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-24",
+                        "approved": True,
+                        "hours": 2.5,
+                        "observedHours": 3.5,
+                        "originRef": ["2026-11-24T0900"],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(status_edit, 400)
+        self.assertIn("ABC-1", body_edit["error"])
+        self.assertIn("ABC-2", body_edit["error"])
+
+        # Dismissing a per-issue day must also fail cleanly.
+        status_dismiss, _, body_dismiss = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [{"project": "kettu-portal", "day": "2026-11-24", "approved": False}],
+            },
+        )
+        self.assertEqual(status_dismiss, 400)
+        self.assertIn("per-issue approvals", body_dismiss["error"])
+
+        active = rt.query(data_dir=self.home, states=rt.REPORTED_STATES)
+        self.assertEqual({(r.date, r.issue_key, r.hours) for r in active}, {
+            ("2026-11-24", "ABC-1", 1.5),
+            ("2026-11-24", "ABC-2", 2.0),
+        })
+
+    def test_reported_failed_save_preserves_existing_approval(self):
+        status_init, _, body_init = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-24",
+                        "approved": True,
+                        "hours": 2.0,
+                        "observedHours": 3.5,
+                        "originRef": ["2026-11-24T0900"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(status_init, 200)
+        self.assertTrue(body_init["ok"])
+
+        with patch.object(rt.os, "replace", side_effect=OSError("No space left on device")):
+            status_fail, _, body_fail = self.request(
+                "POST",
+                "reported",
+                {
+                    "action": "set",
+                    "items": [
+                        {
+                            "project": "kettu-portal",
+                            "day": "2026-11-24",
+                            "approved": True,
+                            "hours": 3.5,
+                            "observedHours": 3.5,
+                            "originRef": ["2026-11-24T0900", "2026-11-24T1300"],
+                        }
+                    ],
+                },
+            )
+        self.assertEqual(status_fail, 200)
+        self.assertFalse(body_fail["ok"])
+        self.assertIn("No space left on device", body_fail["output"])
+        # Original 2.0h approval stays intact and no leftover temp files remain.
+        self.assertEqual(
+            rt.reported_hours_by_project_day(data_dir=self.home),
+            {("kettu-portal", "2026-11-24"): 2.0},
+        )
+        leftover_tmps = list((self.home / "reported").glob("*.tmp"))
+        self.assertEqual(leftover_tmps, [])
+
+    def test_nocfo_rechecks_oplog_after_lookups_to_block_concurrent_run(self):
+        self._approve_kettu_and_side()
+
+        def contact_while_concurrent_cli_creates(creds, cid):
+            ni.record_op(
+                ni.NocfoOpRow(
+                    marker="gittan:101:2026-11-23:2026-11-29",
+                    business="demo-oy",
+                    invoice_id="888",
+                    contact_id=101,
+                    status="created",
+                    total_hours=3.5,
+                    payload_hash="h",
+                    idempotency_key="cli-key",
+                ),
+                data_dir=self.home,
+            )
+            return CONTACT_OK
+
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", side_effect=contact_while_concurrent_cli_creates), \
+                patch.object(bridge_nocfo, "create_draft_invoice") as cd:
+            status, _, body = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        cd.assert_not_called()
+        self.assertEqual(body["data"]["summary"]["skipped"], 1)
+        self.assertEqual(body["data"]["drafts"][0]["status"], "skipped")
+        self.assertEqual(body["data"]["drafts"][0]["reason"], "already_created")
+        self.assertEqual(body["data"]["drafts"][0]["invoiceId"], "888")
+
+    def test_nocfo_rejection_oplog_write_failure_still_returns_results_and_warning(self):
+        self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-24",
+                        "approved": True,
+                        "hours": 3.5,
+                        "observedHours": 3.5,
+                        "originRef": ["2026-11-24T0900"],
+                    },
+                    {
+                        "project": "saimaa-site",
+                        "day": "2026-11-24",
+                        "approved": True,
+                        "hours": 2.0,
+                        "observedHours": 2.0,
+                        "originRef": ["2026-11-24T1400"],
+                    },
+                ],
+            },
+        )
+        real_record_op = ni.record_op
+
+        def fail_on_rejected(row, *args, **kwargs):
+            if row.status == "rejected":
+                raise OSError("disk full")
+            return real_record_op(row, *args, **kwargs)
+
+        err_412 = nocfo_client.NocfoHttpError(
+            "HTTP 412",
+            412,
+            body={"field_errors": {"receiver.invoicing_city": ["Required"]}},
+        )
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                patch.object(bridge_nocfo, "record_op", side_effect=fail_on_rejected), \
+                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[{"id": 910, "status": "DRAFT"}, err_412]):
+            status, _, body = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["data"]["summary"]["created"], 1)
+        self.assertEqual(body["data"]["summary"]["failed"], 1)
+        by_contact = {d["contactId"]: d for d in body["data"]["drafts"]}
+        self.assertEqual(by_contact[101]["status"], "created")
+        self.assertEqual(by_contact[101]["invoiceId"], "910")
+        self.assertEqual(by_contact[202]["status"], "rejected")
+        self.assertEqual(by_contact[202]["httpStatus"], 412)
+        self.assertEqual(by_contact[202]["fieldErrors"], ["receiver.invoicing_city"])
+        self.assertIn("disk full", by_contact[202]["warning"])
+        # Contact 202 remains pending in the op-log (fail-safe protection retained).
+        blocking = ni.blocking_markers("demo-oy", data_dir=self.home)
+        self.assertEqual(blocking["gittan:202:2026-11-23:2026-11-29"].status, "pending")
+
 
 if __name__ == "__main__":
     unittest.main()

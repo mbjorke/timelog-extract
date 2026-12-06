@@ -22,12 +22,21 @@ import hashlib
 import json
 import logging
 import os
+import threading
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
 
 _LOGGER = logging.getLogger(__name__)
+_OPLOG_THREAD_LOCKS: Dict[str, threading.Lock] = {}
+_OPLOG_THREAD_LOCKS_GUARD = threading.Lock()
 
 OPLOG_FILENAME = "nocfo_oplog.jsonl"
 UNCATEGORIZED = "Uncategorized"
@@ -326,6 +335,33 @@ def blocking_markers(
         elif marker in last_created:
             blocking[marker] = last_created[marker]
     return blocking
+
+
+def _thread_lock_for(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _OPLOG_THREAD_LOCKS_GUARD:
+        lock = _OPLOG_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _OPLOG_THREAD_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def oplog_lock(home: Optional[Path] = None, *, data_dir: Optional[Path] = None) -> Iterator[None]:
+    """Cross-process and cross-thread lock guarding op-log check-and-claim."""
+    lock_path = _resolve_oplog_path(home, data_dir).with_suffix(".lock")
+    tlock = _thread_lock_for(lock_path)
+    with tlock:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def record_op(

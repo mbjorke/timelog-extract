@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.reported_time import (
     REPORTED_STATES,
     ReportedTimeRecord,
-    append_record,
+    append_records,
     latest_by_id,
     load_records,
 )
@@ -200,7 +200,8 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
     dry_run = parse_bool(body, "dryRun", False)
 
     latest = latest_by_id(load_records(data_dir=data_dir))
-    confirmed = edited = dismissed = already = written = 0
+    confirmed = edited = dismissed = already = 0
+    planned: List[ReportedTimeRecord] = []
 
     for item in items:
         active_sessions = [
@@ -211,17 +212,28 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
             and rec.source == "session"
             and rec.state in REPORTED_STATES
         ]
+        issue_keys = sorted({r.issue_key for r in active_sessions if r.issue_key})
+        if issue_keys:
+            if item.approved:
+                assert item.hours is not None
+                existing_sum = round(sum(float(r.hours) for r in active_sessions), 2)
+                if round(existing_sum * 100) == round(item.hours * 100):
+                    already += 1
+                    continue
+            raise BadRequest(
+                f"Cannot modify {item.project} on {item.day} here because it has per-issue approvals "
+                f"({', '.join(issue_keys)}); edit it with `gittan reported review`."
+            )
+
         if not item.approved:
             if not active_sessions:
                 already += 1
                 continue
             for rec in active_sessions:
                 d_rec = _dismissed_copy(rec)
-                if not dry_run:
-                    append_record(d_rec, data_dir=data_dir)
+                planned.append(d_rec)
                 latest[d_rec.id] = d_rec
                 dismissed += 1
-                written += 1
             continue
 
         assert item.hours is not None
@@ -231,12 +243,6 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
         else:
             target_state = "confirmed"
             edited_from = None
-
-        if active_sessions and any(r.issue_key for r in active_sessions):
-            existing_sum = round(sum(float(r.hours) for r in active_sessions), 2)
-            if round(existing_sum * 100) == round(item.hours * 100):
-                already += 1
-                continue
 
         if (
             len(active_sessions) == 1
@@ -261,18 +267,18 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
         for rec in active_sessions:
             if rec.id != new_rec.id:
                 d_rec = _dismissed_copy(rec)
-                if not dry_run:
-                    append_record(d_rec, data_dir=data_dir)
+                planned.append(d_rec)
                 latest[d_rec.id] = d_rec
-                written += 1
-        if not dry_run:
-            append_record(new_rec, data_dir=data_dir)
+        planned.append(new_rec)
         latest[new_rec.id] = new_rec
-        written += 1
         if target_state == "edited":
             edited += 1
         else:
             confirmed += 1
+
+    written = len(planned)
+    if not dry_run and planned:
+        append_records(planned, data_dir=data_dir)
 
     days = sorted(item.day for item in items)
     snapshot = _read_reported_snapshot(data_dir, days[0], days[-1])

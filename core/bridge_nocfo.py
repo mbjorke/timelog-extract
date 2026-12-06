@@ -39,6 +39,7 @@ from core.nocfo_invoice import (
     build_mapping,
     missing_receiver_fields,
     missing_receiver_message,
+    oplog_lock,
     payload_hash,
     placeholder_products,
     record_op,
@@ -461,10 +462,7 @@ def _run_nocfo_create(
 
         body = draft.payload(products, req.payment_days)
         body_hash = payload_hash(body)
-        if prior and prior.status == "pending" and prior.payload_hash == body_hash and prior.idempotency_key:
-            key = prior.idempotency_key
-        else:
-            key = str(uuid.uuid4())
+        key = ""
 
         def make_op(status: str, invoice_id: str = "") -> NocfoOpRow:
             return NocfoOpRow(
@@ -478,8 +476,43 @@ def _run_nocfo_create(
                 idempotency_key=key,
             )
 
+        # Re-read and claim under the shared cross-process lock right before POSTing,
+        # so a concurrent `gittan nocfo-invoice` run cannot slip in during lookups.
         try:
-            record_op(make_op("pending"), data_dir=data_dir)
+            with oplog_lock(data_dir=data_dir):
+                fresh_prior = blocking_markers(creds.business, data_dir=data_dir).get(draft.marker)
+                if fresh_prior and not req.force_new:
+                    reason_code = "pending_attempt" if fresh_prior.status == "pending" else "already_created"
+                    msg = skip_reason(fresh_prior)
+                    entry.update({
+                        "status": "skipped",
+                        "reason": reason_code,
+                        "invoiceId": fresh_prior.invoice_id or None,
+                        "createdAt": fresh_prior.created_at,
+                        "missingFields": [],
+                        "message": msg,
+                    })
+                    lines.append(msg)
+                    skipped += 1
+                    results.append(entry)
+                    continue
+                if (
+                    fresh_prior
+                    and fresh_prior.status == "pending"
+                    and fresh_prior.payload_hash == body_hash
+                    and fresh_prior.idempotency_key
+                ):
+                    key = fresh_prior.idempotency_key
+                else:
+                    key = str(uuid.uuid4())
+                record_op(make_op("pending"), data_dir=data_dir)
+        except NocfoOplogError as exc:
+            msg = str(exc)
+            entry.update({"status": "failed", "reason": "oplog_error", "message": msg})
+            lines.append(msg)
+            failed += 1
+            results.append(entry)
+            continue
         except OSError as exc:
             msg = f"Could not write the local NoCFO op-log ({exc}); nothing was sent."
             entry.update({"status": "failed", "reason": "oplog_write_error", "message": msg})
@@ -493,7 +526,15 @@ def _run_nocfo_create(
         except NocfoHttpError as exc:
             failed += 1
             if exc.definitely_not_created:
-                record_op(make_op("rejected"), data_dir=data_dir)
+                warning = None
+                try:
+                    with oplog_lock(data_dir=data_dir):
+                        record_op(make_op("rejected"), data_dir=data_dir)
+                except OSError as op_exc:
+                    warning = (
+                        f"Warning: could not record rejection in the local op-log ({op_exc}); "
+                        "the attempt stays marked pending until resolved."
+                    )
                 field_errors = exc.field_error_keys()
                 msg = _rejection_message(exc)
                 entry.update({
@@ -502,8 +543,11 @@ def _run_nocfo_create(
                     "httpStatus": exc.status,
                     "fieldErrors": field_errors,
                     "message": msg,
+                    **({"warning": warning} if warning else {}),
                 })
                 lines.append(msg)
+                if warning:
+                    lines.append(warning)
             else:
                 msg = (
                     f"Failed with an unknown outcome: {exc}. A draft may exist in NoCFO; "
@@ -536,7 +580,8 @@ def _run_nocfo_create(
         lines.append(msg)
         warning = None
         try:
-            record_op(make_op("created", invoice_id), data_dir=data_dir)
+            with oplog_lock(data_dir=data_dir):
+                record_op(make_op("created", invoice_id), data_dir=data_dir)
         except OSError as exc:
             warning = (
                 f"Warning: could not record draft {invoice_id} in the local op-log ({exc}); "

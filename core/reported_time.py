@@ -24,14 +24,25 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import tempfile
+import threading
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
 
 from core.config import gittan_data_dir
 
 _LOGGER = logging.getLogger(__name__)
+_REPORTED_THREAD_LOCKS: Dict[str, threading.Lock] = {}
+_REPORTED_THREAD_LOCKS_GUARD = threading.Lock()
 
 VALID_STATES = {"proposed", "confirmed", "edited", "dismissed"}
 VALID_SOURCES = {"calendar", "toggl", "session", "manual"}
@@ -159,6 +170,32 @@ def record_from_dict(data: dict) -> ReportedTimeRecord:
     )
 
 
+def _reported_thread_lock(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _REPORTED_THREAD_LOCKS_GUARD:
+        lock = _REPORTED_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _REPORTED_THREAD_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def _reported_lock(base: Path) -> Iterator[None]:
+    lock_path = base / ".reported.lock"
+    tlock = _reported_thread_lock(lock_path)
+    with tlock:
+        base.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 def append_record(
     record: ReportedTimeRecord,
     home: Optional[Path] = None,
@@ -167,12 +204,60 @@ def append_record(
 ) -> Path:
     """Append one record to its month file; returns the file path written."""
     base = _resolve_reported_dir(home, data_dir)
-    base.mkdir(parents=True, exist_ok=True)
     month = (record.date or "")[:7] or "unknown"
     path = _month_path(base, month)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(record.to_json() + "\n")
+    with _reported_lock(base):
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(record.to_json() + "\n")
+            fh.flush()
     return path
+
+
+def append_records(
+    records: Sequence[ReportedTimeRecord],
+    home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
+) -> List[Path]:
+    """Commit a batch of records atomically per month file.
+
+    For each month touched, writes existing contents plus all new lines to a
+    sibling temporary file, fsyncs, and replaces the month file via
+    ``os.replace``. A write failure leaves the previous month file untouched.
+    """
+    if not records:
+        return []
+    base = _resolve_reported_dir(home, data_dir)
+    by_month: Dict[str, List[ReportedTimeRecord]] = {}
+    for rec in records:
+        month = (rec.date or "")[:7] or "unknown"
+        by_month.setdefault(month, []).append(rec)
+
+    written: List[Path] = []
+    with _reported_lock(base):
+        for month, batch in by_month.items():
+            path = _month_path(base, month)
+            existing = path.read_bytes() if path.is_file() else b""
+            if existing and not existing.endswith(b"\n"):
+                existing += b"\n"
+            addition = "".join(rec.to_json() + "\n" for rec in batch).encode("utf-8")
+            fd, tmp_name = tempfile.mkstemp(dir=base, prefix=f".{month}.", suffix=".tmp")
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(existing)
+                    fh.write(addition)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_path, path)
+            except BaseException:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            written.append(path)
+    return written
 
 
 def load_records(

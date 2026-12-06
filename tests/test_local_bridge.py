@@ -69,6 +69,7 @@ class ArgsTests(unittest.TestCase):
             customers_args({"action": "set", "slug": "kettu", "hourlyRate": 99.5, "addKeys": ["Kettu  Oy"], "create": False}),
             ["customers-set", "--json", "--hourly-rate", "99.50", "--add-key", "Kettu  Oy", "--", "kettu"],
         )
+        self.assertIn("19.99", customers_args({"action": "set", "slug": "k", "hourlyRate": 19.99}))
         self.assertEqual(
             customers_args({"action": "set", "slug": "new-co", "name": "New  Co", "hourlyRate": 90, "create": True}),
             ["customers-set", "--json", "--name", "New Co", "--hourly-rate", "90", "--create", "--", "new-co"],

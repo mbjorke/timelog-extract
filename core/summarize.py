@@ -4,7 +4,9 @@ The web view sends the week's rows (date, project, hours, tag, title) to
 `gittan serve`; this module builds a prompt and pipes it to a command the
 person configured on this machine, for example ``ollama run llama3.2`` (fully
 local) or ``claude -p`` (their own Claude account). The command comes from
-local configuration only, never from the request.
+local configuration only, never from the request. The data stays on the
+machine only if the chosen command runs locally (Ollama); ``claude -p`` sends
+the prompt to the person's own Claude account.
 
 Configuration, first match wins:
 
@@ -65,7 +67,10 @@ class SummarizeError(ValueError):
 def configured_command(data_dir: Optional[Path] = None) -> Optional[list[str]]:
     env = os.environ.get("GITTAN_SUMMARIZE_CMD", "").strip()
     if env:
-        return shlex.split(env)
+        try:
+            return shlex.split(env)
+        except ValueError as exc:
+            raise SummarizeError(f"GITTAN_SUMMARIZE_CMD cannot be read: {exc}") from exc
     path = (data_dir or gittan_data_dir()) / "summarize.json"
     if not path.is_file():
         return None
@@ -75,7 +80,10 @@ def configured_command(data_dir: Optional[Path] = None) -> Optional[list[str]]:
         raise SummarizeError(f"{path.name} is not valid JSON: {exc}") from exc
     command = data.get("command") if isinstance(data, dict) else None
     if isinstance(command, str):
-        command = shlex.split(command)
+        try:
+            command = shlex.split(command)
+        except ValueError as exc:
+            raise SummarizeError(f"{path.name}: command cannot be read: {exc}") from exc
     if not isinstance(command, list) or not command or not all(isinstance(p, str) and p for p in command):
         raise SummarizeError(f'{path.name} needs {{"command": ["program", "arg", ...]}}')
     return command
@@ -91,7 +99,7 @@ def build_prompt(body: dict) -> str:
     if not isinstance(rows, list) or not rows or len(rows) > MAX_ROWS:
         raise SummarizeError(f"rows must be a list of 1-{MAX_ROWS} entries")
     language = body.get("language", "sv")
-    if language not in PROMPTS:
+    if not isinstance(language, str) or language not in PROMPTS:
         raise SummarizeError("language must be sv or en")
     lines = []
     total = 0.0
@@ -128,6 +136,8 @@ def summarize(body: dict, data_dir: Optional[Path] = None) -> dict:
         done = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
     except FileNotFoundError:
         return {"ok": False, "configured": True, "error": f"Command not found: {command[0]}"}
+    except OSError as exc:
+        return {"ok": False, "configured": True, "error": f"Could not run {command[0]}: {exc}"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "configured": True, "error": f"{command[0]} took longer than {TIMEOUT_S} seconds"}
     text = done.stdout.strip()

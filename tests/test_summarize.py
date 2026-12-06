@@ -33,7 +33,7 @@ class PromptTests(unittest.TestCase):
         self.assertIn("floor, not a ceiling", build_prompt({"rows": ROWS, "language": "en"}))
 
     def test_bad_bodies(self):
-        for body in ({}, {"rows": []}, {"rows": [{"hours": 99}]}, {"rows": [{"hours": True}]}, {"rows": ROWS, "language": "fi"}):
+        for body in ({}, {"rows": []}, {"rows": [{"hours": 99}]}, {"rows": [{"hours": True}]}, {"rows": ROWS, "language": "fi"}, {"rows": ROWS, "language": ["sv"]}):
             with self.assertRaises(SummarizeError, msg=body):
                 build_prompt(body)
 
@@ -67,6 +67,11 @@ class CommandTests(unittest.TestCase):
         (self.home / "summarize.json").write_text('{"command": 5}')
         with self.assertRaises(SummarizeError):
             configured_command()
+
+    def test_unreadable_command_is_an_error_not_a_crash(self):
+        with patch.dict(os.environ, {"GITTAN_SUMMARIZE_CMD": "ollama 'run"}):
+            with self.assertRaises(SummarizeError):
+                summarize({"rows": ROWS})
 
     def test_missing_program(self):
         with patch.dict(os.environ, {"GITTAN_SUMMARIZE_CMD": "no-such-ai-program-xyz"}):

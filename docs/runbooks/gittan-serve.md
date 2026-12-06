@@ -30,7 +30,7 @@ Nothing is configured by default. Pick one:
 
 ```bash
 export GITTAN_SUMMARIZE_CMD="ollama run llama3.2"   # fully local
-export GITTAN_SUMMARIZE_CMD="claude -p"             # your own Claude account
+export GITTAN_SUMMARIZE_CMD="claude -p"             # your own Claude account (leaves the machine)
 ```
 
 or write `~/.gittan/summarize.json`:
@@ -43,3 +43,7 @@ Restart `gittan serve` after changing it. The bridge sends the prompt (the
 week's rows: date, project, hours, tag, title) to the command on stdin and
 returns what it prints. The command is read from this machine only; a web page
 cannot choose it.
+
+Privacy depends on the command: with Ollama the rows never leave the machine.
+With `claude -p` (or any other cloud-backed CLI) the prompt goes to that
+service under your own account.

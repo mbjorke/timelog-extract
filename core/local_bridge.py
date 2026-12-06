@@ -29,6 +29,7 @@ import math
 import re
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
@@ -126,7 +127,7 @@ def customers_args(body: dict) -> list[str]:
             rate_args = ["--hourly-rate", "none"]
         elif (
             isinstance(rate, (int, float)) and not isinstance(rate, bool) and math.isfinite(rate)
-            and 0 < rate < 100_000 and round(rate * 100) == rate * 100
+            and 0 < rate < 100_000 and round(rate, 2) == rate
         ):
             rate_args = ["--hourly-rate", f"{rate:g}" if float(rate).is_integer() else f"{rate:.2f}"]
         else:
@@ -236,6 +237,9 @@ class BridgeConfig:
     allowed_origins: frozenset[str] = field(default_factory=frozenset)
     runner: Runner = run_gittan
     data_dir: Optional[Path] = None
+    # Requests run in parallel threads; each edit command reads a whole file and
+    # replaces it, so commands run one at a time to never lose a save.
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
@@ -260,7 +264,8 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         args = builders[route](body)
     except BadRequest as exc:
         return 400, {"error": str(exc)}
-    ok, output = config.runner(args)
+    with config.lock:
+        ok, output = config.runner(args)
     data = None
     if ok:
         try:

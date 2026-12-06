@@ -13,7 +13,8 @@
 - Feat: `/__gittan/summarize` on `gittan serve` writes a week summary with the
   person's own AI command, configured locally only (`GITTAN_SUMMARIZE_CMD`, e.g.
   `ollama run llama3.2` or `claude -p`, or `~/.gittan/summarize.json`). The
-  prompt goes to the command on stdin; nothing is sent anywhere else. See
+  prompt goes to the command on stdin; Gittan sends it nowhere else, but a
+  cloud-backed command (`claude -p`) sends it to that service. See
   `docs/runbooks/gittan-serve.md`.
 - Feat: `gittan customers-show --json` and `gittan customers-set SLUG` read and edit
   the customer files in `<gittan home>/invoice/customers/` without prompts (`--name`,

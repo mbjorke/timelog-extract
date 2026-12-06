@@ -23,6 +23,7 @@ from core.config import (
 from core.doctor_cli_path import add_cli_path_rows
 from core.doctor_collector_rows import add_collector_doctor_rows
 from core.doctor_device_row import add_device_coverage_row
+from core.doctor_nocfo_row import add_nocfo_doctor_rows
 from core.doctor_projects_config_rows import add_projects_config_lint_rows
 from core.doctor_shadow_log_row import add_shadow_log_row
 from core.doctor_source_rows import add_remote_api_doctor_rows, normalize_doctor_tri_state_mode
@@ -85,6 +86,20 @@ def doctor(
             help="Jira sync mode: auto, on, or off (doctor visibility only).",
         ),
     ] = "auto",
+    nocfo: Annotated[
+        str,
+        typer.Option(
+            "--nocfo",
+            help="NoCFO readiness check mode: auto, on, or off (read-only).",
+        ),
+    ] = "auto",
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Skip live remote API checks (offline/no-network mode).",
+        ),
+    ] = False,
 ):
     """
     Check source access and local integration health, then print a diagnostic table.
@@ -95,6 +110,8 @@ def doctor(
         github_user (Optional[str]): GitHub username(s), comma-separated for multiple, used when evaluating public event checks (visibility only).
         toggl_source (str): Toggl source mode: "auto", "on", or "off" (controls visibility of Toggl checks in the diagnostic output).
         jira_sync (str): Jira sync mode: "auto", "on", or "off" (controls visibility of Jira worklog sync checks in the diagnostic output).
+        nocfo (str): NoCFO check mode: "auto", "on", or "off" (read-only API, mapping, product, and receiver readiness).
+        offline (bool): When True, skip live remote API checks such as NoCFO business/product/contact GET lookups.
     """
     from rich import box
     from rich.console import Console
@@ -103,6 +120,7 @@ def doctor(
     console = Console()
     gh_mode = normalize_doctor_tri_state_mode(github_source, "--github-source")
     jira_mode = normalize_doctor_tri_state_mode(jira_sync, "--jira-sync")
+    nocfo_mode = normalize_doctor_tri_state_mode(nocfo, "--nocfo")
     print_command_hero(console, "doctor")
     console.print("")
     home = Path.home()
@@ -386,6 +404,18 @@ def doctor(
             github_user=github_user,
             toggl_source=toggl_source,
             jira_sync=jira_mode,
+            offline=offline,
+        )
+        add_nocfo_doctor_rows(
+            table,
+            nocfo_mode=nocfo_mode,
+            projects_config=projects_cfg,
+            offline=offline,
+            ok_icon=OK_ICON,
+            warn_icon=WARN_ICON,
+            fail_icon=FAIL_ICON,
+            na_icon=NA_ICON,
+            style_muted=STYLE_MUTED,
         )
     console.print(table)
     if codec_blocked:

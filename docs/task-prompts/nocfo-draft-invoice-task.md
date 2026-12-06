@@ -145,9 +145,17 @@ Feature: Receiver precheck for NoCFO drafts
 - Draft creation always runs first and writes `created` to `nocfo_oplog.jsonl` immediately. If PDF generation, upload, live `GET`, or `PATCH` fails afterward, draft creation is never retried; Gittan surfaces a partial-success warning naming the created draft id (and uploaded file id when available).
 - Opt out with `--no-attach-timesheet` (CLI) or `attachTimesheet: false` (`/__gittan/nocfo-invoice`).
 
+### Doctor health check (`gittan doctor --nocfo`)
+
+- Strictly read-only diagnostic rows in `gittan doctor` (`core/doctor_nocfo_row.py`), controlled by `--nocfo auto|on|off` (default `auto`) and `--offline`:
+  - **Unconfigured (`auto`)**: when neither NoCFO env vars nor NoCFO project mappings are present, reports `Not configured (auto)` with zero network calls.
+  - **Credentials & format**: checks `NOCFO_API_TOKEN`, `NOCFO_BUSINESS`, and optional `NOCFO_BASE_URL` presence and syntax (rejects `http://`, embedded URL userinfo, whitespace/`Token ` prefix in token, or URL/slash in business slug). Every output string and structured dict is scrubbed with `redact_credentials()`.
+  - **Live API & business readiness**: `GET /v1/business/{business_slug}/` (`settings.business.retrieve`) checks authentication (401/403/404/unreachable) and OpenAPI `Business` flags (`can_invoice`, `has_business_address`, `billing_lock_reason`, `einvoicing_enabled`, `country`).
+  - **Mappings & products**: validates `nocfo_contact_id` / `nocfo_product_id` in `timelog_projects.json` (catching partial mappings, invalid IDs, and mistyped `nocfo_customer_id`/`product_id`) and reads each mapped product via `GET /v1/invoicing/{business_slug}/product/{product_id}/` (`invoicing_product_retrieve`) to verify `name`, `unit`, `vat_exclusive_amount`/`amount`, `vat_rate`, and `vat_code`.
+  - **Recipient invoice readiness (HTTP 412 precheck)**: reads each mapped contact via `GET /v1/business/{business_slug}/contacts/{contact_id}/` (`invoicing_contact_retrieve`), checking `missing_receiver_fields()` (`invoicing_street`, `invoicing_city`, `invoicing_postal_code`, and `contact_business_id` for `BUSINESS`) plus NoCFO's OpenAPI readiness flags (`is_invoicing_enabled`, `can_be_invoiced`, `can_be_invoiced_via_einvoice`, `can_be_invoiced_via_email`).
+
 ### Later
 
-- `gittan doctor` row for NoCFO token readiness.
 - Read back draft status (accepted / sent / paid) for the effective hourly rate.
 - Partner OAuth instead of a personal token — `do not build yet`.
 
@@ -169,7 +177,7 @@ unchecked, hence `conditional GO`.
 - validation.decision: conditional GO
 - covers: nocfo-invoice
 - related:
-  - `core/nocfo_client.py`, `core/nocfo_invoice.py`, `core/cli_nocfo_invoice.py`
+  - `core/nocfo_client.py`, `core/nocfo_invoice.py`, `core/cli_nocfo_invoice.py`, `core/doctor_nocfo_row.py`
   - mirrors `gittan toggl-sync` ([`toggl-posting-task.md`](toggl-posting-task.md))
   - API source: NoCFO's MIT `nocfo-cli` toolkit on PyPI (v1.10.0)
 - changelog:
@@ -203,3 +211,6 @@ unchecked, hence `conditional GO`.
     token came from env); explicit CLI flags and env vars always take
     precedence, and `NOCFO_BUSINESS` remains required (`nocfo-cli` v1.10.0 does
     not store a business slug).
+  - 2026-12-06: Added read-only NoCFO health check to `gittan doctor` (`--nocfo auto|on|off`,
+    `--offline`) covering credential format/redaction, business access, mapped product VAT/price
+    fields, and contact invoice readiness (`can_be_invoiced` + missing address / HTTP 412 risk).

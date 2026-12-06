@@ -11,6 +11,7 @@ from core.doctor_source_rows import (
     add_gh_cli_doctor_row,
     add_github_doctor_row,
     add_jira_doctor_row,
+    add_remote_api_doctor_rows,
     add_toggl_doctor_row,
 )
 from core.setup_github_env import GhCliAuthStatus
@@ -181,6 +182,38 @@ class AddGhCliDoctorRowTests(unittest.TestCase):
         _, icon, msg = rows[0]
         self.assertEqual(icon, OK_ICON)
         self.assertIn("mbjorke", msg)
+
+    def test_gh_cli_offline_skips_probe(self):
+        table, rows = _make_table()
+        with patch(
+            "core.doctor_source_rows.probe_gh_cli_auth",
+            side_effect=AssertionError("must not invoke gh in offline mode"),
+        ):
+            add_gh_cli_doctor_row(table, offline=True)
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "GitHub CLI (gh)")
+        self.assertEqual(icon, NA_ICON)
+        self.assertIn("--offline", msg)
+
+    def test_remote_api_rows_offline_never_probes_gh_cli(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"GITHUB_USER": "example-user", "GITHUB_TOKEN": ""}, clear=False), patch(
+            "core.doctor_source_rows.probe_gh_cli_auth",
+            side_effect=AssertionError("must not invoke gh in offline mode"),
+        ):
+            add_remote_api_doctor_rows(
+                table,
+                gh_mode="auto",
+                github_user=None,
+                toggl_source="off",
+                jira_sync="off",
+                offline=True,
+            )
+        by_label = {label: (icon, msg) for label, icon, msg in rows}
+        self.assertEqual(by_label["GitHub CLI (gh)"][0], NA_ICON)
+        self.assertIn("--offline", by_label["GitHub CLI (gh)"][1])
+        self.assertEqual(by_label["GitHub Source"][0], OK_ICON)
+        self.assertIn("--offline", by_label["GitHub Source"][1])
 
 
 class AddTogglDoctorRowTests(unittest.TestCase):

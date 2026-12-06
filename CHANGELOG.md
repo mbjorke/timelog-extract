@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `gittan nocfo-invoice` reads the NoCFO receiver before asking and lists
+  every missing invoicing field at once (street, city, postal code, and a
+  business id when the contact is a company). A 412 prints those field names
+  instead of the raw response. `--dry-run` stays offline and says the receiver
+  is not checked.
 - Feat: `gittan reported confirm --item PROJECT@YYYY-MM-DD[=HOURS]` confirms observed
   project-days without prompts, so an app (the Gittan web Tid view) can turn its
   approvals into reported time that `gittan nocfo-invoice` then invoices. Differing

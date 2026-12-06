@@ -9,8 +9,10 @@ import json
 import os
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 from typer.testing import CliRunner
 
@@ -28,6 +30,11 @@ PRODUCT = {
     "vat_exclusive_amount": 95.0, "vat_inclusive_amount": 119.23, "vat_rate": 25.5, "vat_code": 1,
 }
 
+CONTACT = {
+    "id": 101, "type": "PERSON", "name": "Kettu Logistics",
+    "invoicing_street": "Harbor 1", "invoicing_city": "Test City", "invoicing_postal_code": "00100",
+}
+
 PROJECTS = [
     {"name": "Kettu Logistics", "nocfo_contact_id": 101, "nocfo_product_id": 7},
     {"name": "Saimaa Studio", "nocfo_contact_id": "202", "nocfo_product_id": "8"},
@@ -38,6 +45,18 @@ PROJECTS = [
 class BuildDraftsTests(unittest.TestCase):
     def setUp(self):
         self.mapping = ni.build_mapping(PROJECTS)
+
+    def test_receiver_fields_skip_email_and_require_business_id_for_companies(self):
+        person = {"type": "PERSON", "invoicing_street": "Harbor 1", "invoicing_city": "Test City",
+                  "invoicing_postal_code": "00100"}
+        self.assertEqual(ni.missing_receiver_fields(person), [])
+        company = {**person, "type": "BUSINESS", "invoicing_email": "billing@example.test"}
+        self.assertEqual(ni.missing_receiver_fields(company), ["contact_business_id"])
+        empty = {"type": "PERSON", "invoicing_street": "  "}
+        self.assertEqual(
+            ni.missing_receiver_fields(empty),
+            ["invoicing_street", "invoicing_city", "invoicing_postal_code"],
+        )
 
     def test_mapping_needs_contact_and_product(self):
         self.assertEqual(set(self.mapping), {"Kettu Logistics", "Saimaa Studio"})
@@ -120,8 +139,50 @@ class ClientTests(unittest.TestCase):
 
     def test_only_refusing_4xx_counts_as_not_created(self):
         verdict = {code: nocfo_client.NocfoHttpError("x", code).definitely_not_created
-                   for code in (400, 401, 403, 404, 408, 409, 422, 429, 500, 502, 504)}
-        self.assertEqual({c for c, v in verdict.items() if v}, {400, 401, 403, 404, 422, 429})
+                   for code in (400, 401, 403, 404, 408, 409, 412, 422, 429, 500, 502, 504)}
+        self.assertEqual({c for c, v in verdict.items() if v}, {400, 401, 403, 404, 412, 422, 429})
+
+    def test_get_contact_reads_the_business_contact(self):
+        creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
+        with patch.object(nocfo_client, "_request", return_value={"id": 101, "type": "PERSON"}) as req:
+            out = nocfo_client.get_contact(creds, 101)
+        self.assertEqual(out["id"], 101)
+        req.assert_called_once_with(creds, "GET", "/v1/business/demo-oy/contacts/101/")
+
+    def test_long_rejection_keeps_field_keys_past_the_message_cut(self):
+        marker = "LATE_FIELD_MARKER"
+        raw = json.dumps({
+            "message": "A" * 480,
+            "field_errors": {
+                "receiver.invoicing_street": [marker],
+                "receiver.contact_business_id": [marker],
+            },
+        })
+        self.assertGreater(raw.find(marker), nocfo_client._ERROR_DETAIL_LIMIT)
+        http_error = HTTPError(
+            "https://api-prd.nocfo.io/v1/invoicing/demo-oy/invoice/",
+            412, "Precondition Failed", None, BytesIO(raw.encode("utf-8")),
+        )
+        opener = MagicMock()
+        opener.open.side_effect = http_error
+        creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
+        with patch.object(nocfo_client, "build_https_opener", return_value=opener):
+            with self.assertRaises(nocfo_client.NocfoHttpError) as caught:
+                nocfo_client._request(creds, "POST", "/v1/invoicing/demo-oy/invoice/", {"receiver": 1})
+        err = caught.exception
+        self.assertEqual(err.status, 412)
+        self.assertEqual(
+            err.field_error_keys(),
+            ["receiver.invoicing_street", "receiver.contact_business_id"],
+        )
+        self.assertNotIn(marker, str(err))
+
+    def test_field_error_keys_follow_the_response_object(self):
+        err = nocfo_client.NocfoHttpError("HTTP 412", 412, body={
+            "field_errors": {"receiver.invoicing_city": ["required"], "receiver.invoicing_street": ["required"]},
+        })
+        self.assertEqual(err.field_error_keys(), ["receiver.invoicing_city", "receiver.invoicing_street"])
+        self.assertEqual(nocfo_client.NocfoHttpError("HTTP 400", 400).field_error_keys(), [])
 
     def test_client_has_no_accept_or_send_calls(self):
         public = {name for name in dir(nocfo_client) if not name.startswith("_")}
@@ -139,6 +200,7 @@ class CliTests(unittest.TestCase):
             patch.object(ni, "oplog_path", return_value=base / "nocfo_oplog.jsonl"),
             patch.dict(os.environ, {"NOCFO_API_TOKEN": "t", "NOCFO_BUSINESS": "demo-oy"}),
             patch.object(cli_mod, "get_product", return_value=PRODUCT),
+            patch.object(cli_mod, "get_contact", return_value=CONTACT),
         ]
         for p in self.patches:
             p.start()
@@ -171,6 +233,8 @@ class CliTests(unittest.TestCase):
         self.assertIn('"product_count": 3.5', result.output)
         self.assertIn("<from NoCFO product 7>", result.output)
         self.assertIn("nothing was sent", result.output)
+        self.assertIn("receiver is not checked", result.output)
+        cli_mod.get_contact.assert_not_called()
         # proposed (unapproved) time never reaches an invoice
         self.assertNotIn('"receiver": 202', result.output)
 
@@ -263,11 +327,65 @@ class CliTests(unittest.TestCase):
     def test_blocked_draft_does_not_read_its_product(self):
         with patch.object(cli_mod, "create_draft_invoice", return_value={"id": 904}):
             self._run(input="y\n")
-        with patch.object(cli_mod, "get_product", side_effect=RuntimeError("product deleted")) as get:
+        with patch.object(cli_mod, "get_product", side_effect=RuntimeError("product deleted")) as get, \
+                patch.object(cli_mod, "get_contact", side_effect=RuntimeError("contact deleted")) as contact:
             result = self._run(input="y\n")
         self.assertEqual(result.exit_code, 0, msg=result.output)
         get.assert_not_called()
+        contact.assert_not_called()
         self.assertIn("already created", result.output)
+
+    def test_missing_address_is_listed_and_nothing_is_sent(self):
+        incomplete = {"type": "PERSON", "invoicing_street": "", "invoicing_city": None, "invoicing_postal_code": "  "}
+        with patch.object(cli_mod, "get_contact", return_value=incomplete), \
+                patch.object(cli_mod, "create_draft_invoice") as create, \
+                patch.object(cli_mod.typer, "confirm") as confirm:
+            result = self._run()
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        create.assert_not_called()
+        confirm.assert_not_called()
+        for field in ("invoicing_street", "invoicing_city", "invoicing_postal_code"):
+            self.assertIn(field, result.output)
+        self.assertNotIn("contact_business_id", result.output)
+        self.assertIn("Nothing was sent", result.output)
+
+    def test_business_contact_without_business_id_is_named(self):
+        contact = {
+            "type": "BUSINESS",
+            "invoicing_street": "Harbor 1", "invoicing_city": "Test City", "invoicing_postal_code": "00100",
+            "contact_business_id": "", "invoicing_email": "",
+        }
+        with patch.object(cli_mod, "get_contact", return_value=contact), \
+                patch.object(cli_mod, "create_draft_invoice") as create, \
+                patch.object(cli_mod.typer, "confirm") as confirm:
+            result = self._run()
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        create.assert_not_called()
+        confirm.assert_not_called()
+        self.assertIn("contact_business_id", result.output)
+        self.assertIn("Nothing was sent", result.output)
+
+    def test_complete_contact_is_asked_before_anything_is_sent(self):
+        with patch.object(cli_mod, "create_draft_invoice") as create:
+            result = self._run(input="n\n")
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        create.assert_not_called()
+        self.assertIn("Create this invoice as a DRAFT in NoCFO?", result.output)
+        self.assertNotIn("is missing", result.output)
+
+    def test_precondition_failure_lists_field_names(self):
+        body = {"code": "invoice_preconditions_not_met", "field_errors": {
+            "receiver.invoicing_street": ["This field is required."],
+            "receiver.contact_business_id": ["This field is required."],
+        }}
+        rejected = nocfo_client.NocfoHttpError(f"HTTP 412 {json.dumps(body)}", 412, body=body)
+        with patch.object(cli_mod, "create_draft_invoice", side_effect=rejected):
+            result = self._run(input="y\n")
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        self.assertIn("receiver.invoicing_street", result.output)
+        self.assertIn("receiver.contact_business_id", result.output)
+        self.assertNotIn("invoice_preconditions_not_met", result.output)
+        self.assertNotIn("This field is required", result.output)
 
     def test_definite_rejection_allows_retry(self):
         rejected = nocfo_client.NocfoHttpError("HTTP 400 bad row", 400)

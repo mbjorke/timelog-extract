@@ -75,6 +75,23 @@ class ProjectsEditTests(unittest.TestCase):
         self.run_cli("projects-set", "saimaa-site", "--nocfo-contact-id", "none")
         self.assertNotIn("nocfo_contact_id", self.saved("saimaa-site"))
 
+    def test_comma_separated_terms_are_kept(self):
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["projects"].append({"name": "Project  Alpha", "match_terms": "alpha, weekly  meeting", "tracked_urls": "alpha.example"})
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        shown = json.loads(self.run_cli("projects-show", "--json").output)["projects"][2]
+        self.assertEqual((shown["match_terms"], shown["tracked_urls"]), (["alpha", "weekly  meeting"], ["alpha.example"]))
+        result = self.run_cli("projects-set", "project alpha", "--add-term", "beta", "--remove-term", "weekly meeting")
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        self.assertEqual(self.saved("Project  Alpha")["match_terms"], ["alpha", "beta"])
+
+    def test_default_client_follows_when_customer_was_implicit(self):
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["projects"].append({"name": "solo", "default_client": "solo", "match_terms": ["solo"]})
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.run_cli("projects-set", "solo", "--customer", "Solo Oy")
+        self.assertEqual(self.saved("solo")["default_client"], "Solo Oy")
+
     def test_dry_run_writes_nothing(self):
         before = self.path.read_text(encoding="utf-8")
         result = self.run_cli("projects-set", "kettu-portal", "--add-term", "new", "--dry-run", "--json")

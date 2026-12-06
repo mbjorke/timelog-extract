@@ -16,6 +16,7 @@ import typer
 
 from core.cli_app import app
 from core.config import (
+    as_list,
     backup_projects_config_if_exists,
     default_projects_config_option,
     load_projects_config_payload,
@@ -27,7 +28,13 @@ _MAX_TERM = 200
 
 
 def _str_list(value) -> list[str]:
-    return [str(v) for v in value] if isinstance(value, list) else []
+    """Stored list or comma-separated string (both are valid config), as a list."""
+    return as_list(value)
+
+
+def _norm(value) -> str:
+    """Compare names and terms the way matching does: collapsed spaces, any case."""
+    return " ".join(str(value).split()).lower()
 
 
 def _project_view(raw: dict) -> dict:
@@ -95,6 +102,8 @@ def projects_show(
         )
         typer.echo(f"{view['name']}{state} → {view['customer']}{nocfo}")
         typer.echo(f"  terms: {', '.join(view['match_terms']) or '(none)'}")
+        if view["tracked_urls"]:
+            typer.echo(f"  tracked URLs: {', '.join(view['tracked_urls'])}")
 
 
 @app.command("projects-set")
@@ -121,9 +130,9 @@ def projects_set(
         raise typer.BadParameter("nothing to change: pass --customer, --add-term, --remove-term or a NoCFO id")
 
     path, payload = _load(config)
-    wanted = " ".join(project.split()).lower()
+    wanted = _norm(project)
     target = next(
-        (p for p in payload["projects"] if isinstance(p, dict) and str(p.get("name", "")).strip().lower() == wanted),
+        (p for p in payload["projects"] if isinstance(p, dict) and _norm(p.get("name", "")) == wanted),
         None,
     )
     if target is None:
@@ -132,18 +141,17 @@ def projects_set(
 
     edited = dict(target)
     if new_customer:
-        old = str(edited.get("customer", "")).strip()
+        old = str(edited.get("customer", "")).strip() or str(edited.get("name", "")).strip()
         edited["customer"] = new_customer
         # default_client follows customer unless someone set it on purpose.
         if str(edited.get("default_client", "")).strip() in ("", old):
             edited["default_client"] = new_customer
     if adds or removes:
-        current = edited.get("match_terms")
-        terms = [str(t) for t in current] if isinstance(current, list) else []
-        drop = set(removes)
-        kept = [t for t in terms if t.strip().lower() not in drop]
+        terms = _str_list(edited.get("match_terms"))
+        drop = {_norm(t) for t in removes}
+        kept = [t for t in terms if _norm(t) not in drop]
         for term in adds:
-            if term not in {t.strip().lower() for t in kept}:
+            if term not in {_norm(t) for t in kept}:
                 kept.append(term)
         if not kept:
             raise typer.BadParameter("a project needs at least one match term; Gittan would stop finding its time")

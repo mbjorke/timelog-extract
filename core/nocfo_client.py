@@ -163,8 +163,8 @@ def _sanitize_cli_base_url(value: object) -> Optional[str]:
     cleaned = value.strip().rstrip("/")
     if not cleaned or _has_whitespace_or_control(cleaned):
         return None
-    parsed = urlparse(cleaned)
     try:
+        parsed = urlparse(cleaned)
         _ = parsed.port
     except ValueError:
         return None

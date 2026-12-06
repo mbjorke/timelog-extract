@@ -271,7 +271,14 @@ class ClientTests(unittest.TestCase):
             self.assertTrue(loaded.warning, payload)
 
         # 3. Non-HTTPS or malformed base_url is ignored while valid token still loads
-        for bad_url in ("http://api.nocfo.io", "https://user:pass@api.nocfo.io", "https://api.nocfo.io?x=1", 42):
+        for bad_url in (
+            "http://api.nocfo.io",
+            "https://user:pass@api.nocfo.io",
+            "https://api.nocfo.io?x=1",
+            "https://[::1",
+            "https://api.nocfo.io:notaport",
+            42,
+        ):
             self._write_cli_config({"api_token": "valid-tok-1234", "base_url": bad_url}, mode=0o600)
             loaded = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
             self.assertEqual(loaded.api_token, "valid-tok-1234", bad_url)

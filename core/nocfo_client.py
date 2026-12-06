@@ -118,6 +118,14 @@ def resolve_nocfo_credentials(
     return NocfoCredentials(resolved_token, resolved_business, resolved_base)
 
 
+def business_path(business: str) -> str:
+    return f"/v1/business/{quote(business, safe='')}/"
+
+
+def product_path(business: str, product_id: int) -> str:
+    return f"/v1/invoicing/{quote(business, safe='')}/product/{int(product_id)}/"
+
+
 def draft_invoice_path(business: str) -> str:
     return f"/v1/invoicing/{quote(business, safe='')}/invoice/"
 
@@ -170,6 +178,7 @@ def _open_request(
     data: Optional[bytes],
     content_type: str,
     extra_headers: Optional[Dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> Any:
     headers = {
         "Authorization": f"Token {creds.api_token}",
@@ -181,8 +190,9 @@ def _open_request(
     req = Request(f"{creds.base_url}{path}", data=data, method=method, headers=headers)
     opener = build_https_opener("NoCFO")
     safe_path = redact_credentials(path, creds)
+    effective_timeout = _TIMEOUT_SECONDS if timeout is None else timeout
     try:
-        with opener.open(req, timeout=_TIMEOUT_SECONDS) as resp:
+        with opener.open(req, timeout=effective_timeout) as resp:
             raw = resp.read().decode("utf-8") or "null"
     except HTTPError as exc:
         raw = ""
@@ -207,7 +217,13 @@ def _open_request(
     except URLError as exc:
         reason = redact_credentials(str(exc.reason), creds)
         raise RuntimeError(f"NoCFO {method} {safe_path} failed: {reason}") from None
-    return json.loads(raw)
+    except (TimeoutError, OSError) as exc:
+        reason = redact_credentials(str(exc) or type(exc).__name__, creds)
+        raise RuntimeError(f"NoCFO {method} {safe_path} failed: {reason}") from None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"NoCFO {method} {safe_path} returned invalid JSON") from None
 
 
 def _request(
@@ -216,9 +232,10 @@ def _request(
     path: str,
     body: Optional[Dict[str, Any]] = None,
     extra_headers: Optional[Dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> Any:
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    return _open_request(creds, method, path, data, "application/json", extra_headers)
+    return _open_request(creds, method, path, data, "application/json", extra_headers, timeout=timeout)
 
 
 def _request_multipart(
@@ -232,18 +249,28 @@ def _request_multipart(
     return _open_request(creds, "POST", path, data, content_type, extra_headers)
 
 
-def verify_business_access(creds: NocfoCredentials) -> Dict[str, Any]:
-    """Read the business record; raises if the token cannot see this business."""
-    parsed = _request(creds, "GET", f"/v1/business/{quote(creds.business, safe='')}/")
+def verify_business_access(
+    creds: NocfoCredentials,
+    *,
+    timeout: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Read the business record (read-only); raises if the token cannot see this business."""
+    path = business_path(creds.business)
+    parsed = _request(creds, "GET", path) if timeout is None else _request(creds, "GET", path, timeout=timeout)
     if not isinstance(parsed, dict):
         raise RuntimeError("NoCFO returned an unexpected response for the business lookup")
     return parsed
 
 
-def get_product(creds: NocfoCredentials, product_id: int) -> Dict[str, Any]:
+def get_product(
+    creds: NocfoCredentials,
+    product_id: int,
+    *,
+    timeout: Optional[float] = None,
+) -> Dict[str, Any]:
     """Read one invoicing product (name, unit, price, VAT) — read-only."""
-    path = f"/v1/invoicing/{quote(creds.business, safe='')}/product/{int(product_id)}/"
-    parsed = _request(creds, "GET", path)
+    path = product_path(creds.business, product_id)
+    parsed = _request(creds, "GET", path) if timeout is None else _request(creds, "GET", path, timeout=timeout)
     if not isinstance(parsed, dict):
         raise RuntimeError(f"NoCFO returned an unexpected response for product {product_id}")
     return parsed
@@ -253,12 +280,18 @@ def contact_path(business: str, contact_id: int) -> str:
     return f"/v1/business/{quote(business, safe='')}/contacts/{int(contact_id)}/"
 
 
-def get_contact(creds: NocfoCredentials, contact_id: int) -> Dict[str, Any]:
+def get_contact(
+    creds: NocfoCredentials,
+    contact_id: int,
+    *,
+    timeout: Optional[float] = None,
+) -> Dict[str, Any]:
     """Read one contact (invoicing address and type) — read-only.
 
     ``GET /v1/business/{business}/contacts/{id}/`` (NoCFO Contact - Retrieve).
     """
-    parsed = _request(creds, "GET", contact_path(creds.business, contact_id))
+    path = contact_path(creds.business, contact_id)
+    parsed = _request(creds, "GET", path) if timeout is None else _request(creds, "GET", path, timeout=timeout)
     if not isinstance(parsed, dict):
         raise RuntimeError(f"NoCFO returned an unexpected response for contact {contact_id}")
     return parsed

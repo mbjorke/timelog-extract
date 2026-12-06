@@ -9,8 +9,9 @@ Only confirmed/edited records are later pushed (Toggl/Jira) or billed.
 
 from __future__ import annotations
 
+import math
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -18,6 +19,7 @@ import typer
 
 # Jira project keys can include underscores (e.g. OPS_TEAM-123) on some instances.
 _ISSUE_KEY_RE = re.compile(r"[A-Z][A-Z0-9_]+-\d+")
+_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 from core.cli_app import app
 from core.cli_options import TimelogRunOptions
@@ -157,6 +159,97 @@ def reported_review(
     )
 
 
+def parse_confirm_item(raw: str) -> tuple[str, str, Optional[float]]:
+    """``PROJECT@YYYY-MM-DD`` or ``PROJECT@YYYY-MM-DD=HOURS`` → (project, day, hours).
+
+    Split from the right so a project name may itself contain ``@`` or ``=``.
+    """
+    head, sep, hours_text = raw.rpartition("=")
+    has_hours = bool(sep) and "@" in head and bool(_DAY_RE.fullmatch(head.rpartition("@")[2]))
+    target = head if has_hours else raw
+    project, at, day = target.rpartition("@")
+    if not at or not project.strip() or not _DAY_RE.fullmatch(day):
+        raise typer.BadParameter(f"--item must look like PROJECT@YYYY-MM-DD[=HOURS], got {raw!r}")
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise typer.BadParameter(f"{day!r} in {raw!r} is not a calendar date")
+    hours: Optional[float] = None
+    if has_hours:
+        try:
+            hours = float(hours_text)
+        except ValueError:
+            raise typer.BadParameter(f"hours in {raw!r} must be a number")
+        if not math.isfinite(hours) or hours <= 0:
+            raise typer.BadParameter(f"hours in {raw!r} must be a finite number greater than 0")
+    return project.strip(), day, hours
+
+
+@reported_app.command("confirm")
+def reported_confirm(
+    item: Annotated[list[str], typer.Option("--item", help="PROJECT@YYYY-MM-DD[=HOURS]; repeat for each project-day to confirm.")],
+    projects_config: Annotated[str, typer.Option(help="JSON config file")] = default_projects_config_option(),
+    dry_run: Annotated[bool, typer.Option(help="Preview; write nothing.")] = False,
+):
+    """Confirm observed project-days without prompts (for apps such as the Gittan web view).
+
+    Each item must match time Gittan observed for that project and day. With
+    ``=HOURS`` the record is stored as *edited* when the hours differ from what was
+    observed (the observed figure is kept in ``edited_from_hours``). Items with no
+    observed time are refused rather than invented: use `reported add` for manual time.
+    """
+    wanted = [parse_confirm_item(raw) for raw in item]
+    days = sorted(day for _, day, _ in wanted)
+    report = _run_report(
+        date_from=days[0], date_to=days[-1],
+        today=False, yesterday=False, last_week=False, last_month=False,
+        projects_config=projects_config,
+    )
+    proposals = build_reported_proposals(report)
+
+    confirmed = edited = already = missing = 0
+    planned: set[tuple[str, str]] = set()  # project-days handled in this run (dry-run writes nothing)
+    for project, day, hours in wanted:
+        matches = [p for p in proposals if p.project == project and p.date == day]
+        if not matches:
+            missing += 1
+            typer.echo(f"{day}  {project}  no observed time: not confirmed")
+            continue
+        observed = round(sum(p.hours for p in matches), 2)
+        if (project, day) in planned or _day_already_reported(matches[0]):
+            # Whole-day confirm: any earlier confirmed/edited record for this
+            # project-day (e.g. per-issue records from `reported review --git-repo`)
+            # means the day is settled. Writing again would count the hours twice.
+            already += len(matches)
+            typer.echo(f"{day}  {project}  already reported")
+            continue
+        planned.add((project, day))
+        for index, rec in enumerate(matches):
+            if _already_reported(rec):
+                already += 1
+                typer.echo(f"{day}  {project}  already reported")
+                continue
+            # A wanted total that differs is applied to the first proposal of the
+            # project-day; any siblings (per-issue splits) keep their own hours.
+            if hours is not None and index == 0 and round(hours * 100) != round(observed * 100):
+                new_hours = round(rec.hours + (hours - observed), 2)
+                if new_hours <= 0:
+                    raise typer.BadParameter(f"{project}@{day}: {hours} h leaves no time for this record")
+                out = _with(rec, state="edited", hours=new_hours, edited_from_hours=rec.hours)
+                edited += 1
+            else:
+                out = _with(rec, state="confirmed")
+                confirmed += 1
+            if not dry_run:
+                append_record(out)
+            typer.echo(f"{day}  {project}  {out.hours:.2f}h  {out.state}")
+
+    verb = "Would confirm" if dry_run else "Reported confirm"
+    typer.echo(f"{verb}: confirmed={confirmed}, edited={edited}, already={already}, missing={missing}")
+    if missing:
+        raise typer.Exit(code=2)
+
+
 def _already_reported(rec: ReportedTimeRecord) -> bool:
     """True if this exact (project, day, issue_key) is already confirmed/edited.
 
@@ -165,6 +258,14 @@ def _already_reported(rec: ReportedTimeRecord) -> bool:
     """
     return any(
         current.source == rec.source and current.issue_key == rec.issue_key
+        for current in query(project=rec.project, date=rec.date, states=REPORTED_STATES)
+    )
+
+
+def _day_already_reported(rec: ReportedTimeRecord) -> bool:
+    """True if any record of this source is confirmed/edited for the project-day, whatever its issue_key."""
+    return any(
+        current.source == rec.source
         for current in query(project=rec.project, date=rec.date, states=REPORTED_STATES)
     )
 

@@ -1,0 +1,426 @@
+"""Local HTTP bridge for the Gittan web view (`gittan serve`).
+
+The web view (gittan-hive) can be opened from anywhere, but the data it edits
+stays on this machine: hours, project rules, customers and keys never leave it.
+This bridge listens on 127.0.0.1 only and answers the same ``/__gittan/*``
+requests the web view's dev server used to answer, by running the same
+prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``),
+and ``/__gittan/summarize`` runs the person's own configured AI command
+(``core/summarize.py``).
+
+Guards, in order:
+
+- **Loopback only.** The socket binds 127.0.0.1; a peer that is not loopback is
+  refused anyway.
+- **Host header** must name this bridge on a loopback name, so a hostile
+  page cannot reach it through DNS rebinding.
+- **Origin.** A browser request must come from a loopback page or from an
+  origin passed with ``--allow-origin``. Any other web page gets 403 and no
+  CORS headers, so the browser hides the answer from it as well.
+- **POST for reads too**, JSON body only, so no plain link or form can read data.
+- **argv, no shell**; values come after ``--`` or after their flag, and a value
+  starting with ``-`` is refused.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
+from pathlib import Path
+from typing import Callable, Optional
+from urllib.parse import urlsplit
+
+from core.config import load_projects_config_payload
+from core.customer_files import load_customers
+
+ROUTE_PREFIX = "/__gittan/"
+MAX_BODY = 200_000  # a week of rows for /summarize; edits are far smaller
+MAX_ITEMS = 50
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
+
+
+class BadRequest(ValueError):
+    """The request body is not one this bridge accepts."""
+
+
+# --- request parsing: the same contracts as briox-buddy's dev bridges ---------
+
+
+def _text(value: object, *, quotes_ok: bool = True, exact: bool = False) -> str:
+    """One value. ``exact`` keeps inner spaces (customer keys must match a project value)."""
+    if not isinstance(value, str) or re.search(r"[\0\r\n\t]", value):
+        raise BadRequest("text value expected")
+    if not quotes_ok and re.search(r"[\"\\]", value):
+        raise BadRequest("quotes and backslashes are not allowed here")
+    text = value.strip() if exact else " ".join(value.split())
+    if not text or len(text) > 200 or text.startswith("-"):
+        raise BadRequest("text must be 1-200 characters and not start with '-'")
+    return text
+
+
+def _texts(value: object, *, quotes_ok: bool = True, exact: bool = False) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_ITEMS:
+        raise BadRequest(f"a list of at most {MAX_ITEMS} values expected")
+    return [_text(v, quotes_ok=quotes_ok, exact=exact) for v in value]
+
+
+def _id_arg(body: dict, key: str, flag: str) -> list[str]:
+    if key not in body:
+        return []
+    value = body[key]
+    if value is None:
+        return [flag, "none"]
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 2**53:
+        raise BadRequest(f"{key} must be a positive whole number or null")
+    return [flag, str(value)]
+
+
+def projects_args(body: dict) -> list[str]:
+    action = body.get("action")
+    if action == "show":
+        return ["projects-show", "--json"]
+    if action != "set":
+        raise BadRequest("action must be show or set")
+    project = _text(body.get("project"))
+    add, remove = _texts(body.get("addTerms")), _texts(body.get("removeTerms"))
+    ids = _id_arg(body, "nocfoContactId", "--nocfo-contact-id") + _id_arg(body, "nocfoProductId", "--nocfo-product-id")
+    if not add and not remove and not ids:
+        raise BadRequest("nothing to change")
+    return [
+        "projects-set",
+        "--json",
+        *[a for t in add for a in ("--add-term", t)],
+        *[a for t in remove for a in ("--remove-term", t)],
+        *ids,
+        *(["--dry-run"] if body.get("dryRun") is True else []),
+        "--",
+        project,
+    ]
+
+
+def customers_args(body: dict) -> list[str]:
+    action = body.get("action")
+    if action == "show":
+        return ["customers-show", "--json"]
+    if action != "set":
+        raise BadRequest("action must be show or set")
+    slug = body.get("slug")
+    if not isinstance(slug, str) or not SLUG.fullmatch(slug):
+        raise BadRequest("slug must be lower-case letters, digits and '-'")
+    name = _text(body["name"], quotes_ok=False) if "name" in body else None
+    add = _texts(body.get("addKeys"), quotes_ok=False, exact=True)
+    remove = _texts(body.get("removeKeys"), quotes_ok=False, exact=True)
+    rate_args: list[str] = []
+    if "hourlyRate" in body:
+        rate = body["hourlyRate"]
+        if rate is None:
+            rate_args = ["--hourly-rate", "none"]
+        elif (
+            isinstance(rate, (int, float)) and not isinstance(rate, bool) and math.isfinite(rate)
+            and 0 < rate < 100_000 and round(rate, 2) == rate
+        ):
+            rate_args = ["--hourly-rate", f"{rate:g}" if float(rate).is_integer() else f"{rate:.2f}"]
+        else:
+            raise BadRequest("hourlyRate must be a number above 0 with at most 2 decimals, or null")
+    create = body.get("create") is True
+    if create and not name:
+        raise BadRequest("a new customer needs a name")
+    if name is None and not rate_args and not add and not remove:
+        raise BadRequest("nothing to change")
+    return [
+        "customers-set",
+        "--json",
+        *(["--name", name] if name is not None else []),
+        *rate_args,
+        *[a for k in add for a in ("--add-key", k)],
+        *[a for k in remove for a in ("--remove-key", k)],
+        *(["--create"] if create else []),
+        *(["--dry-run"] if body.get("dryRun") is True else []),
+        "--",
+        slug,
+    ]
+
+
+# --- billing: what briox-buddy's dev/build-billing.mjs wrote to billing.json ---
+
+
+def build_billing(projects_config: Path, data_dir: Optional[Path] = None) -> dict:
+    customers, problems = load_customers(data_dir)
+    project_to_customer: dict[str, str] = {}
+    try:
+        payload = load_projects_config_payload(projects_config)
+    except (OSError, ValueError) as exc:
+        payload = {"projects": []}
+        problems.append(f"{projects_config.name}: {exc}")
+    for profile in payload.get("projects", []):
+        if not isinstance(profile, dict):
+            continue
+        customer = str(profile.get("customer") or "").strip()
+        if not customer:
+            continue
+        for key in (profile.get("name"), profile.get("project_id"), profile.get("canonical_project")):
+            if key:
+                project_to_customer[str(key)] = customer
+    return {
+        "schema_version": "1",
+        "customers": [c.as_dict() for c in customers],
+        "projectToCustomer": project_to_customer,
+        "problems": problems,
+    }
+
+
+# --- policy --------------------------------------------------------------------
+
+
+def _is_loopback_host(host: str) -> bool:
+    host = host.strip("[]")
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def origin_allowed(origin: Optional[str], allowed: frozenset[str]) -> bool:
+    """No Origin (curl, scripts on this machine), a loopback page, or an origin the operator allowed."""
+    if origin is None:
+        return True
+    if origin in allowed:
+        return True
+    parts = urlsplit(origin)
+    return parts.scheme in ("http", "https") and bool(parts.hostname) and _is_loopback_host(parts.hostname or "")
+
+
+_ORIGIN_SHAPE = re.compile(r"https?://[A-Za-z0-9.-]+(?::\d{1,5})?|https?://\[::1\](?::\d{1,5})?")
+
+
+_LOOPBACK_HOSTS = {"localhost": "localhost", "127.0.0.1": "127.0.0.1", "::1": "[::1]"}
+
+
+def _loopback_header_host(hostname: str) -> Optional[str]:
+    """A loopback host spelled for the CORS header, or None.
+
+    Named spellings come from a fixed table; any other IPv4 loopback address
+    (127.0.0.0/8, e.g. 127.0.0.2) is rebuilt from its four integer octets.
+    """
+    if hostname in _LOOPBACK_HOSTS:
+        return _LOOPBACK_HOSTS[hostname]
+    try:
+        addr = ip_address(hostname)
+    except ValueError:
+        return None
+    if addr.version != 4 or not addr.is_loopback:
+        return None
+    return ".".join(str(int(octet)) for octet in addr.packed)
+
+
+def cors_origin(origin: Optional[str], allowed: frozenset[str]) -> Optional[str]:
+    """The value for Access-Control-Allow-Origin, or None.
+
+    Never the request's own text: an allowed origin is answered with the copy
+    the operator configured, and a loopback origin is rebuilt from fixed parts
+    (scheme, a known loopback host or integer octets, an integer port). Nothing from the request
+    can reach the header, so it cannot split it.
+    """
+    if not origin:
+        return None
+    configured = {o: o for o in allowed}
+    if origin.lower() in configured:
+        return configured[origin.lower()]
+    if not _ORIGIN_SHAPE.fullmatch(origin):
+        return None
+    parts = urlsplit(origin)
+    host = _loopback_header_host(parts.hostname or "")
+    if host is None:
+        return None
+    scheme = "https" if parts.scheme == "https" else "http"
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    return f"{scheme}://{host}" + (f":{int(port)}" if port is not None else "")
+
+
+def host_allowed(host: Optional[str], port: int) -> bool:
+    return host in {f"{name}:{port}" for name in LOOPBACK_NAMES}
+
+
+def normalise_origin(raw: str) -> str:
+    parts = urlsplit(raw.strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") or parts.query:
+        raise ValueError(f"not an origin (scheme://host[:port]): {raw}")
+    return f"{parts.scheme}://{parts.netloc}".lower()
+
+
+# --- running the CLI -------------------------------------------------------------
+
+Runner = Callable[[list[str]], tuple[bool, str]]
+
+
+def run_gittan(args: list[str]) -> tuple[bool, str]:
+    """This same Gittan, in a child process, so each request is one plain CLI run."""
+    cmd = [sys.executable, "-c", "import timelog_extract; timelog_extract.main()", *args]
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        return False, "gittan took longer than 60 seconds"
+    if done.returncode != 0:
+        return False, f"{done.stdout}\n{done.stderr}".strip()
+    return True, done.stdout.strip()
+
+
+@dataclass
+class BridgeConfig:
+    port: int
+    projects_config: Path
+    allowed_origins: frozenset[str] = field(default_factory=frozenset)
+    runner: Runner = run_gittan
+    data_dir: Optional[Path] = None
+    # Requests run in parallel threads; each edit command reads a whole file and
+    # replaces it, so commands run one at a time to never lose a save.
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
+    """(status, JSON answer) for one request. Pure apart from the runner and file reads."""
+    if route == "health":
+        from core.cli_options import package_version
+
+        return 200, {"ok": True, "gittan": package_version()}
+    if route == "billing":
+        return 200, {"ok": True, "data": build_billing(config.projects_config, config.data_dir)}
+    if route == "summarize":
+        from core.summarize import SummarizeError, summarize
+
+        try:
+            return 200, summarize(body, config.data_dir)
+        except SummarizeError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+    builders = {"projects": projects_args, "customers": customers_args}
+    if route not in builders:
+        return 404, {"error": "unknown route"}
+    try:
+        args = builders[route](body)
+        # The child edits the same projects file this bridge was started with.
+        flag = "--config" if route == "projects" else "--projects-config"
+        args = [args[0], flag, str(config.projects_config), *args[1:]]
+    except BadRequest as exc:
+        return 400, {"error": str(exc)}
+    with config.lock:
+        ok, output = config.runner(args)
+    data = None
+    if ok:
+        try:
+            data = json.loads(output)
+        except ValueError:
+            data = None
+    good = ok and data is not None
+    return 200, {"ok": good, "data": data, "output": "" if good else output}
+
+
+def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "gittan-serve"
+        sys_version = ""
+
+        def log_message(self, fmt: str, *args) -> None:  # one line per request, no bodies
+            sys.stderr.write(f"gittan serve: {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
+
+        def _cors(self) -> None:
+            origin = cors_origin(self.headers.get("Origin"), config.allowed_origins)
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+
+        def _send(self, status: int, payload: dict, *, cors: bool = True) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            if cors:
+                self._cors()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _guard(self) -> bool:
+            peer = self.client_address[0]
+            if not _is_loopback_host(peer):
+                self._send(403, {"error": "loopback only"}, cors=False)
+                return False
+            if not host_allowed(self.headers.get("Host"), config.port):
+                self._send(403, {"error": "unexpected Host header"}, cors=False)
+                return False
+            if not origin_allowed(self.headers.get("Origin"), config.allowed_origins):
+                self._send(403, {"error": "this page's origin is not allowed; start gittan serve with --allow-origin"}, cors=False)
+                return False
+            return True
+
+        def _route(self) -> Optional[str]:
+            path = urlsplit(self.path).path
+            return path[len(ROUTE_PREFIX):] if path.startswith(ROUTE_PREFIX) else None
+
+        def do_OPTIONS(self) -> None:  # noqa: N802 (http.server naming)
+            if not self._guard():
+                return
+            self.send_response(204)
+            self._cors()
+            self.send_header("Access-Control-Allow-Methods", "POST")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
+            # Chrome's Private Network Access: a public page may call this loopback bridge.
+            if self.headers.get("Access-Control-Request-Private-Network") == "true":
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.end_headers()
+
+        def do_GET(self) -> None:  # noqa: N802
+            if not self._guard():
+                return
+            self._send(405, {"error": "use POST with a JSON body"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._guard():
+                return
+            route = self._route()
+            if route is None:
+                self._send(404, {"error": "unknown route"})
+                return
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                self._send(415, {"error": "Content-Type must be application/json"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 <= length <= MAX_BODY:
+                self._send(413, {"error": "body too large"})
+                return
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                self._send(400, {"error": "body is not JSON"})
+                return
+            if not isinstance(body, dict):
+                self._send(400, {"error": "body must be a JSON object"})
+                return
+            status, payload = handle(route, body, config)
+            self._send(status, payload)
+
+    return Handler
+
+
+def make_server(config: BridgeConfig) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", config.port), make_handler(config))
+    config.port = server.server_address[1]
+    return server

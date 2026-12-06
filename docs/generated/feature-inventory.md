@@ -8,7 +8,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 35 |
+| Commands | 36 |
 | Command groups | 2 |
 | Collectors | 22 |
 | Per-project config fields | 18 |
@@ -39,6 +39,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | — | `report` | Build detailed local evidence reports for a selected timeframe. | (no spec) |
 | — | `review` | Map URL hosts to projects (default). Use --gaps for report-gap attribution, --uncategorized for legacy log-cluster cleanup. | (no spec) |
 | — | `search` | Search timeline quickly with all events shown (shares report execution path). | (no spec) |
+| — | `serve` | Serve ~/.gittan to the Gittan web view on 127.0.0.1 only. Ctrl-C stops it. | (no spec) |
 | — | `setup` | Run one-click onboarding: setup, top project/customer seeds, doctor, and a first smoke report. | (no spec) |
 | — | `setup-global-timelog` | Interactive guide to configure machine-wide TIMELOG automation. | (no spec) |
 | — | `sources` | Analyze which data sources are contributing the most to your reports. | (no spec) |

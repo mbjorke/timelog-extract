@@ -105,6 +105,8 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(cors_origin("https://evil.example", allowed))
         self.assertIsNone(cors_origin("http://localhost:8080\r\nSet-Cookie: x=1", allowed))
         self.assertIsNone(cors_origin(None, allowed))
+        self.assertEqual(cors_origin("http://127.0.0.2:5173", allowed), "http://127.0.0.2:5173")
+        self.assertIsNone(cors_origin("http://128.0.0.1:5173", allowed))
         v6 = frozenset({normalise_origin("https://[2001:db8::10]")})
         self.assertEqual(cors_origin("https://[2001:db8::10]", v6), "https://[2001:db8::10]")
 

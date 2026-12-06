@@ -208,12 +208,29 @@ _ORIGIN_SHAPE = re.compile(r"https?://[A-Za-z0-9.-]+(?::\d{1,5})?|https?://\[::1
 _LOOPBACK_HOSTS = {"localhost": "localhost", "127.0.0.1": "127.0.0.1", "::1": "[::1]"}
 
 
+def _loopback_header_host(hostname: str) -> Optional[str]:
+    """A loopback host spelled for the CORS header, or None.
+
+    Named spellings come from a fixed table; any other IPv4 loopback address
+    (127.0.0.0/8, e.g. 127.0.0.2) is rebuilt from its four integer octets.
+    """
+    if hostname in _LOOPBACK_HOSTS:
+        return _LOOPBACK_HOSTS[hostname]
+    try:
+        addr = ip_address(hostname)
+    except ValueError:
+        return None
+    if addr.version != 4 or not addr.is_loopback:
+        return None
+    return ".".join(str(int(octet)) for octet in addr.packed)
+
+
 def cors_origin(origin: Optional[str], allowed: frozenset[str]) -> Optional[str]:
     """The value for Access-Control-Allow-Origin, or None.
 
     Never the request's own text: an allowed origin is answered with the copy
     the operator configured, and a loopback origin is rebuilt from fixed parts
-    (scheme, a known loopback host, an integer port). Nothing from the request
+    (scheme, a known loopback host or integer octets, an integer port). Nothing from the request
     can reach the header, so it cannot split it.
     """
     if not origin:
@@ -224,7 +241,7 @@ def cors_origin(origin: Optional[str], allowed: frozenset[str]) -> Optional[str]
     if not _ORIGIN_SHAPE.fullmatch(origin):
         return None
     parts = urlsplit(origin)
-    host = _LOOPBACK_HOSTS.get(parts.hostname or "")
+    host = _loopback_header_host(parts.hostname or "")
     if host is None:
         return None
     scheme = "https" if parts.scheme == "https" else "http"

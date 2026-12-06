@@ -75,6 +75,32 @@ class CustomerFileTests(unittest.TestCase):
         self.assertEqual(parse_customer("t", after).display_name, "Team #1 Oy")
 
 
+class ReviewFindingTests(unittest.TestCase):
+    """Greptile findings on #594."""
+
+    def test_refuses_block_and_continued_scalars(self):
+        for text in ("display_name: |\n  Old Name\n", "display_name: >\n  Old\n", "display_name: Old\n  Name\n"):
+            with self.assertRaises(CustomerFileError, msg=text):
+                apply_change(text, CustomerChange(display_name="New"))
+
+    def test_list_reads_and_edits_across_comments_and_blank_lines(self):
+        text = "gittan_customer_keys: # billing aliases\n  - alpha # primary\n  # older names\n\n  - beta\nother: x\n"
+        self.assertEqual(parse_customer("c", text).customer_keys, ["alpha", "beta"])
+        after = apply_change(text, CustomerChange(remove_keys=["beta"], add_keys=["gamma"]))
+        self.assertEqual(after, "gittan_customer_keys: # billing aliases\n  - alpha # primary\n  - gamma\n  # older names\n\nother: x\n")
+        self.assertEqual(parse_customer("c", after).customer_keys, ["alpha", "gamma"])
+
+    def test_comment_found_after_the_closing_quote(self):
+        after = apply_change('display_name: "Team #1 Oy" # actual note\n', CustomerChange(display_name="New Oy"))
+        self.assertEqual(after, "display_name: New Oy # actual note\n")
+        self.assertEqual(parse_customer("c", 'display_name: "Team #1 Oy" # note\n').display_name, "Team #1 Oy")
+
+    def test_strings_yaml_would_retype_are_quoted(self):
+        for text in ("123", "true", "No", "null", "~", "1.5", "2026-01-01", "12:30"):
+            self.assertEqual(yaml_scalar(text), f'"{text}"', msg=text)
+        self.assertEqual(yaml_scalar("Kettu Oy"), "Kettu Oy")
+
+
 class CustomersCommandTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -110,6 +136,8 @@ class CustomersCommandTests(unittest.TestCase):
         self.assertEqual(json.loads(result.output)["customer"]["hourly_rate_eur"], 99.5)
         self.assertEqual([p.name for p in self.dir.glob("*.yaml")], ["kettu.yaml"])
         self.assertEqual(len(list((self.dir / ".backup").glob("kettu.*.yaml"))), 1)
+        self.run_cli("customers-set", "kettu", "--hourly-rate", "100")
+        self.assertEqual(len(list((self.dir / ".backup").glob("kettu.*.yaml"))), 2)  # same second, own file
 
     def test_create_new_customer_with_name_as_key(self):
         result = self.run_cli("customers-set", "saimaa", "--create", "--name", "Saimaa Studio Oy", "--hourly-rate", "85", "--json")

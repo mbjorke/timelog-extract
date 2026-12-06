@@ -29,6 +29,12 @@ SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _PLAIN_SAFE = re.compile(r"[^\s\"'#&*!|>%@`{}\[\],:?-][^\"#\n\\]*")
 
 
+# Plain strings a YAML parser would read as another type (number, bool, null, date, time).
+_YAML_TYPED = re.compile(
+    r"(?i:true|false|yes|no|on|off|y|n|null|~)|[-+.\d].*",
+)
+
+
 class CustomerFileError(ValueError):
     """A customer file or value this module will not touch."""
 
@@ -72,24 +78,56 @@ def _key_line(lines: list[str], key: str) -> Optional[int]:
     return hits[0] if hits else None
 
 
-def _scalar(lines: list[str], key: str) -> Optional[str]:
+def _split_comment(raw: str) -> tuple[str, Optional[str]]:
+    """(value, comment text after '#') for the part after ``key:``. A ``#`` inside quotes is value."""
+    raw = raw.strip()
+    start = 0
+    if raw[:1] in ("\"", "'"):
+        close = raw.find(raw[0], 1)
+        start = close + 1 if close > 0 else 0
+    if raw[start:].startswith("#") and start == 0:
+        return "", raw[1:]
+    cut = raw.find(" #", start)
+    if cut < 0:
+        cut = raw.find("\t#", start)
+    if cut < 0:
+        return raw, None
+    return raw[:cut].rstrip(), raw[cut:].lstrip()[1:]
+
+
+def _is_item(line: str) -> bool:
+    return bool(re.match(r"^[ \t]*-[ \t]*\S", line))
+
+
+def _is_note(line: str) -> bool:
+    """Blank or comment-only line."""
+    return not line.strip() or line.lstrip().startswith("#")
+
+
+def _scalar_line(lines: list[str], key: str) -> Optional[int]:
+    """Line of a one-line ``key: value``. Refuses block (``|``, ``>``, nested) and continued values."""
     i = _key_line(lines, key)
     if i is None:
         return None
-    value = lines[i].split(":", 1)[1].strip()
-    if value == "":
-        raise CustomerFileError(f"{key} is a block, not a scalar")
-    return _value(value)
+    value, _ = _split_comment(lines[i].split(":", 1)[1])
+    if value == "" or value[:1] in "|>":
+        raise CustomerFileError(f"{key} is a block, not a one-line value")
+    if i + 1 < len(lines) and lines[i + 1][:1] in (" ", "\t") and not _is_note(lines[i + 1]):
+        raise CustomerFileError(f"{key} continues on the next line; write it on one line")
+    return i
+
+
+def _scalar(lines: list[str], key: str) -> Optional[str]:
+    i = _scalar_line(lines, key)
+    if i is None:
+        return None
+    return _value(lines[i].split(":", 1)[1])
 
 
 def _value(raw: str) -> str:
     """One scalar: a quoted value up to its closing quote, else up to a ` #` comment."""
-    raw = raw.strip()
-    if raw[:1] in ("\"", "'"):
-        end = raw.find(raw[0], 1)
-        if end > 0:
-            return raw[1:end]
-    return _unquote(raw.split(" #", 1)[0])
+    value, _ = _split_comment(raw)
+    return _unquote(value)
 
 
 def _list_span(lines: list[str], key: str) -> Optional[tuple[int, int]]:
@@ -97,11 +135,17 @@ def _list_span(lines: list[str], key: str) -> Optional[tuple[int, int]]:
     i = _key_line(lines, key)
     if i is None:
         return None
-    if lines[i].split(":", 1)[1].split(" #", 1)[0].strip() != "":
+    if _split_comment(lines[i].split(":", 1)[1])[0] != "":
         raise CustomerFileError(f"{key} has an inline value; expected a list of '- item' lines")
+    # Items may be separated by blank or comment lines; the list ends at the last item.
     end = i + 1
-    while end < len(lines) and re.match(r"^[ \t]*-[ \t]*\S", lines[end]):
-        end += 1
+    j = i + 1
+    while j < len(lines) and (_is_item(lines[j]) or _is_note(lines[j])):
+        if _is_item(lines[j]):
+            if lines[j].lstrip()[1:].strip()[:1] in ("|", ">", "{", "["):
+                raise CustomerFileError(f"{key} has an item this editor does not understand")
+            end = j + 1
+        j += 1
     return i, end
 
 
@@ -109,7 +153,11 @@ def _list(lines: list[str], key: str) -> list[str]:
     span = _list_span(lines, key)
     if span is None:
         return []
-    return [_value(re.sub(r"^[ \t]*-[ \t]*", "", line)) for line in lines[span[0] + 1 : span[1]]]
+    return [_item_value(line) for line in lines[span[0] + 1 : span[1]] if _is_item(line)]
+
+
+def _item_value(line: str) -> str:
+    return _value(re.sub(r"^[ \t]*-[ \t]*", "", line))
 
 
 def parse_customer(slug: str, text: str) -> Customer:
@@ -153,7 +201,7 @@ def yaml_scalar(value: str) -> str:
         raise CustomerFileError("value cannot be empty")
     if any(ch in text for ch in "\"\\") or len(text) > 200:
         raise CustomerFileError('names may not contain " or \\ and are at most 200 characters')
-    if _PLAIN_SAFE.fullmatch(text) and ": " not in text and not text.endswith(":"):
+    if _PLAIN_SAFE.fullmatch(text) and ": " not in text and not text.endswith(":") and not _YAML_TYPED.fullmatch(text):
         return text
     return f'"{text}"'
 
@@ -163,9 +211,7 @@ def format_rate(rate: float) -> str:
 
 
 def _set_scalar(lines: list[str], key: str, rendered: Optional[str]) -> None:
-    i = _key_line(lines, key)
-    if i is not None and lines[i].split(":", 1)[1].strip() == "":
-        raise CustomerFileError(f"{key} is a block, not a scalar")
+    i = _scalar_line(lines, key)
     if rendered is None:
         if i is not None:
             del lines[i]
@@ -174,17 +220,25 @@ def _set_scalar(lines: list[str], key: str, rendered: Optional[str]) -> None:
     if i is None:
         lines.append(new)
     else:
-        comment = lines[i].split(" #", 1)[1] if " #" in lines[i] else None
+        _, comment = _split_comment(lines[i].split(":", 1)[1])
         lines[i] = f"{new} #{comment}" if comment is not None else new
 
 
-def _set_list(lines: list[str], key: str, items: list[str]) -> None:
+def _edit_list(lines: list[str], key: str, add: list[str], remove: set[str]) -> None:
+    """Drop items whose value is in ``remove`` and append ``add`` after the last item.
+    The heading, other items and every comment or blank line stay as they are."""
     span = _list_span(lines, key)
-    block = [f"{key}:"] + [f"  - {yaml_scalar(item)}" for item in items]
     if span is None:
-        lines.extend(block)
-    else:
-        lines[span[0] : span[1]] = block
+        lines.extend([f"{key}:"] + [f"  - {yaml_scalar(item)}" for item in add])
+        return
+    head, end = span
+    body = lines[head + 1 : end]
+    items = [line for line in body if _is_item(line)]
+    indent = re.match(r"^([ \t]*)-", items[0]).group(1) if items else "  "
+    kept = [line for line in body if not (_is_item(line) and _item_value(line).strip() in remove)]
+    last = max((n for n, line in enumerate(kept) if _is_item(line)), default=-1)
+    kept[last + 1 : last + 1] = [f"{indent}- {yaml_scalar(item)}" for item in add]
+    lines[head + 1 : end] = kept
 
 
 @dataclass
@@ -214,15 +268,16 @@ def apply_change(text: str, change: CustomerChange) -> str:
     elif change.hourly_rate_eur is not None:
         _set_scalar(lines, "hourly_rate_eur", format_rate(float(change.hourly_rate_eur)))
     if change.add_keys or change.remove_keys:
-        keys = _list(lines, "gittan_customer_keys")
+        current = _list(lines, "gittan_customer_keys")
         drop = {k.strip() for k in change.remove_keys}
-        keys = [k for k in keys if k.strip() not in drop]
+        kept = [k for k in current if k.strip() not in drop]
+        add: list[str] = []
         for key in change.add_keys:
-            if key not in keys:
-                keys.append(key)
-        if not keys:
+            if key not in kept and key not in add:
+                add.append(key)
+        if not kept and not add:
             raise CustomerFileError("a customer needs at least one customer key, or no project can bill to it")
-        _set_list(lines, "gittan_customer_keys", keys)
+        _edit_list(lines, "gittan_customer_keys", add, drop)
     return "\n".join(lines) + "\n"
 
 
@@ -232,8 +287,12 @@ def write_customer(path: Path, text: str) -> Optional[Path]:
     backup = None
     if path.is_file():
         ts = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
-        backup = path.parent / ".backup" / f"{path.stem}.{ts}.yaml"
-        backup.parent.mkdir(exist_ok=True)
+        folder = path.parent / ".backup"
+        folder.mkdir(exist_ok=True)
+        # Unique per save, so two saves in one second never overwrite a backup.
+        fd, name = tempfile.mkstemp(dir=folder, prefix=f"{path.stem}.{ts}.", suffix=".yaml")
+        os.close(fd)
+        backup = Path(name)
         shutil.copy2(path, backup)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".yaml")
     try:

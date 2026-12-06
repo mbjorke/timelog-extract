@@ -624,6 +624,24 @@ class CliTests(unittest.TestCase):
         create.assert_not_called()
         self.assertIn("unreadable line", result.output)
 
+    def test_unreadable_oplog_converts_os_and_unicode_errors(self):
+        path = ni.oplog_path()
+        path.write_bytes(b"\xff\xfe\x00")
+        with self.assertRaises(ni.NocfoOplogError):
+            ni.load_ops()
+
+        path.write_text("", encoding="utf-8")
+        orig_read_text = Path.read_text
+
+        def fail_read(p, *args, **kwargs):
+            if p == path:
+                raise PermissionError("denied")
+            return orig_read_text(p, *args, **kwargs)
+
+        with patch.object(Path, "read_text", fail_read):
+            with self.assertRaises(ni.NocfoOplogError):
+                ni.load_ops()
+
     def test_draft_created_by_another_run_during_prompt_is_skipped(self):
         def other_run_logs_first(*_args, **_kwargs):
             ni.record_op(ni.NocfoOpRow(

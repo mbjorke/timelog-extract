@@ -276,10 +276,19 @@ class NocfoOpRow:
 
 def load_ops(home: Optional[Path] = None, *, data_dir: Optional[Path] = None) -> List[NocfoOpRow]:
     path = _resolve_oplog_path(home, data_dir)
-    if not path.is_file():
+    try:
+        if not path.is_file():
+            return []
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
+    except (OSError, UnicodeDecodeError) as exc:
+        raise NocfoOplogError(
+            f"NoCFO op-log {path} could not be read ({exc}). Check NoCFO for "
+            "drafts already created, then fix permissions or file contents before re-running."
+        ) from None
     rows: List[NocfoOpRow] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if not line.strip():
             continue
         try:

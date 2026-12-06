@@ -113,11 +113,18 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
     )
 
 
+def _http_error_context(exc: NocfoHttpError) -> str:
+    keys = exc.field_error_keys()
+    if keys:
+        return f"HTTP {exc.status}: {', '.join(keys)}"
+    return f"HTTP {exc.status}"
+
+
 def _rejection_message(exc: NocfoHttpError) -> str:
     keys = exc.field_error_keys()
-    if exc.status == 412 and keys:
-        return f"Failed (NoCFO rejected it, nothing created): {', '.join(keys)}"
-    return f"Failed (NoCFO rejected it, nothing created): {exc}"
+    if keys:
+        return f"Failed (NoCFO rejected it, HTTP {exc.status}, nothing created): {', '.join(keys)}"
+    return f"Failed (NoCFO rejected it, HTTP {exc.status}, nothing created)."
 
 
 def _missing_env_names() -> List[str]:
@@ -256,7 +263,7 @@ def _fetch_nocfo_lookups(
         except NocfoHttpError as exc:
             return None, None, _error_response(
                 code="nocfo_read_error",
-                output=f"Could not read NoCFO product {pid}: {redact_credentials(str(exc), creds)}",
+                output=f"Could not read NoCFO product {pid}: {_http_error_context(exc)}",
                 dry_run=dry_run,
                 nocfo_configured=True,
                 missing_env=[],
@@ -266,7 +273,7 @@ def _fetch_nocfo_lookups(
         except Exception as exc:  # noqa: BLE001
             return None, None, _error_response(
                 code="nocfo_read_error",
-                output=f"Could not read NoCFO product {pid}: {redact_credentials(str(exc), creds)}",
+                output=f"Could not read NoCFO product {pid}: request failed ({type(exc).__name__})",
                 dry_run=dry_run,
                 nocfo_configured=True,
                 missing_env=[],
@@ -280,7 +287,7 @@ def _fetch_nocfo_lookups(
         except NocfoHttpError as exc:
             return None, None, _error_response(
                 code="nocfo_read_error",
-                output=f"Could not read NoCFO contact {cid}: {redact_credentials(str(exc), creds)}",
+                output=f"Could not read NoCFO contact {cid}: {_http_error_context(exc)}",
                 dry_run=dry_run,
                 nocfo_configured=True,
                 missing_env=[],
@@ -290,7 +297,7 @@ def _fetch_nocfo_lookups(
         except Exception as exc:  # noqa: BLE001
             return None, None, _error_response(
                 code="nocfo_read_error",
-                output=f"Could not read NoCFO contact {cid}: {redact_credentials(str(exc), creds)}",
+                output=f"Could not read NoCFO contact {cid}: request failed ({type(exc).__name__})",
                 dry_run=dry_run,
                 nocfo_configured=True,
                 missing_env=[],
@@ -574,8 +581,8 @@ def _run_nocfo_create(
                     lines.append(warning)
             else:
                 msg = (
-                    f"Failed with an unknown outcome: {redact_credentials(str(exc), creds)}. "
-                    "A draft may exist in NoCFO; check there before re-running."
+                    f"Failed with an unknown outcome ({_http_error_context(exc)}). A draft may exist in NoCFO; "
+                    "check there before re-running."
                 )
                 entry.update({
                     "status": "unknown_outcome",
@@ -589,8 +596,8 @@ def _run_nocfo_create(
         except Exception as exc:  # noqa: BLE001 - outcome unknown: keep pending
             failed += 1
             msg = (
-                f"Failed with an unknown outcome: {redact_credentials(str(exc), creds)}. "
-                "A draft may exist in NoCFO; check there before re-running."
+                f"Failed with an unknown outcome ({type(exc).__name__}). A draft may exist in NoCFO; "
+                "check there before re-running."
             )
             entry.update({"status": "unknown_outcome", "reason": "unknown_outcome", "message": msg})
             lines.append(msg)

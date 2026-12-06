@@ -22,8 +22,22 @@ draft-first*). Partner shape: [`partner-briefs/nocfo.md`](../ideas/partner-brief
   project + day, so the customer sees the hour basis the user approved.
 - **D4 — Auth.** The user's own NoCFO personal API token (`NOCFO_API_TOKEN`)
   and business slug (`NOCFO_BUSINESS`), the same variables NoCFO's own
-  `nocfo-cli` reads. Gittan never stores the token. Partner OAuth is
-  `do not build yet`.
+  `nocfo-cli` reads. Token and base URL fall back **independently** to
+  `nocfo-cli`'s local auth store (`~/.config/nocfo-cli/config.json`, written
+  with `0600` permissions by `nocfo auth configure`):
+  - Token: `--nocfo-api-token` > `NOCFO_API_TOKEN` > `api_token` in
+    `~/.config/nocfo-cli/config.json`.
+  - Base URL: explicit base URL > `NOCFO_BASE_URL` > optional HTTPS `base_url`
+    in `~/.config/nocfo-cli/config.json` > default production URL (so a stored
+    HTTPS `base_url` may still be used when `NOCFO_BASE_URL` is unset, even if
+    `NOCFO_API_TOKEN` is set in the environment).
+  - Business slug: `--nocfo-business` > `NOCFO_BUSINESS`. `nocfo-cli` (verified
+    v1.10.0) does not store a default business slug, so `NOCFO_BUSINESS` (or
+    `--nocfo-business`) is still required.
+  Gittan reads the file strictly read-only and fails closed on missing,
+  symlinked, non-regular, wrong-owner, overly permissive (`mode & 0o077 != 0`),
+  oversized, or corrupt files. Gittan never writes or stores the token. Partner
+  OAuth is `do not build yet`.
 - **D5 — Idempotency.** Local op-log (`<gittan data dir>/nocfo_oplog.jsonl`)
   keyed by contact + period. A `pending` row is written before each POST and
   `created` / `rejected` after it. `created` and `pending` (unknown outcome:
@@ -142,8 +156,6 @@ Feature: Receiver precheck for NoCFO drafts
 
 ### Later
 
-- Read the token stored by `nocfo auth configure` when `NOCFO_API_TOKEN` is unset,
-  so an operator who set up the NoCFO CLI does not export it by hand.
 - Read back draft status (accepted / sent / paid) for the effective hourly rate.
 - Partner OAuth instead of a personal token — `do not build yet`.
 
@@ -192,6 +204,13 @@ unchecked, hence `conditional GO`.
     and draft attachment linking (`PATCH /v1/invoicing/{business}/invoice/{id}/` with
     `attachments`); wired timesheet PDF generation and partial-success handling into CLI
     and `/__gittan/nocfo-invoice`.
+  - 2026-12-06: Added safe read-only fallback to `nocfo-cli`'s local auth store
+    (`~/.config/nocfo-cli/config.json`) with independent resolution for token
+    (`api_token` when `--nocfo-api-token` / `NOCFO_API_TOKEN` are unset) and
+    optional HTTPS `base_url` (when `NOCFO_BASE_URL` is unset, even if the
+    token came from env); explicit CLI flags and env vars always take
+    precedence, and `NOCFO_BUSINESS` remains required (`nocfo-cli` v1.10.0 does
+    not store a business slug).
   - 2026-12-06: Added read-only NoCFO health check to `gittan doctor` (`--nocfo auto|on|off`,
     `--offline`) covering credential format/redaction, business access, mapped product VAT/price
     fields, and contact invoice readiness (`can_be_invoiced` + missing address / HTTP 412 risk).

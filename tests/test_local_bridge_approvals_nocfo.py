@@ -10,11 +10,18 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core import bridge_nocfo, nocfo_client, nocfo_invoice as ni, reported_time as rt
+from core import (
+    bridge_nocfo,
+    bridge_nocfo_status,
+    nocfo_client,
+    nocfo_invoice as ni,
+    reported_time as rt,
+)
 from core.local_bridge import _REPORT_CACHE, BridgeConfig, make_server
 
 PROJECTS = {
@@ -77,6 +84,9 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         (self.home / "timelog_projects.json").write_text(json.dumps(PROJECTS), encoding="utf-8")
+        self.cli_cfg_path = self.home / ".config" / "nocfo-cli" / "config.json"
+        self.cli_cfg_patch = patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path)
+        self.cli_cfg_patch.start()
         self.env = patch.dict(
             os.environ,
             {"GITTAN_HOME": str(self.home), "NOCFO_API_TOKEN": "", "NOCFO_BUSINESS": ""},
@@ -95,6 +105,7 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.env.stop()
+        self.cli_cfg_patch.stop()
         self.tmp.cleanup()
 
     def request(self, method, route, body=None, origin=None, host=None):
@@ -435,6 +446,95 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertFalse(body["ok"])
         self.assertEqual(body["data"]["code"], "missing_credentials")
         self.assertEqual(body["data"]["missingEnv"], ["NOCFO_API_TOKEN", "NOCFO_BUSINESS"])
+        self.assertIn("nocfo auth configure", body["output"])
+
+    def test_nocfo_bridge_uses_nocfo_auth_fallback_and_never_leaks_credentials(self):
+        self._approve_kettu_and_side()
+        stored_tok = "bridge-nocfo-auth-secret-999"
+        secret_biz = "bridge-private-biz-oy"
+        self.cli_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        self.cli_cfg_path.write_text(json.dumps({"api_token": stored_tok}), encoding="utf-8")
+        self.cli_cfg_path.chmod(0o600)
+
+        # 1. Partial: token from nocfo auth, NOCFO_BUSINESS unset -> only NOCFO_BUSINESS missing, no token leak
+        status_partial, _, partial = self.request(
+            "POST",
+            "nocfo-invoice",
+            {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+        )
+        self.assertEqual(status_partial, 200)
+        self.assertFalse(partial["ok"])
+        self.assertFalse(partial["data"]["nocfoConfigured"])
+        self.assertEqual(partial["data"]["code"], "missing_credentials")
+        self.assertEqual(partial["data"]["missingEnv"], ["NOCFO_BUSINESS"])
+        self.assertNotIn(stored_tok, json.dumps(partial))
+
+        # 2. Full fallback: token from nocfo auth + NOCFO_BUSINESS in env -> creates draft & attaches PDF
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": secret_biz}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 940, "status": "DRAFT"}) as cd, \
+                patch.object(bridge_nocfo, "upload_file", return_value={"id": 55}), \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 940, "status": "DRAFT", "attachments": []}), \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 940, "attachments": [55]}):
+            status_ok, _, created = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+        self.assertEqual(status_ok, 200)
+        self.assertTrue(created["ok"])
+        self.assertTrue(created["data"]["nocfoConfigured"])
+        self.assertEqual(created["data"]["missingEnv"], [])
+        self.assertEqual(created["data"]["drafts"][0]["invoiceId"], "940")
+        used_creds = cd.call_args.args[0]
+        self.assertEqual(used_creds.api_token, stored_tok)
+        self.assertEqual(used_creds.business, secret_biz)
+        self.assertNotIn(stored_tok, json.dumps(created))
+        self.assertNotIn(secret_biz, json.dumps(created))
+
+        # 3. Error path with nocfo auth token scrubs token and business from response
+        err = nocfo_client.NocfoHttpError(
+            f"NoCFO POST /v1/invoicing/{secret_biz}/invoice/ failed with Token {stored_tok}",
+            401,
+        )
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": secret_biz}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=err):
+            status_err, _, failed = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False, "forceNew": True},
+            )
+        self.assertEqual(status_err, 200)
+        self.assertFalse(failed["ok"])
+        self.assertNotIn(stored_tok, json.dumps(failed))
+        self.assertNotIn(secret_biz, json.dumps(failed))
+
+    def test_nocfo_bridge_fails_closed_on_overly_permissive_nocfo_cli_config(self):
+        if os.name != "posix":
+            self.skipTest("POSIX file permissions test")
+        self._approve_kettu_and_side()
+        stored_tok = "bridge-open-perms-secret-777"
+        self.cli_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        self.cli_cfg_path.write_text(json.dumps({"api_token": stored_tok}), encoding="utf-8")
+        self.cli_cfg_path.chmod(0o644)
+
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": "demo-oy"}):
+            status, _, body = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"])
+        self.assertFalse(body["data"]["nocfoConfigured"])
+        self.assertEqual(body["data"]["code"], "missing_credentials")
+        self.assertEqual(body["data"]["missingEnv"], ["NOCFO_API_TOKEN"])
+        self.assertIn("chmod 600", body["output"])
+        self.assertNotIn(stored_tok, json.dumps(body))
+        self.assertNotIn(str(self.home), json.dumps(body))
 
     def test_nocfo_create_draft_and_idempotent_skip_on_second_call(self):
         self._approve_kettu_and_side()
@@ -1229,6 +1329,540 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertTrue(body_uniq["ok"])
         active = rt.query(data_dir=self.home, date="2026-11-27", states=rt.REPORTED_STATES)
         self.assertEqual({(r.issue_key, r.hours) for r in active}, {("KAN-2", 2.0), ("KAN-3", 2.5)})
+
+    # --- GET /__gittan/nocfo-invoice/status (read-only live status) -----------
+
+    def _seed_op(self, *, invoice_id: str, contact_id: int = 101, date_from: str = "2026-11-23",
+                 date_to: str = "2026-11-29", business: str = "demo-oy", status: str = "created",
+                 total_hours: float = 3.5):
+        ni.record_op(
+            ni.NocfoOpRow(
+                marker=f"gittan:{contact_id}:{date_from}:{date_to}",
+                business=business,
+                invoice_id=invoice_id,
+                contact_id=contact_id,
+                status=status,
+                total_hours=total_hours,
+                payload_hash="h",
+                idempotency_key=f"k-{invoice_id}-{status}",
+            ),
+            data_dir=self.home,
+        )
+
+    def test_nocfo_status_guards_cors_and_method_enforcement(self):
+        status, _, _ = self.request("GET", "nocfo-invoice/status", origin="https://evil.example")
+        self.assertEqual(status, 403)
+        status, _, _ = self.request("GET", "nocfo-invoice/status", host=f"evil.example:{self.config.port}")
+        self.assertEqual(status, 403)
+        status, _, body = self.request("POST", "nocfo-invoice/status", {})
+        self.assertEqual(status, 405, body)
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.config.port, timeout=10)
+        conn.request("OPTIONS", "/__gittan/nocfo-invoice/status", headers={
+            "Host": f"127.0.0.1:{self.config.port}",
+            "Origin": "https://hive.example",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Private-Network": "true",
+        })
+        res = conn.getresponse()
+        res.read()
+        conn.close()
+        self.assertEqual(res.status, 204)
+        self.assertIn("GET", res.getheader("Access-Control-Allow-Methods") or "")
+        self.assertEqual(res.getheader("Access-Control-Allow-Private-Network"), "true")
+
+    def test_nocfo_status_validation_rejects_bad_query_params(self):
+        bad_queries = [
+            "ids=",
+            "ids=abc",
+            "ids=1.5",
+            "ids=true",
+            "ids=0",
+            "ids=-5",
+            "ids=007",
+            "ids=900,",
+            "ids=900,,901",
+            "ids=%20900",
+            "ids=99999999999999999",
+            "ids=" + ",".join(str(i) for i in range(1, 52)),
+            "from=2026-11-23",
+            "to=2026-11-29",
+            "from=2026-11-29&to=2026-11-23",
+            "from=2026-02-30&to=2026-03-01",
+            "from=2026-11-23&from=2026-11-24&to=2026-11-29",
+            "token=secret",
+            "nocfoApiToken=secret",
+            "business=demo-oy",
+            "status=ACCEPTED",
+            "offset=",
+            "offset=-1",
+            "offset=01",
+            "offset=abc",
+            "offset=1.5",
+            "offset=%200",
+            "offset=1&offset=2",
+            "limit=",
+            "limit=0",
+            "limit=-5",
+            "limit=51",
+            "limit=01",
+            "limit=abc",
+            "limit=%2010",
+            "limit=10&limit=20",
+        ]
+        with patch.object(bridge_nocfo_status, "get_draft_invoice") as gi:
+            for q in bad_queries:
+                status, _, body = self.request("GET", f"nocfo-invoice/status?{q}")
+                self.assertEqual(status, 400, (q, body))
+                self.assertIn("error", body)
+        gi.assert_not_called()
+
+    def test_nocfo_status_unconfigured_returns_structured_200_without_calling_api(self):
+        with patch.object(bridge_nocfo_status, "get_draft_invoice") as gi:
+            status, headers, body = self.request(
+                "GET",
+                "nocfo-invoice/status?from=2026-11-23&to=2026-11-29",
+                origin="https://hive.example",
+            )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), "https://hive.example")
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["data"]["code"], "missing_credentials")
+        self.assertFalse(body["data"]["nocfoConfigured"])
+        self.assertEqual(body["data"]["missingEnv"], ["NOCFO_API_TOKEN", "NOCFO_BUSINESS"])
+        self.assertEqual(body["data"]["drafts"], [])
+        self.assertEqual(body["data"]["summary"]["total"], 0)
+        self.assertTrue(body["data"]["checkedAt"])
+        gi.assert_not_called()
+
+    def test_nocfo_status_no_drafts_yet_returns_clean_empty_ok(self):
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo_status, "get_draft_invoice") as gi:
+            status, _, body = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29")
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["data"]["code"], "no_drafts")
+        self.assertTrue(body["data"]["nocfoConfigured"])
+        self.assertEqual(body["data"]["drafts"], [])
+        gi.assert_not_called()
+
+    def test_nocfo_status_damaged_oplog_returns_oplog_error(self):
+        (self.home / ni.OPLOG_FILENAME).write_text("{corrupt\n", encoding="utf-8")
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo_status, "get_draft_invoice") as gi:
+            status, _, body = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29")
+        self.assertEqual(status, 200, body)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["data"]["code"], "oplog_error")
+        gi.assert_not_called()
+
+    def test_nocfo_status_reads_verified_openapi_fields_for_all_statuses_and_filters_period(self):
+        # Seed matching week (4 statuses) + non-matching week + pending + other business.
+        self._seed_op(invoice_id="900", contact_id=101, date_from="2026-11-23", date_to="2026-11-29", total_hours=4.5)
+        self._seed_op(invoice_id="901", contact_id=202, date_from="2026-11-23", date_to="2026-11-29", total_hours=2.0)
+        self._seed_op(invoice_id="902", contact_id=101, date_from="2026-11-01", date_to="2026-11-30", total_hours=12.0)
+        self._seed_op(invoice_id="903", contact_id=202, date_from="2026-11-23", date_to="2026-11-29", total_hours=1.5)
+        self._seed_op(invoice_id="850", contact_id=101, date_from="2026-11-16", date_to="2026-11-22")
+        self._seed_op(invoice_id="", contact_id=101, date_from="2026-11-23", date_to="2026-11-29", status="pending")
+        self._seed_op(invoice_id="999", contact_id=101, date_from="2026-11-23", date_to="2026-11-29", business="other-oy")
+
+        oplog_before = (self.home / ni.OPLOG_FILENAME).read_text(encoding="utf-8")
+
+        invoices = {
+            900: {
+                "id": 900,
+                "status": "DRAFT",
+                "invoice_number": None,
+                "friendly_name": "2026-11-29 Kettu Logistics Oy",
+                "receiver": 101,
+                "receiver_info": {"id": 101, "name": "Kettu Logistics Oy"},
+                "invoicing_date": "2026-11-29",
+                "due_date": "2026-12-13",
+                "payment_date": None,
+                "last_delivery_at": None,
+                "created_at": "2026-12-06T10:00:00Z",
+                "updated_at": "2026-12-06T10:05:00Z",
+                "total_amount": 427.5,
+                "total_vat_amount": 109.01,
+                "currency": "EUR",
+                "attachments": [42],
+                "is_editable": True,
+                "is_deletable": True,
+                "is_sendable": False,
+                "is_past_due": False,
+                "delivery_method": None,
+            },
+            901: {
+                "id": 901,
+                "status": "ACCEPTED",
+                "invoice_number": 1042,
+                "friendly_name": "2026-11-29 Saimaa Studio Oy",
+                "receiver": 202,
+                "receiver_info": {"id": 202, "name": "Saimaa Studio Oy"},
+                "invoicing_date": "2026-11-29",
+                "due_date": "2026-12-13",
+                "payment_date": None,
+                "last_delivery_at": "2026-12-06T11:00:00Z",
+                "created_at": "2026-12-06T10:10:00Z",
+                "updated_at": "2026-12-06T11:00:00Z",
+                "total_amount": 170.0,
+                "total_vat_amount": 43.35,
+                "currency": "EUR",
+                "attachments": [43, 44],
+                "is_editable": False,
+                "is_deletable": False,
+                "is_sendable": True,
+                "is_past_due": False,
+                "delivery_method": "EINVOICE",
+            },
+            902: {
+                "id": 902,
+                "status": "PAID",
+                "invoice_number": 1043,
+                "friendly_name": "2026-11-30 Kettu Logistics Oy",
+                "receiver": 101,
+                "receiver_info": {"id": 101, "name": "Kettu Logistics Oy"},
+                "invoicing_date": "2026-11-30",
+                "due_date": "2026-12-14",
+                "payment_date": "2026-12-10",
+                "last_delivery_at": "2026-12-01T09:00:00Z",
+                "created_at": "2026-11-30T15:00:00Z",
+                "updated_at": "2026-12-10T08:30:00Z",
+                "total_amount": 1140.0,
+                "total_vat_amount": 290.7,
+                "currency": "EUR",
+                "attachments": [],
+                "is_editable": False,
+                "is_deletable": False,
+                "is_sendable": False,
+                "is_past_due": False,
+                "delivery_method": "EMAIL",
+            },
+            903: {
+                "id": 903,
+                "status": "CREDIT_LOSS",
+                "invoice_number": 1044,
+                "friendly_name": "2026-11-29 Saimaa Studio Oy",
+                "receiver": 202,
+                "receiver_info": {"id": 202, "name": "Saimaa Studio Oy"},
+                "invoicing_date": "2026-11-29",
+                "due_date": "2026-12-01",
+                "payment_date": None,
+                "last_delivery_at": None,
+                "created_at": "2026-11-29T12:00:00Z",
+                "updated_at": "2026-12-06T12:00:00Z",
+                "total_amount": 127.5,
+                "total_vat_amount": 32.51,
+                "currency": "EUR",
+                "attachments": [45],
+                "is_editable": False,
+                "is_deletable": False,
+                "is_sendable": False,
+                "is_past_due": True,
+                "delivery_method": None,
+            },
+        }
+
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok-secret-111", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo_status, "get_draft_invoice", side_effect=lambda creds, inv_id: invoices[int(inv_id)]) as gi, \
+                patch.object(bridge_nocfo, "create_draft_invoice") as cd, \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice") as af:
+            status, _, body = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29")
+
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["data"]["code"], "ok")
+        self.assertEqual(gi.call_count, 4)
+        cd.assert_not_called()
+        af.assert_not_called()
+        # Read-only: op-log untouched.
+        self.assertEqual((self.home / ni.OPLOG_FILENAME).read_text(encoding="utf-8"), oplog_before)
+
+        summary = body["data"]["summary"]
+        self.assertEqual(summary["total"], 4)
+        self.assertEqual(summary["found"], 4)
+        self.assertEqual(summary["deleted"], 0)
+        self.assertEqual(summary["errors"], 0)
+        self.assertEqual(summary["byStatus"], {"DRAFT": 1, "ACCEPTED": 1, "PAID": 1, "CREDIT_LOSS": 1})
+
+        by_id = {d["invoiceId"]: d for d in body["data"]["drafts"]}
+        self.assertEqual(set(by_id), {"900", "901", "902", "903"})
+        self.assertEqual(by_id["900"]["invoiceStatus"], "DRAFT")
+        self.assertIsNone(by_id["900"]["invoiceNumber"])
+        self.assertEqual(by_id["900"]["attachmentCount"], 1)
+        self.assertEqual(by_id["900"]["attachmentIds"], [42])
+        self.assertEqual(by_id["900"]["totalAmount"], 427.5)
+        self.assertEqual(by_id["900"]["totalVatAmount"], 109.01)
+        self.assertEqual(by_id["900"]["currency"], "EUR")
+        self.assertEqual(by_id["900"]["updatedAt"], "2026-12-06T10:05:00Z")
+        self.assertTrue(by_id["900"]["isEditable"])
+        self.assertEqual(by_id["901"]["invoiceNumber"], 1042)
+        self.assertEqual(by_id["901"]["attachmentCount"], 2)
+        self.assertEqual(by_id["901"]["deliveryMethod"], "EINVOICE")
+        self.assertEqual(by_id["902"]["paymentDate"], "2026-12-10")
+        self.assertTrue(by_id["903"]["isPastDue"])
+        self.assertNotIn("tok-secret-111", json.dumps(body))
+        self.assertNotIn("demo-oy", json.dumps(body))
+
+    def test_nocfo_status_isolates_404_deleted_and_partial_failures_and_redacts_secrets(self):
+        secret_tok = "ultra-secret-token-xyz"
+        secret_biz = "private-customer-biz-oy"
+        self._seed_op(invoice_id="910", contact_id=101, business=secret_biz)
+        self._seed_op(invoice_id="911", contact_id=202, business=secret_biz)
+        self._seed_op(invoice_id="912", contact_id=101, business=secret_biz)
+        self._seed_op(invoice_id="913", contact_id=202, business=secret_biz)
+
+        def fake_get(_creds, inv_id):
+            num = int(inv_id)
+            if num == 910:
+                return {
+                    "id": 910,
+                    "status": "ACCEPTED",
+                    "invoice_number": 2001,
+                    "receiver": 101,
+                    "receiver_info": {"name": "Kettu Logistics Oy"},
+                    "updated_at": "2026-12-06T12:00:00Z",
+                    "attachments": [77],
+                    "total_amount": 332.5,
+                    "currency": "EUR",
+                }
+            if num == 911:
+                raise nocfo_client.NocfoHttpError(
+                    f"NoCFO GET /v1/invoicing/{secret_biz}/invoice/911/ failed with {secret_tok}: HTTP 404",
+                    404,
+                )
+            if num == 912:
+                raise nocfo_client.NocfoHttpError(
+                    f"NoCFO GET /v1/invoicing/{secret_biz}/invoice/912/ failed with {secret_tok}: HTTP 502",
+                    502,
+                )
+            raise TimeoutError(f"timed out reaching {secret_biz} with {secret_tok}")
+
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": secret_tok, "NOCFO_BUSINESS": secret_biz}), \
+                patch.object(bridge_nocfo_status, "get_draft_invoice", side_effect=fake_get):
+            status, _, body = self.request("GET", "nocfo-invoice/status?ids=910,911&ids=912,913,910")
+
+        self.assertEqual(status, 200, body)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["data"]["code"], "partial_error")
+        summary = body["data"]["summary"]
+        self.assertEqual((summary["total"], summary["found"], summary["deleted"], summary["errors"]), (4, 1, 1, 2))
+        self.assertEqual(summary["byStatus"], {"ACCEPTED": 1})
+
+        by_id = {d["invoiceId"]: d for d in body["data"]["drafts"]}
+        self.assertEqual(by_id["910"]["state"], "ok")
+        self.assertEqual(by_id["910"]["invoiceNumber"], 2001)
+        self.assertEqual(by_id["911"]["state"], "deleted")
+        self.assertEqual(by_id["911"]["httpStatus"], 404)
+        self.assertEqual(by_id["911"]["customerName"], "Saimaa Studio Oy")
+        self.assertEqual(by_id["912"]["state"], "error")
+        self.assertEqual(by_id["912"]["httpStatus"], 502)
+        self.assertEqual(by_id["913"]["state"], "error")
+        self.assertIn("TimeoutError", by_id["913"]["error"])
+
+        serialized = json.dumps(body)
+        self.assertNotIn(secret_tok, serialized)
+        self.assertNotIn(secret_biz, serialized)
+
+    def test_nocfo_status_explicit_id_not_in_oplog_still_fetches_live_status(self):
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(
+                    bridge_nocfo_status,
+                    "get_draft_invoice",
+                    return_value={
+                        "id": 777,
+                        "status": "PAID",
+                        "invoice_number": 500,
+                        "receiver": 101,
+                        "receiver_info": {"name": "Kettu Logistics Oy"},
+                        "attachments": [],
+                        "total_amount": 95.0,
+                        "currency": "EUR",
+                        "updated_at": "2026-12-06T14:00:00Z",
+                    },
+                ) as gi:
+            status, _, body = self.request("GET", "nocfo-invoice/status?ids=777")
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"])
+        gi.assert_called_once()
+        draft = body["data"]["drafts"][0]
+        self.assertEqual(draft["invoiceId"], "777")
+        self.assertEqual(draft["state"], "ok")
+        self.assertEqual(draft["invoiceStatus"], "PAID")
+        self.assertEqual(draft["invoiceNumber"], 500)
+        self.assertEqual(draft["contactId"], 101)
+        self.assertEqual(draft["customerName"], "Kettu Logistics Oy")
+        self.assertIsNone(draft["marker"])
+
+    def test_nocfo_status_paginates_more_than_50_matched_invoices(self):
+        # Seed 63 created drafts in the same period (IDs 1001..1063, newest last in op-log).
+        for i in range(1, 64):
+            self._seed_op(
+                invoice_id=str(1000 + i),
+                contact_id=101,
+                date_from="2026-11-23",
+                date_to="2026-11-29",
+                total_hours=1.0,
+            )
+
+        def fake_get(_creds, inv_id, *, timeout=None):
+            return {
+                "id": int(inv_id),
+                "status": "DRAFT",
+                "invoice_number": None,
+                "receiver": 101,
+                "receiver_info": {"name": "Kettu Logistics Oy"},
+                "attachments": [],
+                "total_amount": 95.0,
+                "currency": "EUR",
+                "updated_at": "2026-12-06T10:00:00Z",
+            }
+
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo_status, "get_draft_invoice", side_effect=fake_get) as gi:
+            # Page 1: default limit=50, offset=0 -> newest 50 IDs (1063 down to 1014).
+            s1, _, page1 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29")
+            # Page 2: offset=50 -> remaining 13 older IDs (1013 down to 1001).
+            s2, _, page2 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29&offset=50")
+            # Custom slice: limit=10&offset=55 -> last 8 IDs (1008 down to 1001).
+            s3, _, page3 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29&offset=55&limit=10")
+            # Past-the-end offset -> clean empty page with zero extra API calls.
+            calls_before_empty = gi.call_count
+            s4, _, page4 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29&offset=100")
+            calls_after_empty = gi.call_count
+
+        self.assertEqual((s1, s2, s3, s4), (200, 200, 200, 200))
+        d1, d2, d3, d4 = page1["data"], page2["data"], page3["data"], page4["data"]
+
+        self.assertEqual(len(d1["drafts"]), 50)
+        self.assertEqual(d1["totalMatched"], 63)
+        self.assertEqual(d1["offset"], 0)
+        self.assertEqual(d1["limit"], 50)
+        self.assertEqual(d1["remaining"], 13)
+        self.assertTrue(d1["hasMore"])
+        self.assertEqual(d1["nextOffset"], 50)
+        self.assertEqual(d1["summary"]["total"], 50)
+        self.assertEqual(d1["summary"]["totalMatched"], 63)
+        self.assertEqual(d1["summary"]["remaining"], 13)
+        self.assertTrue(d1["summary"]["truncated"])
+
+        self.assertEqual(len(d2["drafts"]), 13)
+        self.assertEqual(d2["totalMatched"], 63)
+        self.assertEqual(d2["offset"], 50)
+        self.assertEqual(d2["remaining"], 0)
+        self.assertFalse(d2["hasMore"])
+        self.assertIsNone(d2["nextOffset"])
+        self.assertFalse(d2["summary"]["truncated"])
+
+        ids_p1 = [d["invoiceId"] for d in d1["drafts"]]
+        ids_p2 = [d["invoiceId"] for d in d2["drafts"]]
+        self.assertEqual(ids_p1[0], "1063")
+        self.assertEqual(ids_p1[-1], "1014")
+        self.assertEqual(ids_p2[0], "1013")
+        self.assertEqual(ids_p2[-1], "1001")
+        self.assertEqual(len(set(ids_p1) | set(ids_p2)), 63)
+        self.assertFalse(set(ids_p1) & set(ids_p2))
+
+        self.assertEqual([d["invoiceId"] for d in d3["drafts"]], [str(i) for i in range(1008, 1000, -1)])
+        self.assertEqual(d3["limit"], 10)
+        self.assertFalse(d3["hasMore"])
+
+        self.assertTrue(page4["ok"])
+        self.assertEqual(d4["code"], "no_drafts")
+        self.assertEqual(d4["drafts"], [])
+        self.assertEqual(d4["totalMatched"], 63)
+        self.assertEqual(d4["remaining"], 0)
+        self.assertFalse(d4["hasMore"])
+        self.assertEqual(calls_before_empty, calls_after_empty)
+
+    def test_nocfo_status_preserves_order_with_concurrency_and_bounds_per_request_timeout(self):
+        seen_timeouts: list[float] = []
+        lock = threading.Lock()
+        # Later IDs finish faster to prove output ordering stays deterministic.
+        delays = {201: 0.06, 202: 0.04, 203: 0.02, 204: 0.005, 205: 0.03, 206: 0.01}
+
+        def fake_get(_creds, inv_id, *, timeout=None):
+            with lock:
+                if timeout is not None:
+                    seen_timeouts.append(timeout)
+            time.sleep(delays[int(inv_id)])
+            return {
+                "id": int(inv_id),
+                "status": "ACCEPTED",
+                "invoice_number": int(inv_id) + 1000,
+                "receiver": 101,
+                "receiver_info": {"name": "Kettu Logistics Oy"},
+                "attachments": [],
+                "total_amount": 100.0,
+                "currency": "EUR",
+            }
+
+        req = bridge_nocfo_status.NocfoStatusRequest(ids=(201, 202, 203, 204, 205, 206))
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}):
+            res = bridge_nocfo_status.run_nocfo_invoice_status(
+                req,
+                self.config.projects_config,
+                data_dir=self.home,
+                get_invoice_fn=fake_get,
+                max_workers=4,
+                total_timeout_seconds=2.0,
+                per_request_timeout_seconds=0.5,
+            )
+
+        self.assertTrue(res["ok"])
+        self.assertEqual([d["invoiceId"] for d in res["data"]["drafts"]], ["201", "202", "203", "204", "205", "206"])
+        self.assertEqual(len(seen_timeouts), 6)
+        self.assertTrue(all(0 < t <= 0.5 for t in seen_timeouts), seen_timeouts)
+
+    def test_nocfo_status_enforces_overall_deadline_without_hanging(self):
+        release = threading.Event()
+
+        def slow_or_fast(_creds, inv_id, *, timeout=None):
+            num = int(inv_id)
+            if num == 301:
+                return {
+                    "id": 301,
+                    "status": "DRAFT",
+                    "invoice_number": None,
+                    "receiver": 101,
+                    "receiver_info": {"name": "Kettu Logistics Oy"},
+                    "attachments": [],
+                    "total_amount": 50.0,
+                    "currency": "EUR",
+                }
+            # Simulate a stalled NoCFO endpoint; release event cleans up threads after assertion.
+            release.wait(timeout=2.0)
+            return {"id": num, "status": "DRAFT", "attachments": []}
+
+        req = bridge_nocfo_status.NocfoStatusRequest(ids=(301, 302, 303, 304, 305, 306))
+        started = time.monotonic()
+        try:
+            with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}):
+                res = bridge_nocfo_status.run_nocfo_invoice_status(
+                    req,
+                    self.config.projects_config,
+                    data_dir=self.home,
+                    get_invoice_fn=slow_or_fast,
+                    max_workers=2,
+                    total_timeout_seconds=0.15,
+                    per_request_timeout_seconds=0.1,
+                )
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+
+        self.assertLess(elapsed, 0.75, f"status call hung past deadline: {elapsed:.2f}s")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["data"]["code"], "partial_error")
+        drafts = res["data"]["drafts"]
+        self.assertEqual([d["invoiceId"] for d in drafts], ["301", "302", "303", "304", "305", "306"])
+        self.assertEqual(drafts[0]["state"], "ok")
+        for stalled in drafts[1:]:
+            self.assertEqual(stalled["state"], "error")
+            self.assertIn("deadline", stalled["error"])
+            self.assertIn("deadline", stalled["message"])
+        self.assertEqual(res["data"]["summary"]["found"], 1)
+        self.assertEqual(res["data"]["summary"]["errors"], 5)
 
 
 if __name__ == "__main__":

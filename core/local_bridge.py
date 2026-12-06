@@ -9,6 +9,8 @@ prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``
 ``/__gittan/reported`` reads and persists confirmed hours in the same store as
 ``gittan reported review``. ``/__gittan/nocfo-invoice`` previews and creates
 NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
+``GET /__gittan/nocfo-invoice/status`` reads live NoCFO invoice status for
+recorded or requested draft IDs (strictly read-only).
 ``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``).
 
@@ -34,6 +36,7 @@ from typing import Callable, Optional
 from urllib.parse import urlsplit
 
 from core.bridge_nocfo import parse_nocfo_request, run_nocfo_invoice
+from core.bridge_nocfo_status import parse_nocfo_status_query, run_nocfo_invoice_status
 from core.bridge_reported import BadRequest, reported_set, reported_show
 from core.config import load_projects_config_payload
 from core.customer_files import load_customers
@@ -404,6 +407,8 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
         with config.lock:
             return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
+    if route == "nocfo-invoice/status":
+        return 405, {"error": "use GET for nocfo-invoice/status"}
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:
         return 404, {"error": "unknown route"}
@@ -427,13 +432,25 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
     return 200, {"ok": good, "data": data, "output": "" if good else output}
 
 
+def handle_get(route: str, query: str, config: BridgeConfig) -> tuple[int, dict]:
+    """(status, JSON answer) for read-only GET bridge routes."""
+    if route == "nocfo-invoice/status":
+        try:
+            req = parse_nocfo_status_query(query)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
+        return 200, run_nocfo_invoice_status(req, config.projects_config, config.data_dir)
+    return 405, {"error": "use POST with a JSON body"}
+
+
 def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "gittan-serve"
         sys_version = ""
 
-        def log_message(self, fmt: str, *args) -> None:  # one line per request, no bodies
-            sys.stderr.write(f"gittan serve: {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
+        def log_message(self, fmt: str, *args) -> None:  # one line per request, no bodies or query strings
+            safe_path = urlsplit(self.path).path
+            sys.stderr.write(f"gittan serve: {self.command} {safe_path} -> {args[1] if len(args) > 1 else ''}\n")
 
         def _cors(self) -> None:
             origin = cors_origin(self.headers.get("Origin"), config.allowed_origins)
@@ -474,7 +491,7 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 return
             self.send_response(204)
             self._cors()
-            self.send_header("Access-Control-Allow-Methods", "POST")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Access-Control-Max-Age", "600")
             # Chrome's Private Network Access: a public page may call this loopback bridge.
@@ -484,6 +501,11 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:  # noqa: N802
             if not self._guard():
+                return
+            route = self._route()
+            if route == "nocfo-invoice/status":
+                status, payload = handle_get(route, urlsplit(self.path).query, config)
+                self._send(status, payload)
                 return
             self._send(405, {"error": "use POST with a JSON body"})
 

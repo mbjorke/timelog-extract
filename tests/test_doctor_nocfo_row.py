@@ -106,7 +106,24 @@ def _clean_nocfo_env(**overrides: str) -> dict[str, str]:
     return env
 
 
-class UnconfiguredAndModeTests(unittest.TestCase):
+class _IsolatedNocfoTestCase(unittest.TestCase):
+    """Isolate tests from any real `~/.config/nocfo-cli/config.json` on the host."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self._nocfo_cli_missing_path = Path(tmp.name) / "nonexistent-nocfo-cli.json"
+        patcher = patch.object(
+            nocfo_client,
+            "nocfo_cli_config_path",
+            return_value=self._nocfo_cli_missing_path,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class UnconfiguredAndModeTests(_IsolatedNocfoTestCase):
     def test_auto_unconfigured_skips_gracefully_with_no_network_calls(self):
         table, rows = _make_table()
         with patch.dict(os.environ, _clean_nocfo_env(), clear=True), patch.object(
@@ -141,7 +158,7 @@ class UnconfiguredAndModeTests(unittest.TestCase):
         self.assertNotIn(SECRET_BUSINESS, msg)
 
 
-class CredentialValidationTests(unittest.TestCase):
+class CredentialValidationTests(_IsolatedNocfoTestCase):
     def test_missing_token_when_business_is_set(self):
         table, rows = _make_table()
         env = _clean_nocfo_env(NOCFO_BUSINESS=SECRET_BUSINESS)
@@ -276,7 +293,7 @@ class CredentialValidationTests(unittest.TestCase):
         self.assertNotIn(SECRET_BUSINESS, serialized)
 
 
-class LiveAuthAndRedactionTests(unittest.TestCase):
+class LiveAuthAndRedactionTests(_IsolatedNocfoTestCase):
     def _run_http_failure(self, status: int, detail_text: str):
         env = _clean_nocfo_env(NOCFO_API_TOKEN=SECRET_TOKEN, NOCFO_BUSINESS=SECRET_BUSINESS)
         raw = json.dumps({"detail": detail_text})
@@ -355,7 +372,7 @@ class LiveAuthAndRedactionTests(unittest.TestCase):
         self.assertNotIn(SECRET_BUSINESS, serialized)
 
 
-class HealthyAndReadinessTests(unittest.TestCase):
+class HealthyAndReadinessTests(_IsolatedNocfoTestCase):
     def test_healthy_business_products_and_contacts_pass_read_only(self):
         env = _clean_nocfo_env(NOCFO_API_TOKEN=SECRET_TOKEN, NOCFO_BUSINESS=SECRET_BUSINESS)
         projects = [
@@ -581,13 +598,13 @@ class HealthyAndReadinessTests(unittest.TestCase):
         self.assertIn("contact 101 (project-valid) not found (HTTP 404)", rows[2][2])
 
 
-class NocfoClientReadOnlyHelperTests(unittest.TestCase):
+class NocfoClientReadOnlyHelperTests(_IsolatedNocfoTestCase):
     def test_timeout_and_invalid_json_are_redacted(self):
         creds = nocfo_client.NocfoCredentials(SECRET_TOKEN, SECRET_BUSINESS)
         opener = MagicMock()
         opener.open.side_effect = TimeoutError(f"timed out hitting {SECRET_BUSINESS} with {SECRET_TOKEN}")
         with patch.object(nocfo_client, "build_https_opener", return_value=opener):
-            with self.assertRaises(RuntimeError) as caught:
+            with self.assertRaises(TimeoutError) as caught:
                 nocfo_client.verify_business_access(creds, timeout=3.5)
         self.assertEqual(opener.open.call_args.kwargs["timeout"], 3.5)
         msg = str(caught.exception)
@@ -607,7 +624,79 @@ class NocfoClientReadOnlyHelperTests(unittest.TestCase):
         self.assertNotIn(SECRET_BUSINESS, str(caught_json.exception))
 
 
-class DoctorCliNocfoIntegrationTests(unittest.TestCase):
+class NocfoCliFallbackTests(_IsolatedNocfoTestCase):
+    def test_uses_nocfo_auth_stored_token_and_redacts_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.json"
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "api_token": SECRET_TOKEN,
+                        "base_url": "https://api-alt.nocfo.test",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.chmod(cfg, 0o600)
+            seen_creds: list[nocfo_client.NocfoCredentials] = []
+
+            def _fake_verify(creds, **_kwargs):
+                seen_creds.append(creds)
+                return dict(BUSINESS_OK)
+
+            with patch.object(nocfo_client, "nocfo_cli_config_path", return_value=cfg):
+                with patch.dict(
+                    os.environ,
+                    _clean_nocfo_env(NOCFO_BUSINESS=SECRET_BUSINESS),
+                    clear=True,
+                ):
+                    report = dnr.run_nocfo_doctor_check(
+                        nocfo_mode="auto",
+                        projects=[],
+                        verify_business_fn=_fake_verify,
+                    )
+        self.assertEqual(report.business_status, "ok")
+        self.assertEqual(len(seen_creds), 1)
+        self.assertEqual(seen_creds[0].api_token, SECRET_TOKEN)
+        self.assertEqual(seen_creds[0].base_url, "https://api-alt.nocfo.test")
+        for row in report.rows:
+            self.assertNotIn(SECRET_TOKEN, row.detail)
+            self.assertNotIn(SECRET_BUSINESS, row.detail)
+
+    def test_nocfo_auth_token_without_business_reports_missing_business_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.json"
+            cfg.write_text(json.dumps({"api_token": SECRET_TOKEN}), encoding="utf-8")
+            os.chmod(cfg, 0o600)
+            with patch.object(nocfo_client, "nocfo_cli_config_path", return_value=cfg):
+                with patch.dict(os.environ, _clean_nocfo_env(), clear=True):
+                    report = dnr.run_nocfo_doctor_check(nocfo_mode="auto", projects=[])
+        self.assertEqual(report.business_status, "fail")
+        self.assertIn("Missing NOCFO_BUSINESS (token found via nocfo auth)", report.rows[0].detail)
+        self.assertNotIn("Missing NOCFO_API_TOKEN", report.rows[0].detail)
+        self.assertNotIn(SECRET_TOKEN, report.rows[0].detail)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file mode check only")
+    def test_insecure_nocfo_cli_config_surfaces_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.json"
+            cfg.write_text(json.dumps({"api_token": SECRET_TOKEN}), encoding="utf-8")
+            os.chmod(cfg, 0o644)
+            with patch.object(nocfo_client, "nocfo_cli_config_path", return_value=cfg):
+                with patch.dict(
+                    os.environ,
+                    _clean_nocfo_env(NOCFO_BUSINESS=SECRET_BUSINESS),
+                    clear=True,
+                ):
+                    report = dnr.run_nocfo_doctor_check(nocfo_mode="auto", projects=[])
+        self.assertEqual(report.business_status, "fail")
+        self.assertIn("Missing NOCFO_API_TOKEN", report.rows[0].detail)
+        self.assertIn("permissions", report.rows[0].detail.lower())
+        self.assertNotIn(SECRET_TOKEN, report.rows[0].detail)
+        self.assertNotIn(SECRET_BUSINESS, report.rows[0].detail)
+
+
+class DoctorCliNocfoIntegrationTests(_IsolatedNocfoTestCase):
     def test_cli_doctor_supports_nocfo_off_and_offline_flags(self):
         runner = CliRunner()
         with tempfile.TemporaryDirectory() as tmp:

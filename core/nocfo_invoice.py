@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -307,6 +308,58 @@ def load_ops(home: Optional[Path] = None, *, data_dir: Optional[Path] = None) ->
 
 
 OP_STATUSES = {"pending", "created", "rejected"}
+_MARKER_RE = re.compile(r"^gittan:(\d+):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$")
+
+
+def parse_marker(marker: str) -> Optional[Tuple[int, str, str]]:
+    """Parse ``gittan:<contact_id>:<date_from>:<date_to>``, or return ``None``."""
+    match = _MARKER_RE.fullmatch(marker or "")
+    if not match:
+        return None
+    contact_id = int(match.group(1))
+    date_from, date_to = match.group(2), match.group(3)
+    try:
+        date.fromisoformat(date_from)
+        date.fromisoformat(date_to)
+    except ValueError:
+        return None
+    return contact_id, date_from, date_to
+
+
+def created_draft_ops(
+    business: str,
+    home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> List[NocfoOpRow]:
+    """Return unique ``created`` drafts from the op-log for ``business``, newest first.
+
+    When ``date_from`` and ``date_to`` are given, keeps drafts whose marker
+    period overlaps ``[date_from, date_to]``. Deduplicates by ``invoice_id``
+    (keeping the latest op-log entry for each ID).
+    """
+    by_id: Dict[str, NocfoOpRow] = {}
+    order: List[str] = []
+    for row in load_ops(home, data_dir=data_dir):
+        if row.business != business or row.status != "created":
+            continue
+        inv_id = str(row.invoice_id or "").strip()
+        if not inv_id or not inv_id.isdigit() or int(inv_id) <= 0:
+            continue
+        if date_from is not None and date_to is not None:
+            parsed = parse_marker(row.marker)
+            if parsed is None:
+                continue
+            _, op_from, op_to = parsed
+            if op_to < date_from or op_from > date_to:
+                continue
+        if inv_id in by_id:
+            order.remove(inv_id)
+        by_id[inv_id] = row
+        order.append(inv_id)
+    return [by_id[inv_id] for inv_id in reversed(order)]
 
 
 def blocking_markers(

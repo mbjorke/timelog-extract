@@ -37,8 +37,8 @@ from core.nocfo_client import (
     NocfoHttpError,
     get_contact,
     get_product,
+    inspect_nocfo_credentials,
     redact_credentials,
-    resolve_nocfo_credentials,
     verify_business_access,
 )
 from core.nocfo_invoice import missing_receiver_fields
@@ -433,7 +433,8 @@ def run_nocfo_doctor_check(
     raw_token = os.environ.get(ENV_TOKEN) or ""
     raw_business = os.environ.get(ENV_BUSINESS) or ""
     raw_base_url = os.environ.get(ENV_BASE_URL) or ""
-    creds = resolve_nocfo_credentials()
+    cred_status = inspect_nocfo_credentials()
+    creds = cred_status.credentials
 
     def redact(text: str) -> str:
         return _redact_text(
@@ -447,7 +448,14 @@ def run_nocfo_doctor_check(
     raw_projects = _load_projects_for_doctor(projects_config, projects)
     mapped_projects, local_mapping_issues, nocfo_project_count = _inspect_project_mappings(raw_projects)
 
-    has_any_env = bool(raw_token.strip() or raw_business.strip() or raw_base_url.strip() or creds is not None)
+    has_any_env = bool(
+        raw_token.strip()
+        or raw_business.strip()
+        or raw_base_url.strip()
+        or creds is not None
+        or cred_status.token_source is not None
+        or cred_status.config_warning
+    )
     has_any_mapping = bool(mapped_projects or local_mapping_issues)
 
     if mode == "auto" and not has_any_env and not has_any_mapping:
@@ -470,11 +478,7 @@ def run_nocfo_doctor_check(
     unique_product_ids = sorted({m.product_id for m in mapped_projects})
 
     if creds is None:
-        missing_vars = [
-            name
-            for name, val in ((ENV_TOKEN, raw_token), (ENV_BUSINESS, raw_business))
-            if not val.strip()
-        ]
+        missing_vars = list(cred_status.missing)
         if not has_any_env and has_any_mapping and mode == "auto":
             detail = (
                 f"Mappings found for {nocfo_project_count} project(s), "
@@ -482,12 +486,17 @@ def run_nocfo_doctor_check(
             )
             biz_status = "warn"
         elif len(missing_vars) == 1:
-            present_var = ENV_BUSINESS if missing_vars[0] == ENV_TOKEN else ENV_TOKEN
-            detail = f"Missing {missing_vars[0]} ({present_var} is set)"
+            if missing_vars[0] == ENV_BUSINESS and cred_status.token_source == "nocfo_cli":
+                detail = f"Missing {ENV_BUSINESS} (token found via nocfo auth)"
+            else:
+                present_var = ENV_BUSINESS if missing_vars[0] == ENV_TOKEN else ENV_TOKEN
+                detail = f"Missing {missing_vars[0]} ({present_var} is set)"
             biz_status = "fail"
         else:
             detail = f"Missing {ENV_TOKEN} and {ENV_BUSINESS}"
             biz_status = "fail"
+        if ENV_TOKEN in missing_vars and cred_status.config_warning:
+            detail = f"{detail} — {cred_status.config_warning}"
         rows.append(NocfoDoctorRow("NoCFO", biz_status, redact(detail)))
         if local_mapping_issues:
             rows.append(

@@ -76,30 +76,72 @@ Feature: NoCFO draft invoice from approved hours
   `vat_code`, `product_count` = quantity, optional `product`, `description`).
   Name, unit, VAT-exclusive price and VAT are copied from the NoCFO product
   read just before the draft; Gittan only supplies `product_count`.
-- Still unchecked on a real account: whether the row `amount` is read as
-  VAT-exclusive. First live run: one draft for a test contact, open it in NoCFO.
+- First live run done 2026-12-06: one draft created for a test contact, with
+  rows copied from the product and hours as `product_count`. The test product
+  has 0 % VAT, so whether the row `amount` is read as VAT-exclusive is still
+  unchecked; repeat with a VAT-bearing product before a real customer invoice.
+
+### Check the receiver before the POST
+
+- priority: **next** (found on the first live run)
+- NoCFO rejects a draft with HTTP 412 `invoice_preconditions_not_met` when the
+  receiver contact lacks invoicing details. Seen on the live run, one field set at
+  a time: `invoicing_street`, `invoicing_city`, `invoicing_postal_code`, and for a
+  `BUSINESS` contact `contact_business_id`. The response lists them in
+  `field_errors` (`receiver.<field>`), so today the operator fixes one, reruns,
+  and meets the next.
+- Before asking "Create this invoice as a DRAFT?", read the receiver contact
+  (the run already reads the product) and list every missing field at once,
+  with the NoCFO contact page as the place to fix them. `--dry-run` stays
+  offline and only notes that the receiver is not checked.
+- On a 412 anyway (NoCFO's rule set may be wider), print the `field_errors`
+  keys as a list instead of the raw body.
+- An email address is not required for a draft; do not ask for one.
+
+```gherkin
+Feature: Receiver precheck for NoCFO drafts
+
+  Scenario: Missing invoicing details are listed before anything is sent
+    Given a mapped project whose NoCFO contact has no street, city or postal code
+    When I run the command without --dry-run
+    Then I see all three missing fields in one message
+    And I am not asked to create the draft
+    And no invoice request is sent
+
+  Scenario: A business contact also needs its business id
+    Given a BUSINESS contact with a full address and no business id
+    When I run the command without --dry-run
+    Then the message names the missing business id
+
+  Scenario: A complete contact goes straight to the confirmation
+    Given a contact with all invoicing details
+    When I run the command without --dry-run
+    Then I am asked "Create this invoice as a DRAFT in NoCFO?"
+```
 
 ### Later
 
 - `gittan doctor` row for NoCFO token readiness.
+- Read the token stored by `nocfo auth configure` when `NOCFO_API_TOKEN` is unset,
+  so an operator who set up the NoCFO CLI does not export it by hand.
 - Attach the approved hours report (PDF) to the draft, if the API allows it.
 - Read back draft status (accepted / sent / paid) for the effective hourly rate.
 - Partner OAuth instead of a personal token — `do not build yet`.
 
 ## Traceability
 
-Live verification against a real NoCFO account is still open (see "Verify
-against a live account" above), hence `conditional GO`.
+A first live draft was created on 2026-12-06; the VAT check and the receiver
+precheck are still open (see above), hence `conditional GO`.
 
 - story_id: GH-585
 - spec_status: draft
 - implementation_status: built
 - created_at: 2026-11-26
-- last_updated_at: 2026-11-26
+- last_updated_at: 2026-12-06
 - implementation.pr: #585
 - implementation.branch: task/nocfo-draft-invoice
 - implementation.commits: []
-- validation.evidence: tests/test_nocfo_invoice.py (synthetic data, all network calls mocked); no live NoCFO call yet
+- validation.evidence: tests/test_nocfo_invoice.py (synthetic data, all network calls mocked); one live draft on a test contact (2026-12-06)
 - validation.decision: conditional GO
 - covers: nocfo-invoice
 - related:
@@ -121,3 +163,6 @@ against a live account" above), hence `conditional GO`.
     draft, so a `--force-new` retry after a lost response reuses its own key.
   - 2026-11-26: A `created` row settles every attempt that sent its key, so a
     successful same-body retry clears the earlier unknown outcome.
+  - 2026-12-06: First live draft on a test contact. Added "Check the receiver
+    before the POST" after NoCFO answered 412 for missing receiver invoicing
+    details, and a later item to reuse the NoCFO CLI's stored token.

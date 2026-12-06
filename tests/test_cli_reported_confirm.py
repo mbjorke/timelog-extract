@@ -113,6 +113,29 @@ class ConfirmCommandTests(unittest.TestCase):
             self.assertIn("already=1", result.output)
             self.assertEqual(len(rt.query(states={"confirmed", "edited"})), 1)
 
+    def test_one_cent_less_is_an_edit(self):
+        tmp, store = _temp_store()
+        with tmp, store:
+            result, _ = _invoke(["--item", "Alpha@2026-06-18=2.49"], [_proposal(hours=2.5)])
+            self.assertEqual(result.exit_code, 0, msg=result.output)
+            recs = rt.query(states={"edited"})
+            self.assertEqual([(r.hours, r.edited_from_hours) for r in recs], [(2.49, 2.5)])
+
+    def test_equal_hours_stay_confirmed(self):
+        tmp, store = _temp_store()
+        with tmp, store:
+            _invoke(["--item", "Alpha@2026-06-18=2.50"], [_proposal(hours=2.5)])
+            self.assertEqual(len(rt.query(states={"confirmed"})), 1)
+            self.assertEqual(rt.query(states={"edited"}), [])
+
+    def test_duplicate_item_counts_once_in_dry_run(self):
+        tmp, store = _temp_store()
+        with tmp, store:
+            result, _ = _invoke(["--dry-run", "--item", "Alpha@2026-06-18", "--item", "Alpha@2026-06-18"], [_proposal()])
+            self.assertIn("confirmed=1", result.output)
+            self.assertIn("already=1", result.output)
+            self.assertEqual(rt.query(), [])
+
     def test_dry_run_writes_nothing(self):
         tmp, store = _temp_store()
         with tmp, store:

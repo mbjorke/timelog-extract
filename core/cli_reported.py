@@ -208,6 +208,7 @@ def reported_confirm(
     proposals = build_reported_proposals(report)
 
     confirmed = edited = already = missing = 0
+    planned: set[tuple[str, str]] = set()  # project-days handled in this run (dry-run writes nothing)
     for project, day, hours in wanted:
         matches = [p for p in proposals if p.project == project and p.date == day]
         if not matches:
@@ -215,13 +216,14 @@ def reported_confirm(
             typer.echo(f"{day}  {project}  no observed time: not confirmed")
             continue
         observed = round(sum(p.hours for p in matches), 2)
-        if _day_already_reported(matches[0]):
+        if (project, day) in planned or _day_already_reported(matches[0]):
             # Whole-day confirm: any earlier confirmed/edited record for this
             # project-day (e.g. per-issue records from `reported review --git-repo`)
             # means the day is settled. Writing again would count the hours twice.
             already += len(matches)
             typer.echo(f"{day}  {project}  already reported")
             continue
+        planned.add((project, day))
         for index, rec in enumerate(matches):
             if _already_reported(rec):
                 already += 1
@@ -229,7 +231,7 @@ def reported_confirm(
                 continue
             # A wanted total that differs is applied to the first proposal of the
             # project-day; any siblings (per-issue splits) keep their own hours.
-            if hours is not None and index == 0 and abs(hours - observed) >= 0.01:
+            if hours is not None and index == 0 and round(hours * 100) != round(observed * 100):
                 new_hours = round(rec.hours + (hours - observed), 2)
                 if new_hours <= 0:
                     raise typer.BadParameter(f"{project}@{day}: {hours} h leaves no time for this record")

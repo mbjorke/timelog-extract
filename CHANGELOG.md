@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Feat: `gittan customers-show --json` and `gittan customers-set SLUG` read and edit
+  the customer files in `<gittan home>/invoice/customers/` without prompts (`--name`,
+  `--hourly-rate` or `none`, `--billing-model`, `--add-key`/`--remove-key`, `--create`).
+  Edits touch only those top-level keys line by line, so comments and other keys
+  stay; a shape the editor does not understand is refused, not guessed. A backup goes
+  to `customers/.backup/` before each save. For the Gittan web view's customer dialog.
 - Feat: `gittan nocfo-invoice` reads the NoCFO receiver before asking and lists
   every missing invoicing field at once (street, city, postal code, and a
   business id when the contact is a company). A 412 prints those field names

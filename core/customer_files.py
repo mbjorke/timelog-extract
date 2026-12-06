@@ -92,8 +92,17 @@ def _split_comment(raw: str) -> tuple[str, Optional[str]]:
     """(value, comment text after '#') for the part after ``key:``. A ``#`` inside quotes is value."""
     raw = raw.strip()
     start = 0
-    if raw[:1] in ("\"", "'"):
-        close = raw.find(raw[0], 1)
+    if raw[:1] == '"':
+        close = raw.find('"', 1)
+        start = close + 1 if close > 0 else 0
+    elif raw[:1] == "'":
+        # In single quotes, '' is an escaped apostrophe, not the closing quote.
+        close = 1
+        while True:
+            close = raw.find("'", close)
+            if close < 0 or raw[close + 1 : close + 2] != "'":
+                break
+            close += 2
         start = close + 1 if close > 0 else 0
     if raw[start:].startswith("#") and start == 0:
         return "", raw[1:]

@@ -129,6 +129,7 @@ class ReviewFindingTests(unittest.TestCase):
         )
         # YAML single-quote escape is decoded; backslash escapes are refused.
         self.assertEqual(parse_customer("c", "display_name: 'O''Brien Ltd'\n").display_name, "O'Brien Ltd")
+        self.assertEqual(parse_customer("c", "display_name: 'O''Brien #1 Ltd' # note\n").display_name, "O'Brien #1 Ltd")
         with self.assertRaises(CustomerFileError):
             parse_customer("c", 'display_name: "Tab\\tCo"\n')
         # Customer keys keep inner spaces so they match the project value exactly.

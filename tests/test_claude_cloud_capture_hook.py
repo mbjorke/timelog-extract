@@ -31,7 +31,8 @@ _FAKE_GITTAN = textwrap.dedent(
     #!/usr/bin/env bash
     echo "$@" >> "$FAKE_GITTAN_LOG"
     [ "${FAKE_GITTAN_FAIL:-0}" = "1" ] && { echo "boom" >&2; exit 3; }
-    [ "${FAKE_GITTAN_DISABLED:-0}" = "1" ] && exit 0
+    [ "${FAKE_GITTAN_DISABLED:-0}" = "1" ] && { echo "Capture skipped: shadow_log is not on."; exit 0; }
+    [ "${FAKE_GITTAN_EMPTY:-0}" = "1" ] && exit 0
     device=""
     while [ $# -gt 0 ]; do
       [ "$1" = "--device" ] && device="$2"
@@ -195,8 +196,38 @@ class CloudCaptureHookTests(unittest.TestCase):
         self._run()
         self.assertEqual(self._remote_files(), ["README.md"])
         _git(self.data, "remote", "set-url", "origin", good)
+        result = self._run(event="SessionEnd", FAKE_GITTAN_EMPTY="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", self._remote_files())
+
+    def test_a_failed_capture_still_uploads_pending_commits(self):
+        good = _git(self.data, "remote", "get-url", "origin").stdout.strip()
+        _git(self.data, "remote", "set-url", "origin", str(self.data / "nowhere.git"))
+        self._run()
+        _git(self.data, "remote", "set-url", "origin", good)
+        result = self._run(event="SessionEnd", FAKE_GITTAN_FAIL="1")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("capture failed", result.stderr)
+        self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", self._remote_files())
+
+    def test_opt_out_stops_publishing_pending_commits(self):
+        good = _git(self.data, "remote", "get-url", "origin").stdout.strip()
+        _git(self.data, "remote", "set-url", "origin", str(self.data / "nowhere.git"))
+        self._run()
+        _git(self.data, "remote", "set-url", "origin", good)
         result = self._run(event="SessionEnd", FAKE_GITTAN_DISABLED="1")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._remote_files(), ["README.md"])
+
+    def test_a_local_deletion_survives_a_conflicting_upstream_edit(self):
+        (self.other / "README.md").write_text("upstream\n", encoding="utf-8")
+        _git(self.other, "commit", "-qam", "other")
+        _git(self.other, "push", "-q")
+        (self.data / "README.md").unlink()
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.data / "README.md").exists())
+        self.assertEqual(_git(self.data, "diff", "--name-only", "--diff-filter=U").stdout, "")
         self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", self._remote_files())
 
     def test_missing_gittan_is_reported(self):

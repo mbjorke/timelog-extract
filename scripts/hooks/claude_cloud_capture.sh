@@ -65,18 +65,26 @@ if [ -z "$GITTAN_CMD" ] || [ ! -x "$GITTAN_CMD" ]; then
   exit 0
 fi
 
+capture_ok=1
 if ! out="$(GITTAN_HOME="$DATA_DIR" "$GITTAN_CMD" capture --if-enabled --device "$device" 2>&1)"; then
-  log "capture failed"
+  # Don't commit a half-written capture, but still upload commits that earlier
+  # runs could not push: they vanish with the container otherwise.
+  capture_ok=0
+  log "capture failed; uploading any pending commits"
   printf '%s\n' "$out" >&2
-  exit 0
 fi
+
+# shadow_log off means the operator opted out: publish nothing, not even
+# commits a previous run left unpushed.
+case "$out" in
+  *"Capture skipped"*) exit 0 ;;
+esac
 
 cd "$DATA_DIR" || exit 0
 
 # Only the evidence store is ours to commit. Anything else in the data repo
-# (config, including the edit that turns shadow_log off) is left alone, and a
-# disabled capture writes no evidence, so it commits nothing.
-if [ -n "$(git status --porcelain -- evidence 2>/dev/null)" ]; then
+# (config, including the edit that turns shadow_log off) is left alone.
+if [ "$capture_ok" = "1" ] && [ -n "$(git status --porcelain -- evidence 2>/dev/null)" ]; then
   git add -A -- evidence 2>/dev/null || { log "git add failed"; exit 0; }
   if ! out="$(git commit -q -m "capture: $device ($(date '+%Y-%m-%d %H:%M'))" -- evidence 2>&1)"; then
     log "commit failed"; printf '%s\n' "$out" >&2; exit 0
@@ -106,8 +114,13 @@ fi
 conflicted="$(git diff --name-only --diff-filter=U 2>/dev/null)"
 if [ -n "$conflicted" ]; then
   printf '%s\n' "$conflicted" | while IFS= read -r f; do
-    git checkout -q --theirs -- "$f" 2>/dev/null
-    git reset -q -- "$f" 2>/dev/null
+    if git checkout -q --theirs -- "$f" 2>/dev/null; then
+      git reset -q -- "$f" 2>/dev/null
+    else
+      # No local version: the local edit was a deletion. Keep it deleted.
+      git reset -q -- "$f" 2>/dev/null
+      rm -f -- "$f"
+    fi
   done
   log "local edits conflicted with upstream; kept the local version (also in git stash): $(printf '%s' "$conflicted" | tr '\n' ' ')"
 fi

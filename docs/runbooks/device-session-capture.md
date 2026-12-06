@@ -80,7 +80,9 @@ Set it up once in the cloud environment:
    for event in ("Stop", "SessionEnd"):
        groups = s.setdefault("hooks", {}).setdefault(event, [])
        if not any(h.get("command") == cmd for g in groups for h in g.get("hooks", [])):
-           groups.append({"hooks": [{"type": "command", "command": cmd}]})
+           # SessionEnd hooks get a short default timeout; capture + push needs more.
+           hook = {"type": "command", "command": cmd, "timeout": 120}
+           groups.append({"hooks": [hook]})
    p.write_text(json.dumps(s, indent=2))
    PY
    ```
@@ -90,7 +92,9 @@ Every container shares one host name, so the device label is
 Only the `evidence/` folder is committed; a commit that failed to push is
 retried on the next run. A `Stop` run is
 skipped if the last one was under 5 minutes ago (`GITTAN_CLOUD_CAPTURE_MIN_SECONDS`);
-`SessionEnd` always runs. The hook never fails the session: a missing binary, a
+`SessionEnd` always runs (registered with a 120 s timeout so the push can finish).
+With `shadow_log` off the hook publishes nothing, not even commits an earlier run
+could not push. The hook never fails the session: a missing binary, a
 failed capture or a failed push is printed to stderr and the turn goes on.
 
 ## On your main device

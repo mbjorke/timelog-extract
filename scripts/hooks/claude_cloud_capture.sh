@@ -131,7 +131,9 @@ if [ -n "$conflicted" ]; then
   printf '%s\n' "$conflicted" | while IFS= read -r f; do
     # Stage 3 is the stashed (local) side. Without it the local edit was a
     # deletion. Clear the conflict only once the file holds the local result.
-    if git ls-files -u -- "$f" | awk '$3 == 3 { found = 1 } END { exit !found }'; then
+    if ! stages="$(git ls-files -u -- "$f" 2>/dev/null)"; then
+      log "could not read conflict stages for $f; left untouched"
+    elif printf '%s\n' "$stages" | awk '$3 == 3 { found = 1 } END { exit !found }'; then
       git checkout -q --theirs -- "$f" 2>/dev/null && git reset -q -- "$f" 2>/dev/null \
         || log "could not resolve $f to the local version; left in conflict"
     else

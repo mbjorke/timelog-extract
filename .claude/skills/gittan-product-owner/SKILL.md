@@ -22,9 +22,6 @@ median age across all open issues was 41 days, and 49 of 80 closed issues closed
 the same day they were opened. See the *Issue lifecycle* section of the
 canonical doc.
 
-**Current direction (Dec 2026):** order work by the hours → approved basis →
-invoice path, slice `now` items to one small PR per weekday reviewed by
-CodeRabbit, and give each one an automated test on existing mock data (manual
-testing is capped at 1 h/week). Details: *Current direction* in the canonical doc.
+**Read *Current direction* in the canonical doc first.**
 
 Policy (branches, safety, tests, PR language): **`AGENTS.md`**.

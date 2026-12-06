@@ -31,7 +31,9 @@ task-prompts where the two conflict.
 - **One small feature per weekday.** Slice `now` items so each fits one PR
   that an agent can build in a day and CodeRabbit (the "rabbits", see
   [`rabbit-loop.md`](rabbit-loop.md)) can review. If an item can't ship in one
-  PR, split it before marking it `now`. Nothing merges without Marcus's approval.
+  PR, split it before marking it `now`. Merging follows the ship gate in
+  [`rabbit-loop.md`](rabbit-loop.md): `SAFE` may auto-merge once converged,
+  `NEEDS_HUMAN` waits for Marcus.
 - **The test bot carries the testing.** Marcus tests by hand at most 1 hour a
   week. Every `now` item must name the automated test that proves it (unit
   tests here, Playwright E2E in `briox-buddy`) in its *validation* line, and

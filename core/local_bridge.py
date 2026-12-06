@@ -4,22 +4,14 @@ The web view (gittan-hive) can be opened from anywhere, but the data it edits
 stays on this machine: hours, project rules, customers and keys never leave it.
 This bridge listens on 127.0.0.1 only and answers the same ``/__gittan/*``
 requests the web view's dev server used to answer, by running the same
-prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``),
-and ``/__gittan/summarize`` runs the person's own configured AI command
+prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``).
+``/__gittan/report`` returns ``gittan report`` as JSON for the week view.
+``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``).
 
-Guards, in order:
-
-- **Loopback only.** The socket binds 127.0.0.1; a peer that is not loopback is
-  refused anyway.
-- **Host header** must name this bridge on a loopback name, so a hostile
-  page cannot reach it through DNS rebinding.
-- **Origin.** A browser request must come from a loopback page or from an
-  origin passed with ``--allow-origin``. Any other web page gets 403 and no
-  CORS headers, so the browser hides the answer from it as well.
-- **POST for reads too**, JSON body only, so no plain link or form can read data.
-- **argv, no shell**; values come after ``--`` or after their flag, and a value
-  starting with ``-`` is refused.
+Guards, in order: a loopback socket, a loopback Host header, an Origin that is
+loopback or passed with ``--allow-origin``, POST with a JSON body, and argv
+with no shell. A value starting with ``-`` is refused.
 """
 
 from __future__ import annotations
@@ -30,6 +22,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
@@ -44,6 +37,7 @@ ROUTE_PREFIX = "/__gittan/"
 MAX_BODY = 200_000  # a week of rows for /summarize; edits are far smaller
 MAX_ITEMS = 50
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 
 
@@ -151,7 +145,26 @@ def customers_args(body: dict) -> list[str]:
     ]
 
 
-# --- billing: what briox-buddy's dev/build-billing.mjs wrote to billing.json ---
+def report_args(body: dict) -> list[str]:
+    """``gittan report`` for the week view. Defaults to the last 90 days, same as the export."""
+    from datetime import date, timedelta
+
+    start = body.get("from")
+    end = body.get("to")
+    if start is None and end is None:
+        today = date.today()
+        start, end = (today - timedelta(days=90)).isoformat(), today.isoformat()
+    for label, value in (("from", start), ("to", end)):
+        if not isinstance(value, str) or not DAY.fullmatch(value):
+            raise BadRequest(f"{label} must be YYYY-MM-DD")
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            raise BadRequest(f"{label} must be YYYY-MM-DD") from None
+    if start > end:
+        raise BadRequest("from must be on or before to")
+    return ["report", "--from", start, "--to", end, "--screen-time", "off",
+            "--shadow-replay", "on", "--format", "json", "--quiet"]
 
 
 def build_billing(projects_config: Path, data_dir: Optional[Path] = None) -> dict:
@@ -263,18 +276,17 @@ def normalise_origin(raw: str) -> str:
     return f"{parts.scheme}://{parts.netloc}".lower()
 
 
-# --- running the CLI -------------------------------------------------------------
-
 Runner = Callable[[list[str]], tuple[bool, str]]
 
 
 def run_gittan(args: list[str]) -> tuple[bool, str]:
     """This same Gittan, in a child process, so each request is one plain CLI run."""
     cmd = [sys.executable, "-c", "import timelog_extract; timelog_extract.main()", *args]
+    timeout = 180 if args[:1] == ["report"] else 60
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return False, "gittan took longer than 60 seconds"
+        return False, f"gittan took longer than {timeout} seconds"
     if done.returncode != 0:
         return False, f"{done.stdout}\n{done.stderr}".strip()
     return True, done.stdout.strip()
@@ -287,9 +299,50 @@ class BridgeConfig:
     allowed_origins: frozenset[str] = field(default_factory=frozenset)
     runner: Runner = run_gittan
     data_dir: Optional[Path] = None
-    # Requests run in parallel threads; each edit command reads a whole file and
-    # replaces it, so commands run one at a time to never lose a save.
+    # Edits replace a whole file, so they run one at a time.
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+_REPORT_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
+_REPORT_CACHE_LOCK = threading.Lock()
+_REPORT_RUN_LOCK = threading.Lock()
+_REPORT_CACHE_SECONDS = 30.0
+_REPORT_CACHE_MAX = 4
+_REPORT_EPOCH = 0
+
+
+def clear_report_cache() -> None:
+    global _REPORT_EPOCH
+    with _REPORT_CACHE_LOCK:
+        _REPORT_CACHE.clear()
+        _REPORT_EPOCH += 1
+
+
+def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
+    key = tuple(args)
+    now = time.monotonic()
+    with _REPORT_CACHE_LOCK:
+        for stale in [k for k, (at, _) in _REPORT_CACHE.items() if now - at >= _REPORT_CACHE_SECONDS]:
+            del _REPORT_CACHE[stale]
+        hit = _REPORT_CACHE.get(key)
+        if hit is not None:
+            return True, hit[1]
+    # Own lock: reports never overlap, and a project save is not blocked.
+    with _REPORT_RUN_LOCK:
+        with _REPORT_CACHE_LOCK:
+            epoch = _REPORT_EPOCH
+            hit = _REPORT_CACHE.get(key)
+            if hit is not None and time.monotonic() - hit[0] < _REPORT_CACHE_SECONDS:
+                return True, hit[1]
+        ok, output = config.runner(args)
+        if not ok:
+            return ok, output
+        with _REPORT_CACHE_LOCK:
+            if epoch == _REPORT_EPOCH:
+                _REPORT_CACHE[key] = (time.monotonic(), output)
+                while len(_REPORT_CACHE) > _REPORT_CACHE_MAX:
+                    _REPORT_CACHE.pop(min(_REPORT_CACHE, key=lambda k: _REPORT_CACHE[k][0]))
+    return ok, output
 
 
 def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
@@ -300,6 +353,21 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return 200, {"ok": True, "gittan": package_version()}
     if route == "billing":
         return 200, {"ok": True, "data": build_billing(config.projects_config, config.data_dir)}
+    if route == "report":
+        try:
+            args = report_args(body)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
+        args = [args[0], "--projects-config", str(config.projects_config), *args[1:]]
+        ok, output = _cached_report(config, args)
+        data = None
+        if ok:
+            try:
+                data = json.loads(output)
+            except ValueError:
+                data = None
+        good = ok and isinstance(data, dict)
+        return 200, {"ok": good, "data": data, "output": "" if good else output[:500]}
     if route == "summarize":
         from core.summarize import SummarizeError, summarize
 
@@ -312,7 +380,6 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return 404, {"error": "unknown route"}
     try:
         args = builders[route](body)
-        # The child edits the same projects file this bridge was started with.
         flag = "--config" if route == "projects" else "--projects-config"
         args = [args[0], flag, str(config.projects_config), *args[1:]]
     except BadRequest as exc:
@@ -326,6 +393,8 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         except ValueError:
             data = None
     good = ok and data is not None
+    if good and args[0] == "projects-set" and "--dry-run" not in args:
+        clear_report_cache()
     return 200, {"ok": good, "data": data, "output": "" if good else output}
 
 

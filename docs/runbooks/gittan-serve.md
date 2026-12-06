@@ -20,6 +20,7 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 | --- | --- | --- |
 | `/__gittan/health` | `{}` | version check |
 | `/__gittan/billing` | `{}` | customers + project-to-customer map (`billing.json` shape) |
+| `/__gittan/report` | `{}` or `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` | `gittan report` as JSON (last 90 days when the dates are omitted). The week view uses this when no export file is present. |
 | `/__gittan/projects` | `{"action": "show"}` / `{"action": "set", ...}` | `gittan projects-show` / `projects-set` |
 | `/__gittan/customers` | `{"action": "show"}` / `{"action": "set", ...}` | `gittan customers-show` / `customers-set` |
 | `/__gittan/summarize` | `{"range": "...", "rows": [...], "language": "sv"}` | your AI command, see below |

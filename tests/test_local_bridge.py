@@ -7,14 +7,18 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from core.local_bridge import (
+    _REPORT_CACHE,
+    _REPORT_CACHE_MAX,
     BadRequest,
     BridgeConfig,
     build_billing,
+    clear_report_cache,
     cors_origin,
     customers_args,
     host_allowed,
@@ -22,6 +26,7 @@ from core.local_bridge import (
     normalise_origin,
     origin_allowed,
     projects_args,
+    report_args,
     run_gittan,
 )
 
@@ -86,6 +91,24 @@ class ArgsTests(unittest.TestCase):
             with self.assertRaises(BadRequest, msg=bad):
                 customers_args(bad)
 
+    def test_report_contract(self):
+        args = report_args({"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(args[:5], ["report", "--from", "2026-12-01", "--to", "2026-12-06"])
+        self.assertIn("--format", args)
+        self.assertIn("json", args)
+        default = report_args({})
+        self.assertEqual(default[0], "report")
+        self.assertRegex(default[2], r"\d{4}-\d{2}-\d{2}")
+        self.assertLessEqual(default[2], default[4])
+        for bad in (
+            {"from": "yesterday"},
+            {"from": "2026-12-06", "to": "2026-12-01"},
+            {"to": 1},
+            {"from": "2026-02-30", "to": "2026-03-01"},
+        ):
+            with self.assertRaises(BadRequest, msg=bad):
+                report_args(bad)
+
 
 class GuardTests(unittest.TestCase):
     def test_origins(self):
@@ -138,6 +161,7 @@ class ServerTests(unittest.TestCase):
     """A real server on a free port; the CLI runs for real against a synthetic GITTAN_HOME."""
 
     def setUp(self):
+        _REPORT_CACHE.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.home = _home(self.tmp.name)
         self.env = patch.dict(os.environ, {"GITTAN_HOME": str(self.home)})
@@ -225,6 +249,151 @@ class ServerTests(unittest.TestCase):
         path = str(self.home / "timelog_projects.json")
         self.assertEqual(calls[0][:3], ["projects-show", "--config", path])
         self.assertEqual(calls[1][:3], ["customers-show", "--projects-config", path])
+
+    def test_report_uses_the_bridge_projects_config(self):
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, '{"version": "4"}')
+        status, _, body = self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(body["data"]["version"], "4")
+        path = str(self.home / "timelog_projects.json")
+        self.assertEqual(calls[0][:3], ["report", "--projects-config", path])
+        self.assertIn("--screen-time", calls[0])
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(len(calls), 1)
+
+    def test_report_cache_drops_expired_entries_and_stays_small(self):
+        import time
+
+        stale = ("report", "--projects-config", "old")
+        _REPORT_CACHE[stale] = (time.monotonic() - 60, "{}")
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, '{"version": "4"}')
+        for day in range(1, 6):
+            self.request("POST", "report", {"from": f"2026-11-{day:02d}", "to": f"2026-11-{day:02d}"})
+        self.assertNotIn(stale, _REPORT_CACHE)
+        self.assertLessEqual(len(_REPORT_CACHE), _REPORT_CACHE_MAX)
+        self.assertEqual(len(calls), 5)
+
+    def test_report_does_not_hold_the_edit_lock(self):
+        seen = []
+
+        def runner(args):
+            seen.append(self.config.lock.acquire(blocking=False))
+            if seen[-1]:
+                self.config.lock.release()
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        status, _, body = self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(seen, [True])
+
+    def test_reports_do_not_capture_evidence_at_the_same_time(self):
+        arrived = []
+        release = threading.Event()
+
+        def runner(args):
+            arrived.append(1)
+            if len(arrived) == 1:
+                release.wait(2)
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        threads = [
+            threading.Thread(
+                target=self.request,
+                args=("POST", "report", {"from": f"2026-10-0{day}", "to": f"2026-10-0{day}"}),
+            )
+            for day in (1, 2)
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            deadline = time.monotonic() + 1
+            while len(arrived) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            self.assertEqual(len(arrived), 1)
+        finally:
+            release.set()
+        for thread in threads:
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(len(arrived), 2)
+
+    def test_a_save_during_a_report_is_not_cached(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args[0])
+            if args[0] == "report":
+                clear_report_cache()
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(_REPORT_CACHE, {})
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(calls.count("report"), 2)
+
+    def test_saved_project_rule_drops_the_cached_report(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args[0])
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.request(
+            "POST",
+            "projects",
+            {"action": "set", "project": "kettu-portal", "addTerms": ["kettu.example"], "dryRun": True},
+        )
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(calls.count("report"), 1)
+        self.request(
+            "POST",
+            "projects",
+            {"action": "set", "project": "kettu-portal", "addTerms": ["kettu.example"]},
+        )
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(calls.count("report"), 2)
+
+    def test_report_rejects_a_bad_date_without_running(self):
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, "{}")
+        for body in (
+            {"from": "yesterday", "to": "2026-12-06"},
+            {"from": "2026-02-30", "to": "2026-03-01"},
+        ):
+            status, _, _ = self.request("POST", "report", body)
+            self.assertEqual(status, 400, body)
+        self.assertEqual(calls, [])
+
+    def test_report_returns_sessions_from_the_worklog(self):
+        day = "2026-12-06"
+        (self.home / "TIMELOG.md").write_text(
+            f"# TIMELOG\n\n## {day} 09:15\n- kettu: drafted the intake form\n\n"
+            f"## {day} 13:40\n- kettu: reviewed the intake form\n",
+            encoding="utf-8",
+        )
+        config = json.loads((self.home / "timelog_projects.json").read_text(encoding="utf-8"))
+        config["worklog"] = "TIMELOG.md"
+        (self.home / "timelog_projects.json").write_text(json.dumps(config), encoding="utf-8")
+        status, _, body = self.request("POST", "report", {"from": day, "to": day})
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"], body.get("output"))
+        sessions = [
+            session
+            for bucket in (body["data"].get("days") or {}).values()
+            for session in (bucket.get("sessions") or [])
+        ]
+        self.assertGreaterEqual(len(sessions), 1)
+        self.assertIn("kettu-portal", sessions[0].get("projects") or [])
 
     def test_bad_request_runs_nothing(self):
         calls = []

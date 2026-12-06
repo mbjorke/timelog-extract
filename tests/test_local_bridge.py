@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from core.local_bridge import (
     _REPORT_CACHE,
+    _REPORT_CACHE_MAX,
     BadRequest,
     BridgeConfig,
     build_billing,
@@ -254,6 +255,58 @@ class ServerTests(unittest.TestCase):
         self.assertIn("--screen-time", calls[0])
         self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
         self.assertEqual(len(calls), 1)
+
+    def test_report_cache_drops_expired_entries_and_stays_small(self):
+        import time
+
+        stale = ("report", "--projects-config", "old")
+        _REPORT_CACHE[stale] = (time.monotonic() - 60, "{}")
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, '{"version": "4"}')
+        for day in range(1, 6):
+            self.request("POST", "report", {"from": f"2026-11-{day:02d}", "to": f"2026-11-{day:02d}"})
+        self.assertNotIn(stale, _REPORT_CACHE)
+        self.assertLessEqual(len(_REPORT_CACHE), _REPORT_CACHE_MAX)
+        self.assertEqual(len(calls), 5)
+
+    def test_report_does_not_hold_the_edit_lock(self):
+        seen = []
+
+        def runner(args):
+            seen.append(self.config.lock.acquire(blocking=False))
+            if seen[-1]:
+                self.config.lock.release()
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        status, _, body = self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(seen, [True])
+
+    def test_saved_project_rule_drops_the_cached_report(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args[0])
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.request(
+            "POST",
+            "projects",
+            {"action": "set", "project": "kettu-portal", "addTerms": ["kettu.example"], "dryRun": True},
+        )
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(calls.count("report"), 1)
+        self.request(
+            "POST",
+            "projects",
+            {"action": "set", "project": "kettu-portal", "addTerms": ["kettu.example"]},
+        )
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(calls.count("report"), 2)
 
     def test_report_rejects_a_bad_date_without_running(self):
         calls = []

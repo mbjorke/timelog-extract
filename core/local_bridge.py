@@ -5,8 +5,7 @@ stays on this machine: hours, project rules, customers and keys never leave it.
 This bridge listens on 127.0.0.1 only and answers the same ``/__gittan/*``
 requests the web view's dev server used to answer, by running the same
 prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``).
-``/__gittan/report`` runs ``gittan report`` and returns the truth payload, so
-the week view can show hours when no export file is sitting next to the app.
+``/__gittan/report`` returns ``gittan report`` as JSON for the week view.
 ``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``).
 
@@ -171,13 +170,8 @@ def report_args(body: dict) -> list[str]:
     if start > end:
         raise BadRequest("from must be on or before to")
     return [
-        "report",
-        "--from", start,
-        "--to", end,
-        "--screen-time", "off",
-        "--shadow-replay", "on",
-        "--format", "json",
-        "--quiet",
+        "report", "--from", start, "--to", end, "--screen-time", "off",
+        "--shadow-replay", "on", "--format", "json", "--quiet",
     ]
 
 
@@ -324,23 +318,34 @@ class BridgeConfig:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
-# Opening the app asks for the report twice (the start page, then the week).
-# A second identical ask within this window reuses the first answer.
 _REPORT_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
+_REPORT_CACHE_LOCK = threading.Lock()
 _REPORT_CACHE_SECONDS = 30.0
+_REPORT_CACHE_MAX = 4
+
+
+def clear_report_cache() -> None:
+    with _REPORT_CACHE_LOCK:
+        _REPORT_CACHE.clear()
 
 
 def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
     key = tuple(args)
     now = time.monotonic()
-    with config.lock:
+    with _REPORT_CACHE_LOCK:
+        for stale in [k for k, (at, _) in _REPORT_CACHE.items() if now - at >= _REPORT_CACHE_SECONDS]:
+            del _REPORT_CACHE[stale]
         hit = _REPORT_CACHE.get(key)
-        if hit is not None and now - hit[0] < _REPORT_CACHE_SECONDS:
+        if hit is not None:
             return True, hit[1]
-        ok, output = config.runner(args)
-        if ok:
-            _REPORT_CACHE[key] = (time.monotonic(), output)
+    ok, output = config.runner(args)
+    if not ok:
         return ok, output
+    with _REPORT_CACHE_LOCK:
+        _REPORT_CACHE[key] = (time.monotonic(), output)
+        while len(_REPORT_CACHE) > _REPORT_CACHE_MAX:
+            _REPORT_CACHE.pop(min(_REPORT_CACHE, key=lambda k: _REPORT_CACHE[k][0]))
+    return ok, output
 
 
 def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
@@ -393,6 +398,8 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         except ValueError:
             data = None
     good = ok and data is not None
+    if good and args[0] == "projects-set" and "--dry-run" not in args:
+        clear_report_cache()
     return 200, {"ok": good, "data": data, "output": "" if good else output}
 
 

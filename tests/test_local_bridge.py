@@ -213,6 +213,15 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual((body["ok"], body["configured"]), (False, False))
 
+    def test_children_use_the_bridge_projects_config(self):
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, "{}")
+        self.request("POST", "projects", {"action": "show"})
+        self.request("POST", "customers", {"action": "show"})
+        path = str(self.home / "timelog_projects.json")
+        self.assertEqual(calls[0][:3], ["projects-show", "--config", path])
+        self.assertEqual(calls[1][:3], ["customers-show", "--projects-config", path])
+
     def test_bad_request_runs_nothing(self):
         calls = []
         self.config.runner = lambda args: calls.append(args) or (True, "{}")

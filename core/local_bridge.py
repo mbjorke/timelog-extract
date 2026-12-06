@@ -277,6 +277,9 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return 404, {"error": "unknown route"}
     try:
         args = builders[route](body)
+        # The child edits the same projects file this bridge was started with.
+        flag = "--config" if route == "projects" else "--projects-config"
+        args = [args[0], flag, str(config.projects_config), *args[1:]]
     except BadRequest as exc:
         return 400, {"error": str(exc)}
     with config.lock:

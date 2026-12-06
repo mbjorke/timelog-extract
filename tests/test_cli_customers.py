@@ -17,6 +17,8 @@ from core.customer_files import (
     CustomerFileError,
     apply_change,
     parse_customer,
+    read_customer_text,
+    write_customer,
     yaml_scalar,
 )
 
@@ -99,6 +101,30 @@ class ReviewFindingTests(unittest.TestCase):
         for text in ("123", "true", "No", "null", "~", "1.5", "2026-01-01", "12:30"):
             self.assertEqual(yaml_scalar(text), f'"{text}"', msg=text)
         self.assertEqual(yaml_scalar("Kettu Oy"), "Kettu Oy")
+
+    def test_refuses_continued_or_nested_list_items(self):
+        for text in (
+            "gittan_customer_keys:\n  - Alpha\n    Beta\n",
+            "gittan_customer_keys:\n  - Alpha\n    - Beta\n",
+        ):
+            with self.assertRaises(CustomerFileError, msg=text):
+                apply_change(text, CustomerChange(add_keys=["gamma"]))
+
+    def test_refuses_quoted_owned_keys(self):
+        for text in ('"gittan_customer_keys":\n  - a\n', "'display_name': Old\n"):
+            with self.assertRaises(CustomerFileError, msg=text):
+                apply_change(text, CustomerChange(display_name="New", add_keys=["b"]))
+
+    def test_keeps_crlf_and_missing_final_newline(self):
+        text = "# note\r\ndisplay_name: Old\r\nhourly_rate_eur: 90"
+        after = apply_change(text, CustomerChange(display_name="New"))
+        self.assertEqual(after, "# note\r\ndisplay_name: New\r\nhourly_rate_eur: 90")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.yaml"
+            path.write_bytes(text.encode())
+            self.assertEqual(read_customer_text(path), text)
+            write_customer(path, after)
+            self.assertEqual(path.read_bytes(), after.encode())
 
 
 class CustomersCommandTests(unittest.TestCase):

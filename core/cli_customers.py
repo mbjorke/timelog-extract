@@ -24,6 +24,7 @@ from core.customer_files import (
     customers_dir,
     load_customers,
     parse_customer,
+    read_customer_text,
     write_customer,
 )
 
@@ -115,7 +116,7 @@ def customers_set(
 
     path = customers_dir() / f"{slug}.yaml"
     if path.is_file():
-        before = path.read_text(encoding="utf-8")
+        before = read_customer_text(path)
     elif create:
         if not name:
             raise typer.BadParameter("a new customer needs --name")

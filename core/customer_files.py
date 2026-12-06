@@ -71,6 +71,9 @@ def _unquote(raw: str) -> str:
 
 
 def _key_line(lines: list[str], key: str) -> Optional[int]:
+    quoted = re.compile(rf"""^(["']){re.escape(key)}\1[ \t]*:""")
+    if any(quoted.match(line) for line in lines):
+        raise CustomerFileError(f"{key} is written as a quoted key; write it without quotes")
     pattern = re.compile(rf"^{re.escape(key)}:(?:[ \t]|$)")
     hits = [i for i, line in enumerate(lines) if pattern.match(line)]
     if len(hits) > 1:
@@ -140,11 +143,21 @@ def _list_span(lines: list[str], key: str) -> Optional[tuple[int, int]]:
     # Items may be separated by blank or comment lines; the list ends at the last item.
     end = i + 1
     j = i + 1
-    while j < len(lines) and (_is_item(lines[j]) or _is_note(lines[j])):
-        if _is_item(lines[j]):
-            if lines[j].lstrip()[1:].strip()[:1] in ("|", ">", "{", "["):
+    indent: Optional[str] = None
+    while j < len(lines):
+        line = lines[j]
+        if _is_item(line):
+            lead = line[: len(line) - len(line.lstrip())]
+            if indent is None:
+                indent = lead
+            if lead != indent or line.lstrip()[1:].strip()[:1] in ("|", ">", "{", "["):
                 raise CustomerFileError(f"{key} has an item this editor does not understand")
             end = j + 1
+        elif not _is_note(line):
+            if line[:1] in (" ", "\t") and indent is not None:
+                # An indented line after an item continues that item (or nests under it).
+                raise CustomerFileError(f"{key} has an item that continues on the next line")
+            break
         j += 1
     return i, end
 
@@ -257,7 +270,16 @@ class CustomerChange:
         )
 
 
+def read_customer_text(path: Path) -> str:
+    """File text with its own line endings kept (no newline translation)."""
+    with open(path, encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
 def apply_change(text: str, change: CustomerChange) -> str:
+    """Edit owned keys; untouched lines, line endings and the final newline stay as they were."""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    final = text.endswith(("\n", "\r")) or text == ""
     lines = text.splitlines()
     if change.display_name is not None:
         _set_scalar(lines, "display_name", yaml_scalar(change.display_name))
@@ -278,7 +300,7 @@ def apply_change(text: str, change: CustomerChange) -> str:
         if not kept and not add:
             raise CustomerFileError("a customer needs at least one customer key, or no project can bill to it")
         _edit_list(lines, "gittan_customer_keys", add, drop)
-    return "\n".join(lines) + "\n"
+    return newline.join(lines) + (newline if final else "")
 
 
 def write_customer(path: Path, text: str) -> Optional[Path]:
@@ -296,7 +318,7 @@ def write_customer(path: Path, text: str) -> Optional[Path]:
         shutil.copy2(path, backup)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".yaml")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())

@@ -105,6 +105,8 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(cors_origin("https://evil.example", allowed))
         self.assertIsNone(cors_origin("http://localhost:8080\r\nSet-Cookie: x=1", allowed))
         self.assertIsNone(cors_origin(None, allowed))
+        v6 = frozenset({normalise_origin("https://[2001:db8::10]")})
+        self.assertEqual(cors_origin("https://[2001:db8::10]", v6), "https://[2001:db8::10]")
 
     def test_host_header_blocks_rebinding(self):
         self.assertTrue(host_allowed("127.0.0.1:8787", 8787))

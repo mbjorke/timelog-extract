@@ -216,11 +216,13 @@ def cors_origin(origin: Optional[str], allowed: frozenset[str]) -> Optional[str]
     (scheme, a known loopback host, an integer port). Nothing from the request
     can reach the header, so it cannot split it.
     """
-    if not origin or not _ORIGIN_SHAPE.fullmatch(origin):
+    if not origin:
         return None
     configured = {o: o for o in allowed}
-    if origin in configured:
-        return configured[origin]
+    if origin.lower() in configured:
+        return configured[origin.lower()]
+    if not _ORIGIN_SHAPE.fullmatch(origin):
+        return None
     parts = urlsplit(origin)
     host = _LOOPBACK_HOSTS.get(parts.hostname or "")
     if host is None:

@@ -83,9 +83,13 @@ Set it up once in the cloud environment:
        if not mine:
            mine = [{"type": "command", "command": cmd}]
            groups.append({"hooks": mine})
-       for hook in mine:
-           # SessionEnd hooks get a short default timeout; capture + push needs more.
-           hook["timeout"] = max(int(hook.get("timeout", 0)), 120)
+       if event == "SessionEnd":
+           # SessionEnd hooks get 1.5 s by default; a per-hook timeout lifts that
+           # to at most 60 s. Stop keeps its own (longer) default untouched.
+           for hook in mine:
+               hook["timeout"] = max(int(hook.get("timeout", 0)), 60)
+   # The SessionEnd budget above 60 s comes only from this variable.
+   s.setdefault("env", {}).setdefault("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS", "120000")
    p.write_text(json.dumps(s, indent=2))
    PY
    ```
@@ -95,7 +99,9 @@ Every container shares one host name, so the device label is
 Only the `evidence/` folder is committed; a commit that failed to push is
 retried on the next run. A `Stop` run is
 skipped if the last one was under 5 minutes ago (`GITTAN_CLOUD_CAPTURE_MIN_SECONDS`);
-`SessionEnd` always runs (registered with a 120 s timeout so the push can finish).
+`SessionEnd` always runs. Its time budget is short by default, so the snippet sets
+a 60 s per-hook timeout and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=120000`; check
+once in a real cloud session that the final push completes.
 With `shadow_log` off the hook publishes nothing, not even commits an earlier run
 could not push. The hook never fails the session: a missing binary, a
 failed capture or a failed push is printed to stderr and the turn goes on.

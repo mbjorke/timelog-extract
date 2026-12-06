@@ -14,7 +14,7 @@ next, and does it belong in this repo?*
 - spec_status: `draft`
 - implementation_status: `not built`
 - created_at: `2026-11-26`
-- last_updated_at: `2026-11-26`
+- last_updated_at: `2026-12-06`
 - implementation.pr: `pending`
 - implementation.branch: `pending`
 - implementation.commits: `[]`
@@ -22,6 +22,7 @@ next, and does it belong in this repo?*
 - validation.decision: `conditional GO` — for M-0 only; M-1..M-4 wait on M-0's answer
 - changelog:
   - `2026-11-26: Initial pass. Answers "MCP next?" with next (not now), places it in this repo as a gittan mcp entry point, and extends the intent-capture MCP draft with the approval and invoice-basis tools.`
+  - `2026-12-06: Added "Tool conventions": user-facing identifiers instead of internal ids, and a next step in every response. Learned from an accounting tool's public curated MCP.`
 
 ---
 
@@ -121,7 +122,7 @@ spec), and `gittan_report` (period → per-project/per-day hours from
 
 - `gittan_reported_proposals` (read): the same proposals `gittan reported review`
   builds, for a period.
-- `gittan_reported_confirm` (write): confirm, edit or dismiss one proposal. Same
+- `gittan_reported_confirm` (write): confirm, edit or dismiss one or more proposals. Same
   rule as bind: requires the operator's verbatim `answer_quote`; the record shows
   it came from an agent surface; reversal is one more append.
 
@@ -146,6 +147,30 @@ tool's MCP. No network, no prices (prices live in the accounting tool).
 - **Agent-authored approval** (confirm without an operator quote). It turns a
   billing decision into a guess with an authoritative log.
 
+## Tool conventions (all of M-1..M-4)
+
+Two rules, taken from a public accounting-tool MCP that is curated for
+assistants rather than mirroring its API. They cost little and matter most to a
+chat-only user, who never sees an id.
+
+1. **User-facing identifiers in, opaque handles for follow-ups.** Tools accept
+   what the operator says: project or customer name, a date or period
+   (`2026-11`, `last week`), and a proposal's day + project. They do not ask the
+   assistant for internal ids. List tools also return an opaque `tool_handle`
+   per item; the assistant passes it back unchanged to act on exactly that item.
+   A name that matches more than one project returns the candidates and writes
+   nothing.
+2. **Every response says what comes next.** Each tool result carries
+   `next_action` (a tool name or `null`) and `next_action_hint` (one plain
+   sentence). Examples: pending sessions → `gittan_bind_session`; unconfirmed
+   proposals → `gittan_reported_confirm`, "3 days in November still need your
+   approval"; an empty basis → the same hint as the Gherkin scenario below;
+   a ready basis → `null`, "Pass these rows to your accounting tool as a draft".
+   The hint never tells the assistant to confirm on the operator's behalf.
+
+A write tool takes a list of targets and needs one operator answer for the whole
+call, so approving a week is one question, not seven.
+
 ## Behavior
 
 ```gherkin
@@ -157,6 +182,13 @@ Feature: Chat from hours to an invoice basis
     When the assistant asks Gittan for the invoice basis for "Customer X"
     Then the basis is empty
     And the reply says the hours need approval first
+    And next_action is "gittan_reported_confirm"
+
+  Scenario: The operator names a project, not an id
+    Given projects "Customer X web" and "Customer X support"
+    When the assistant asks for the November basis for "Customer X"
+    Then nothing is written
+    And the reply lists both projects as candidates
 
   Scenario: The operator approves in chat
     Given a proposal of 3.5 hours for "Customer X" on Friday

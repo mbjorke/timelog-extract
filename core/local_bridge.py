@@ -205,16 +205,32 @@ def origin_allowed(origin: Optional[str], allowed: frozenset[str]) -> bool:
 _ORIGIN_SHAPE = re.compile(r"https?://[A-Za-z0-9.-]+(?::\d{1,5})?|https?://\[::1\](?::\d{1,5})?")
 
 
-def cors_origin(origin: Optional[str], allowed: frozenset[str]) -> Optional[str]:
-    """The value to echo in Access-Control-Allow-Origin, rebuilt from a strict shape, or None.
+_LOOPBACK_HOSTS = {"localhost": "localhost", "127.0.0.1": "127.0.0.1", "::1": "[::1]"}
 
-    Only an allowed origin is echoed, and only when it is a plain scheme://host[:port]
-    (no CR/LF or other characters that could split a header).
+
+def cors_origin(origin: Optional[str], allowed: frozenset[str]) -> Optional[str]:
+    """The value for Access-Control-Allow-Origin, or None.
+
+    Never the request's own text: an allowed origin is answered with the copy
+    the operator configured, and a loopback origin is rebuilt from fixed parts
+    (scheme, a known loopback host, an integer port). Nothing from the request
+    can reach the header, so it cannot split it.
     """
-    if not origin or not _ORIGIN_SHAPE.fullmatch(origin) or not origin_allowed(origin, allowed):
+    if not origin or not _ORIGIN_SHAPE.fullmatch(origin):
         return None
+    configured = {o: o for o in allowed}
+    if origin in configured:
+        return configured[origin]
     parts = urlsplit(origin)
-    return f"{parts.scheme}://{parts.netloc}"
+    host = _LOOPBACK_HOSTS.get(parts.hostname or "")
+    if host is None:
+        return None
+    scheme = "https" if parts.scheme == "https" else "http"
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    return f"{scheme}://{host}" + (f":{int(port)}" if port is not None else "")
 
 
 def host_allowed(host: Optional[str], port: int) -> bool:

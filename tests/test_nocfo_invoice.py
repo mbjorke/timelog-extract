@@ -5,10 +5,14 @@ Synthetic data only; every network call is mocked.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import tempfile
 import unittest
+import zlib
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -249,6 +253,60 @@ class ClientTests(unittest.TestCase):
         self.assertIn("/v1/business/{business}/file_upload/", msg)
 
 
+def _extract_pdf_pages(pdf_bytes: bytes) -> list[str]:
+    """Decode ReportLab PDF content streams with stdlib only and return text per page."""
+    objects = {
+        int(m.group(1)): m.group(2)
+        for m in re.finditer(rb"(\d+)\s+0\s+obj\b(.*?)\bendobj\b", pdf_bytes, re.S)
+    }
+
+    def decode_stream(obj_body: bytes) -> str:
+        match = re.search(rb"<<(.*?)>>\s*stream\r?\n(.*?)endstream", obj_body, re.S)
+        if not match:
+            return ""
+        hdr, raw = match.group(1), match.group(2).strip()
+        if b"ASCII85Decode" in hdr:
+            raw = base64.a85decode(raw, adobe=True)
+        if b"FlateDecode" in hdr:
+            raw = zlib.decompress(raw)
+        return raw.decode("latin-1", errors="replace")
+
+    def stream_text(content: str) -> str:
+        lines: list[str] = []
+        for bt in re.findall(r"\bBT\b(.*?)\bET\b", content, re.S):
+            parts = [
+                re.sub(r"\\([()\\])", r"\1", part)
+                for part in re.findall(r"\(((?:\\.|[^\\()])*)\)", bt)
+            ]
+            if parts:
+                lines.append("".join(parts))
+        return "\n".join(lines)
+
+    page_ids: list[int] = []
+    for body in objects.values():
+        if re.search(rb"/Type\s*/Pages\b", body):
+            kids = re.search(rb"/Kids\s*\[(.*?)\]", body, re.S)
+            if kids:
+                for ref in re.findall(rb"(\d+)\s+0\s+R", kids.group(1)):
+                    kid_id = int(ref)
+                    if re.search(rb"/Type\s*/Page\b", objects.get(kid_id, b"")):
+                        page_ids.append(kid_id)
+    if not page_ids:
+        page_ids = [
+            obj_id
+            for obj_id in sorted(objects)
+            if re.search(rb"/Type\s*/Page\b", objects[obj_id])
+            and not re.search(rb"/Type\s*/Pages\b", objects[obj_id])
+        ]
+
+    pages: list[str] = []
+    for page_id in page_ids:
+        ref = re.search(rb"/Contents\s+(\d+)\s+0\s+R", objects[page_id])
+        if ref:
+            pages.append(stream_text(decode_stream(objects[int(ref.group(1))])))
+    return pages
+
+
 class TimesheetAttachmentTests(unittest.TestCase):
     def test_spec_uses_iso_week_for_single_week_and_range_for_multi_week(self):
         mapping = ni.build_mapping([
@@ -274,14 +332,70 @@ class TimesheetAttachmentTests(unittest.TestCase):
     def test_render_timesheet_pdf_bytes_produces_valid_pdf_and_escapes_html(self):
         mapping = ni.build_mapping([
             {"name": "alpha <beta> & co", "customer": "Nordic & Sons <Oy>", "nocfo_contact_id": 101, "nocfo_product_id": 7},
+            {"name": "gamma-ops", "customer": "Nordic & Sons <Oy>", "nocfo_contact_id": 101, "nocfo_product_id": 7},
         ])
         drafts, _ = ni.build_drafts(
-            {("alpha <beta> & co", "2026-11-24"): 2.25},
+            {
+                ("alpha <beta> & co", "2026-11-24"): 2.25,
+                ("gamma-ops", "2026-11-25"): 1.5,
+            },
             mapping, "2026-11-23", "2026-11-29", invoicing_date="2026-11-29",
         )
         pdf_bytes = nt.render_timesheet_pdf_bytes(drafts[0])
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
-        self.assertGreater(len(pdf_bytes), 500)
+
+        pages = _extract_pdf_pages(pdf_bytes)
+        self.assertEqual(len(pages), 1)
+        text = pages[0]
+        self.assertIn("Timesheet report", text)
+        self.assertIn("Customer: Nordic & Sons <Oy>", text)
+        self.assertIn("Period: 2026-11-23 to 2026-11-29", text)
+        self.assertIn("Invoicing date: 2026-11-29", text)
+        self.assertIn("Projects: alpha <beta> & co, gamma-ops", text)
+        self.assertIn("Approved total: 3.75 hours (2 rows)", text)
+        self.assertIn("Summary by project", text)
+        self.assertIn("Daily breakdown", text)
+        self.assertIn("2026-11-24\nalpha <beta> & co\n2.25 h", text)
+        self.assertIn("2026-11-25\ngamma-ops\n1.50 h", text)
+        self.assertIn("Total\n3.75 h", text)
+        for entity in ("&lt;", "&gt;", "&amp;"):
+            self.assertNotIn(entity, text)
+
+    def test_render_timesheet_pdf_bytes_spans_multiple_pages_with_rows_and_totals(self):
+        mapping = ni.build_mapping([
+            {"name": "project-alpha", "customer": "Customer Alpha Oy", "nocfo_contact_id": 101, "nocfo_product_id": 7},
+            {"name": "project-beta", "customer": "Customer Alpha Oy", "nocfo_contact_id": 101, "nocfo_product_id": 7},
+        ])
+        start = date(2026, 10, 1)
+        hours = {}
+        expected_days = []
+        for idx in range(45):
+            day_str = (start + timedelta(days=idx)).isoformat()
+            expected_days.append(day_str)
+            proj = "project-alpha" if idx % 2 == 0 else "project-beta"
+            hours[(proj, day_str)] = 1.5
+        drafts, _ = ni.build_drafts(
+            hours, mapping, expected_days[0], expected_days[-1], invoicing_date="2026-11-15",
+        )
+        pdf_bytes = nt.render_timesheet_pdf_bytes(drafts[0])
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+
+        pages = _extract_pdf_pages(pdf_bytes)
+        self.assertGreater(len(pages), 1)
+        self.assertIn("Customer: Customer Alpha Oy", pages[0])
+        self.assertIn(f"Period: {expected_days[0]} to {expected_days[-1]}", pages[0])
+        self.assertIn("Approved total: 67.50 hours (45 rows)", pages[0])
+        self.assertIn("project-alpha\n34.50 h", pages[0])
+        self.assertIn("project-beta\n33.00 h", pages[0])
+        self.assertIn(f"{expected_days[0]}\nproject-alpha\n1.50 h", pages[0])
+        self.assertNotIn(f"{expected_days[-1]}\nproject-alpha\n1.50 h", pages[0])
+        self.assertIn(f"{expected_days[-1]}\nproject-alpha\n1.50 h", pages[-1])
+        self.assertIn("Total\n67.50 h", pages[-1])
+
+        full_text = "\n".join(pages)
+        for idx, day_str in enumerate(expected_days):
+            proj = "project-alpha" if idx % 2 == 0 else "project-beta"
+            self.assertIn(f"{day_str}\n{proj}\n1.50 h", full_text)
 
 
 class CliTests(unittest.TestCase):

@@ -115,6 +115,29 @@ class ReviewFindingTests(unittest.TestCase):
             with self.assertRaises(CustomerFileError, msg=text):
                 apply_change(text, CustomerChange(display_name="New", add_keys=["b"]))
 
+    def test_coderabbit_round_two(self):
+        # Space before ':' on an owned key is refused, not duplicated.
+        with self.assertRaises(CustomerFileError):
+            apply_change("display_name : Old\n", CustomerChange(display_name="New"))
+        # A continuation after a blank line is still a continuation.
+        with self.assertRaises(CustomerFileError):
+            apply_change("display_name: Old\n\n  Name\n", CustomerChange(display_name="New"))
+        # A blank line before the next top-level key is fine and kept.
+        self.assertEqual(
+            apply_change("display_name: Old\n\nbilling_model: hourly\n", CustomerChange(display_name="New")),
+            "display_name: New\n\nbilling_model: hourly\n",
+        )
+        # YAML single-quote escape is decoded; backslash escapes are refused.
+        self.assertEqual(parse_customer("c", "display_name: 'O''Brien Ltd'\n").display_name, "O'Brien Ltd")
+        with self.assertRaises(CustomerFileError):
+            parse_customer("c", 'display_name: "Tab\\tCo"\n')
+        # Customer keys keep inner spaces so they match the project value exactly.
+        after = apply_change("gittan_customer_keys:\n  - a\n", CustomerChange(add_keys=["Customer  A"]))
+        self.assertEqual(parse_customer("c", after).customer_keys, ["a", "Customer  A"])
+        # A blank key does not count as the customer's last key.
+        with self.assertRaises(CustomerFileError):
+            apply_change('gittan_customer_keys:\n  - a\n  - ""\n', CustomerChange(remove_keys=["a"]))
+
     def test_keeps_crlf_and_missing_final_newline(self):
         text = "# note\r\ndisplay_name: Old\r\nhourly_rate_eur: 90"
         after = apply_change(text, CustomerChange(display_name="New"))

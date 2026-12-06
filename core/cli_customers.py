@@ -79,7 +79,7 @@ def customers_show(
         typer.echo(json.dumps({"schema_version": "1", "customers": views, "problems": problems}, ensure_ascii=False))
         return
     if not views and not problems:
-        typer.echo(f"No customer files in {customers_dir()}. Add one with `gittan customers-set SLUG --name ...`.")
+        typer.echo(f"No customer files in {customers_dir()}. Add one with `gittan customers-set SLUG --create --name ...`.")
     for v in views:
         rate = f"{v['hourly_rate_eur']:.2f} €/h" if v["hourly_rate_eur"] is not None else (v["billing_model"] or "no rate")
         typer.echo(f"{v['slug']}: {v['display_name'] or '(no name)'} · {rate}")
@@ -108,8 +108,8 @@ def customers_set(
         display_name=name,
         billing_model=billing_model,
         hourly_rate_eur=_rate(hourly_rate),
-        add_keys=[" ".join(k.split()) for k in as_list(add_key or []) if k.strip()],
-        remove_keys=[" ".join(k.split()) for k in as_list(remove_key or []) if k.strip()],
+        add_keys=[k.strip() for k in as_list(add_key or []) if k.strip()],
+        remove_keys=[k.strip() for k in as_list(remove_key or []) if k.strip()],
     )
     if change.empty():
         raise typer.BadParameter("nothing to change: pass --name, --hourly-rate, --billing-model, --add-key or --remove-key")

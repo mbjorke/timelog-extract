@@ -65,7 +65,11 @@ def customers_dir(data_dir: Optional[Path] = None) -> Path:
 
 def _unquote(raw: str) -> str:
     raw = raw.strip()
-    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        return raw[1:-1].replace("''", "'")
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        if "\\" in raw:
+            raise CustomerFileError("a double-quoted value with \\ escapes; write it without escapes")
         return raw[1:-1]
     return raw
 
@@ -74,6 +78,9 @@ def _key_line(lines: list[str], key: str) -> Optional[int]:
     quoted = re.compile(rf"""^(["']){re.escape(key)}\1[ \t]*:""")
     if any(quoted.match(line) for line in lines):
         raise CustomerFileError(f"{key} is written as a quoted key; write it without quotes")
+    spaced = re.compile(rf"^{re.escape(key)}[ \t]+:")
+    if any(spaced.match(line) for line in lines):
+        raise CustomerFileError(f"{key} has a space before its ':'; write it as '{key}:'")
     pattern = re.compile(rf"^{re.escape(key)}:(?:[ \t]|$)")
     hits = [i for i, line in enumerate(lines) if pattern.match(line)]
     if len(hits) > 1:
@@ -115,7 +122,11 @@ def _scalar_line(lines: list[str], key: str) -> Optional[int]:
     value, _ = _split_comment(lines[i].split(":", 1)[1])
     if value == "" or value[:1] in "|>":
         raise CustomerFileError(f"{key} is a block, not a one-line value")
-    if i + 1 < len(lines) and lines[i + 1][:1] in (" ", "\t") and not _is_note(lines[i + 1]):
+    # The next content line, past blank and comment lines: indented means the value continues.
+    j = i + 1
+    while j < len(lines) and _is_note(lines[j]):
+        j += 1
+    if j < len(lines) and lines[j][:1] in (" ", "\t"):
         raise CustomerFileError(f"{key} continues on the next line; write it on one line")
     return i
 
@@ -207,9 +218,15 @@ def load_customers(data_dir: Optional[Path] = None) -> tuple[list[Customer], lis
     return customers, problems
 
 
-def yaml_scalar(value: str) -> str:
-    """A one-line value both YAML and the briox-buddy reader read back unchanged."""
-    text = " ".join(str(value).split())
+def yaml_scalar(value: str, *, collapse: bool = True) -> str:
+    """A one-line value both YAML and the briox-buddy reader read back unchanged.
+
+    ``collapse`` folds runs of spaces (display names). Customer keys pass False:
+    they must match a project's ``customer`` value exactly.
+    """
+    text = " ".join(str(value).split()) if collapse else str(value).strip()
+    if re.search(r"[\t\r\n]", text):
+        raise CustomerFileError("value must be on one line")
     if not text:
         raise CustomerFileError("value cannot be empty")
     if any(ch in text for ch in "\"\\") or len(text) > 200:
@@ -242,7 +259,7 @@ def _edit_list(lines: list[str], key: str, add: list[str], remove: set[str]) -> 
     The heading, other items and every comment or blank line stay as they are."""
     span = _list_span(lines, key)
     if span is None:
-        lines.extend([f"{key}:"] + [f"  - {yaml_scalar(item)}" for item in add])
+        lines.extend([f"{key}:"] + [f"  - {yaml_scalar(item, collapse=False)}" for item in add])
         return
     head, end = span
     body = lines[head + 1 : end]
@@ -250,7 +267,7 @@ def _edit_list(lines: list[str], key: str, add: list[str], remove: set[str]) -> 
     indent = re.match(r"^([ \t]*)-", items[0]).group(1) if items else "  "
     kept = [line for line in body if not (_is_item(line) and _item_value(line).strip() in remove)]
     last = max((n for n, line in enumerate(kept) if _is_item(line)), default=-1)
-    kept[last + 1 : last + 1] = [f"{indent}- {yaml_scalar(item)}" for item in add]
+    kept[last + 1 : last + 1] = [f"{indent}- {yaml_scalar(item, collapse=False)}" for item in add]
     lines[head + 1 : end] = kept
 
 
@@ -292,7 +309,7 @@ def apply_change(text: str, change: CustomerChange) -> str:
     if change.add_keys or change.remove_keys:
         current = _list(lines, "gittan_customer_keys")
         drop = {k.strip() for k in change.remove_keys}
-        kept = [k for k in current if k.strip() not in drop]
+        kept = [k for k in current if k.strip() and k.strip() not in drop]
         add: list[str] = []
         for key in change.add_keys:
             if key not in kept and key not in add:

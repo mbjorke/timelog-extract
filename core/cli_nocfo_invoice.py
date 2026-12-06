@@ -4,7 +4,8 @@ Gittan proposes, the user approves, NoCFO does the accounting:
 
 - only confirmed/edited reported time is used (``gittan reported review`` first);
 - ``--dry-run`` previews the rows offline and makes no network call;
-- a real run reads the NoCFO products, prints the exact payload, then asks;
+- a real run reads the receiver contact and the NoCFO products, lists every
+  missing invoicing field before asking, prints the exact payload, then asks;
 - every draft needs an interactive yes (default No);
 - the invoice is created in NoCFO's DRAFT state; accepting and sending it is
   done by a human inside NoCFO. Gittan has no accept/send call at all.
@@ -27,6 +28,7 @@ from core.nocfo_client import (
     ENV_TOKEN,
     NocfoHttpError,
     create_draft_invoice,
+    get_contact,
     get_product,
     resolve_nocfo_credentials,
 )
@@ -38,6 +40,7 @@ from core.nocfo_invoice import (
     blocking_markers,
     build_drafts,
     build_mapping,
+    missing_receiver_fields,
     payload_hash,
     record_op,
 )
@@ -67,6 +70,20 @@ def _blocking_or_exit(business: str) -> dict:
         return blocking_markers(business)
     except NocfoOplogError as exc:
         raise typer.BadParameter(str(exc))
+
+
+def _missing_receiver_message(contact_id: int, fields: list) -> str:
+    listed = ", ".join(fields)
+    return (f"Not created: NoCFO contact {contact_id} is missing {listed}. "
+            "Fix them on the contact in NoCFO, then run this again. Nothing was sent.")
+
+
+def _rejection_message(exc: NocfoHttpError) -> str:
+    """A 412 names the field_errors keys. Other refusals keep the error text."""
+    keys = exc.field_error_keys()
+    if exc.status == 412 and keys:
+        return f"Failed (NoCFO rejected it, nothing created): {', '.join(keys)}"
+    return f"Failed (NoCFO rejected it, nothing created): {exc}"
 
 
 def _skip_reason(prior) -> str:
@@ -112,8 +129,9 @@ def nocfo_invoice(
         for draft in drafts:
             _print_draft(draft)
             typer.echo(json.dumps(draft.payload(placeholders, payment_days), indent=2, ensure_ascii=False))
-        typer.echo("Dry run: nothing was sent to NoCFO. A real run reads name, unit, price and VAT "
-                   "from each NoCFO product and shows the exact payload before asking.")
+        typer.echo("Dry run: nothing was sent to NoCFO. The receiver is not checked. "
+                   "A real run reads the contact and lists every missing invoicing detail before asking, "
+                   "and reads name, unit, price and VAT from each NoCFO product.")
         return
 
     creds = resolve_nocfo_credentials(nocfo_api_token, nocfo_business)
@@ -130,6 +148,12 @@ def nocfo_invoice(
             products[pid] = get_product(creds, pid)
         except Exception as exc:  # noqa: BLE001 - read failure: nothing was written
             raise typer.BadParameter(f"Could not read NoCFO product {pid}: {exc}")
+    contacts = {}
+    for cid in sorted({d.contact_id for d in to_create}):
+        try:
+            contacts[cid] = get_contact(creds, cid)
+        except Exception as exc:  # noqa: BLE001 - read failure: nothing was written
+            raise typer.BadParameter(f"Could not read NoCFO contact {cid}: {exc}")
 
     created = skipped = failed = 0
     for draft in drafts:
@@ -137,6 +161,11 @@ def nocfo_invoice(
         prior = seen.get(draft.marker)
         if prior and not force_new:
             typer.echo(_skip_reason(prior))
+            skipped += 1
+            continue
+        missing = missing_receiver_fields(contacts[draft.contact_id])
+        if missing:
+            typer.echo(_missing_receiver_message(draft.contact_id, missing))
             skipped += 1
             continue
         body = draft.payload(products, payment_days)
@@ -178,7 +207,7 @@ def nocfo_invoice(
             failed += 1
             if exc.definitely_not_created:
                 record_op(op("rejected"))
-                typer.echo(f"Failed (NoCFO rejected it, nothing created): {exc}")
+                typer.echo(_rejection_message(exc))
             else:
                 typer.echo(f"Failed with an unknown outcome: {exc}. A draft may exist in NoCFO; "
                            "check there before re-running (then use --force-new if there is none).")

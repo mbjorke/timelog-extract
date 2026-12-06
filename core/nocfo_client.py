@@ -2,8 +2,9 @@
 
 Gittan proposes, the user approves, NoCFO does the accounting. This client
 therefore exposes exactly one write — ``POST /v1/invoicing/{business}/invoice/``,
-which NoCFO creates in ``DRAFT`` status — plus a read used to verify the token.
-It deliberately has **no** accept, send, mark-paid or delete call: a human
+which NoCFO creates in ``DRAFT`` status — plus reads used to verify the token,
+copy a product, and check the receiver contact before that write. It
+deliberately has **no** accept, send, mark-paid or delete call: a human
 accepts and sends the invoice inside NoCFO.
 
 Endpoint shapes follow NoCFO's own open-source toolkit (``nocfo-cli`` on PyPI)
@@ -32,14 +33,25 @@ ENV_TOKEN = "NOCFO_API_TOKEN"
 ENV_BUSINESS = "NOCFO_BUSINESS"
 ENV_BASE_URL = "NOCFO_BASE_URL"
 _TIMEOUT_SECONDS = 20
+# Shown in the exception text only. The body is parsed in full first, so a long
+# 412 still yields every field_errors key.
+_ERROR_DETAIL_LIMIT = 500
 
 
 class NocfoHttpError(RuntimeError):
     """NoCFO answered with an HTTP error status."""
 
-    def __init__(self, message: str, status: int) -> None:
+    def __init__(self, message: str, status: int, body: Optional[Dict[str, Any]] = None) -> None:
         super().__init__(message)
         self.status = status
+        self.body = body
+
+    def field_error_keys(self) -> list:
+        """Keys of a ``field_errors`` object, in response order. Empty when absent."""
+        errors = self.body.get("field_errors") if isinstance(self.body, dict) else None
+        if not isinstance(errors, dict):
+            return []
+        return [str(key) for key in errors]
 
     @property
     def definitely_not_created(self) -> bool:
@@ -101,12 +113,25 @@ def _request(
         with opener.open(req, timeout=_TIMEOUT_SECONDS) as resp:
             raw = resp.read().decode("utf-8") or "null"
     except HTTPError as exc:
-        detail = ""
+        raw = ""
         try:
-            detail = exc.read().decode("utf-8")[:500]
+            raw = exc.read().decode("utf-8")
         except Exception:  # noqa: BLE001 - best-effort error detail
             pass
-        raise NocfoHttpError(f"NoCFO {method} {path} failed: HTTP {exc.code} {detail}".strip(), exc.code) from None
+        body = None
+        if raw:
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                body = parsed
+        detail = raw[:_ERROR_DETAIL_LIMIT]
+        raise NocfoHttpError(
+            f"NoCFO {method} {path} failed: HTTP {exc.code} {detail}".strip(),
+            exc.code,
+            body=body,
+        ) from None
     except URLError as exc:
         raise RuntimeError(f"NoCFO {method} {path} failed: {exc.reason}") from None
     return json.loads(raw)
@@ -126,6 +151,21 @@ def get_product(creds: NocfoCredentials, product_id: int) -> Dict[str, Any]:
     parsed = _request(creds, "GET", path)
     if not isinstance(parsed, dict):
         raise RuntimeError(f"NoCFO returned an unexpected response for product {product_id}")
+    return parsed
+
+
+def contact_path(business: str, contact_id: int) -> str:
+    return f"/v1/business/{quote(business, safe='')}/contacts/{int(contact_id)}/"
+
+
+def get_contact(creds: NocfoCredentials, contact_id: int) -> Dict[str, Any]:
+    """Read one contact (invoicing address and type) — read-only.
+
+    ``GET /v1/business/{business}/contacts/{id}/`` (NoCFO Contact - Retrieve).
+    """
+    parsed = _request(creds, "GET", contact_path(creds.business, contact_id))
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"NoCFO returned an unexpected response for contact {contact_id}")
     return parsed
 
 

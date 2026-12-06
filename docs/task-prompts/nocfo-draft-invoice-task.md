@@ -91,11 +91,14 @@ Feature: NoCFO draft invoice from approved hours
   `field_errors` (`receiver.<field>`), so today the operator fixes one, reruns,
   and meets the next.
 - Before asking "Create this invoice as a DRAFT?", read the receiver contact
-  (the run already reads the product) and list every missing field at once,
-  with the NoCFO contact page as the place to fix them. `--dry-run` stays
-  offline and only notes that the receiver is not checked.
+  (`GET /v1/business/{business}/contacts/{id}/`; the run already reads the
+  product) and list every missing field at once, with the contact in NoCFO as
+  the place to fix them. `--dry-run` stays offline and only notes that the
+  receiver is not checked.
 - On a 412 anyway (NoCFO's rule set may be wider), print the `field_errors`
   keys as a list instead of the raw body.
+- Built in the receiver-precheck change: the check runs before the confirm,
+  and a 412 prints those keys.
 - An email address is not required for a draft; do not ask for one.
 
 ```gherkin
@@ -130,8 +133,9 @@ Feature: Receiver precheck for NoCFO drafts
 
 ## Traceability
 
-A first live draft was created on 2026-12-06; the VAT check and the receiver
-precheck are still open (see above), hence `conditional GO`.
+A first live draft was created on 2026-12-06. The receiver precheck is built.
+Whether a VAT-bearing product's row `amount` is VAT-exclusive is still
+unchecked, hence `conditional GO`.
 
 - story_id: GH-585
 - spec_status: draft
@@ -166,3 +170,5 @@ precheck are still open (see above), hence `conditional GO`.
   - 2026-12-06: First live draft on a test contact. Added "Check the receiver
     before the POST" after NoCFO answered 412 for missing receiver invoicing
     details, and a later item to reuse the NoCFO CLI's stored token.
+  - 2026-12-06: Receiver precheck built. A real run lists every missing
+    invoicing field before asking; a 412 prints `field_errors` keys.

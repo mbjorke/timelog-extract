@@ -1,0 +1,136 @@
+"""Week summary with the person's own AI, run locally (`/__gittan/summarize`).
+
+The web view sends the week's rows (date, project, hours, tag, title) to
+`gittan serve`; this module builds a prompt and pipes it to a command the
+person configured on this machine, for example ``ollama run llama3.2`` (fully
+local) or ``claude -p`` (their own Claude account). The command comes from
+local configuration only, never from the request.
+
+Configuration, first match wins:
+
+- ``GITTAN_SUMMARIZE_CMD`` (environment), e.g. ``ollama run llama3.2``
+- ``<gittan data dir>/summarize.json``: ``{"command": ["ollama", "run", "llama3.2"]}``
+
+The prompt follows the house style of Gittan's hour reports: plain language,
+hours per project with what was done, a short "also included" list, and a
+reminder that tracked hours are a floor, not a ceiling. It holds no customer
+names or private details; those come only from the rows sent with the request.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+from core.config import gittan_data_dir
+
+MAX_ROWS = 400
+TIMEOUT_S = 180
+
+PROMPTS = {
+    "sv": (
+        "Du skriver en kort veckosammanfattning av arbetstid för en konsult som fakturerar timmar. "
+        "Skriv på svenska, sakligt och utan hype, emojis eller utropstecken. Använd bara uppgifterna nedan; "
+        "hitta aldrig på timmar, kunder eller arbete. Använd decimalkomma (1,5 h).\n"
+        "Format:\n"
+        "1. En mening med veckans totala timmar.\n"
+        "2. 2–6 punkter i formen '- **Projekt (N h)**: vad som gjordes', grupperade per projekt, störst först.\n"
+        "3. Vid behov 'I dessa timmar ingår även:' med korta punkter för mindre arbete.\n"
+        "4. En rad 'Att granska:' om något ser udda ut (mycket långa dagar, rader utan projekt eller tagg).\n"
+        "5. Sista raden: 'Spårad tid är ett golv, inte ett tak: lägg till tid utanför datorn (möten, mejl, telefon) innan du fakturerar.'\n"
+        "Högst 160 ord."
+    ),
+    "en": (
+        "You write a short weekly time-review summary for a consultant who bills hours. Plain English, "
+        "no hype, no emojis. Use only the data below; never invent hours, clients or work.\n"
+        "Format:\n"
+        "1. One sentence with the week's total hours.\n"
+        "2. 2-6 bullets '- **Project (N h)**: what was done', grouped by project, largest first.\n"
+        "3. If useful, 'Also included:' with short bullets for smaller work.\n"
+        "4. One line 'To review:' for anything odd (very long days, rows without project or tag).\n"
+        "5. Last line: 'Tracked time is a floor, not a ceiling: add time spent away from the computer (meetings, mail, calls) before invoicing.'\n"
+        "At most 160 words."
+    ),
+}
+
+
+class SummarizeError(ValueError):
+    """Bad request or no usable summarize command."""
+
+
+def configured_command(data_dir: Optional[Path] = None) -> Optional[list[str]]:
+    env = os.environ.get("GITTAN_SUMMARIZE_CMD", "").strip()
+    if env:
+        return shlex.split(env)
+    path = (data_dir or gittan_data_dir()) / "summarize.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SummarizeError(f"{path.name} is not valid JSON: {exc}") from exc
+    command = data.get("command") if isinstance(data, dict) else None
+    if isinstance(command, str):
+        command = shlex.split(command)
+    if not isinstance(command, list) or not command or not all(isinstance(p, str) and p for p in command):
+        raise SummarizeError(f'{path.name} needs {{"command": ["program", "arg", ...]}}')
+    return command
+
+
+def _cell(value: object, limit: int) -> str:
+    return " ".join(str(value if value is not None else "").split())[:limit].replace("|", "/")
+
+
+def build_prompt(body: dict) -> str:
+    """Prompt text from the request body; raises SummarizeError on a bad body."""
+    rows = body.get("rows")
+    if not isinstance(rows, list) or not rows or len(rows) > MAX_ROWS:
+        raise SummarizeError(f"rows must be a list of 1-{MAX_ROWS} entries")
+    language = body.get("language", "sv")
+    if language not in PROMPTS:
+        raise SummarizeError("language must be sv or en")
+    lines = []
+    total = 0.0
+    for row in rows:
+        if not isinstance(row, dict):
+            raise SummarizeError("each row must be an object")
+        hours = row.get("hours")
+        if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not 0 <= hours <= 24:
+            raise SummarizeError("hours must be a number from 0 to 24")
+        total += float(hours)
+        lines.append(
+            f"{_cell(row.get('date'), 10)} | {_cell(row.get('project'), 60)} | {float(hours):.2f}h | "
+            f"{_cell(row.get('tag'), 20)} | {_cell(row.get('title'), 140)}"
+        )
+    period = _cell(body.get("range") or "", 80) or "this week"
+    return (
+        f"{PROMPTS[language]}\n\nPeriod: {period}\nTotal: {total:.2f} h\n\n"
+        "Time entries (date | project | hours | tag | title):\n" + "\n".join(lines) + "\n"
+    )
+
+
+def summarize(body: dict, data_dir: Optional[Path] = None) -> dict:
+    """Run the configured command with the prompt on stdin. Returns the bridge answer."""
+    command = configured_command(data_dir)
+    if command is None:
+        return {
+            "ok": False,
+            "configured": False,
+            "error": "No AI command configured. Set GITTAN_SUMMARIZE_CMD (e.g. 'ollama run llama3.2' or 'claude -p') "
+            "or write ~/.gittan/summarize.json, then restart gittan serve.",
+        }
+    prompt = build_prompt(body)
+    try:
+        done = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
+    except FileNotFoundError:
+        return {"ok": False, "configured": True, "error": f"Command not found: {command[0]}"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "configured": True, "error": f"{command[0]} took longer than {TIMEOUT_S} seconds"}
+    text = done.stdout.strip()
+    if done.returncode != 0 or not text:
+        return {"ok": False, "configured": True, "error": (done.stderr.strip() or "no output")[:2000]}
+    return {"ok": True, "configured": True, "text": text, "engine": Path(command[0]).name}

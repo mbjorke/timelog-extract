@@ -4,7 +4,9 @@ The web view (gittan-hive) can be opened from anywhere, but the data it edits
 stays on this machine: hours, project rules, customers and keys never leave it.
 This bridge listens on 127.0.0.1 only and answers the same ``/__gittan/*``
 requests the web view's dev server used to answer, by running the same
-prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``).
+prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``),
+and ``/__gittan/summarize`` runs the person's own configured AI command
+(``core/summarize.py``).
 
 Guards, in order:
 
@@ -38,7 +40,7 @@ from core.config import load_projects_config_payload
 from core.customer_files import load_customers
 
 ROUTE_PREFIX = "/__gittan/"
-MAX_BODY = 20_000
+MAX_BODY = 200_000  # a week of rows for /summarize; edits are far smaller
 MAX_ITEMS = 50
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
@@ -244,6 +246,13 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return 200, {"ok": True, "gittan": package_version()}
     if route == "billing":
         return 200, {"ok": True, "data": build_billing(config.projects_config, config.data_dir)}
+    if route == "summarize":
+        from core.summarize import SummarizeError, summarize
+
+        try:
+            return 200, summarize(body, config.data_dir)
+        except SummarizeError as exc:
+            return 400, {"ok": False, "error": str(exc)}
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:
         return 404, {"error": "unknown route"}

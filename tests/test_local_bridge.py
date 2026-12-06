@@ -197,6 +197,12 @@ class ServerTests(unittest.TestCase):
         _, _, body = self.request("POST", "customers", {"action": "show"})
         self.assertEqual({c["slug"]: c["hourly_rate_eur"] for c in body["data"]["customers"]}, {"kettu": 99.0, "saimaa": 85.0})
 
+    def test_summarize_says_when_no_ai_is_configured(self):
+        with patch.dict(os.environ, {"GITTAN_SUMMARIZE_CMD": ""}):
+            status, _, body = self.request("POST", "summarize", {"rows": [{"date": "2026-11-23", "project": "p", "hours": 1}]})
+        self.assertEqual(status, 200)
+        self.assertEqual((body["ok"], body["configured"]), (False, False))
+
     def test_bad_request_runs_nothing(self):
         calls = []
         self.config.runner = lambda args: calls.append(args) or (True, "{}")

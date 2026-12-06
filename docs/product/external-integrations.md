@@ -23,7 +23,7 @@ This doc answers two questions:
 | **Toggl** (Track v9) | push (time entries) + read (dedup window) | API token, Basic auth | **shipped** (#175/#178/#179/#194); op-log slice is `now` (#265) | `gittan toggl-sync` |
 | **Jira** (Cloud REST v3) | push (worklogs) + read (dedup, verify) | email + API token, Basic auth | **shipped** | `gittan jira-sync` |
 | **GitHub** (REST) | read-only (public events → evidence) | optional token; GHE via `api/v3` base | **shipped** (collector) | source in `gittan report` |
-| **NoCFO** (invoicing) | push (sales-invoice **draft**) | personal API token, `Token` header | **MVP** (not yet run against a live account) | `gittan nocfo-invoice` |
+| **NoCFO** (invoicing) | push (sales-invoice **draft**) | personal API token, `Token` header | **MVP** (one live test draft; VAT on a taxed product still unchecked) | `gittan nocfo-invoice` |
 | **Briox** (invoicing) | none — manual handoff | n/a | **not built**; deliverable is email text + Briox line via the personal `/gittan-invoice` skill | none |
 | Toggl *pull* (import time) | read | — | **placeholder only**, deliberately unbuilt (push-only principle) | none |
 | Calendar (macOS), Timely Memory, Lovable, WordPress, Claude.ai, … | local evidence collectors | n/a | shipped, but **not external APIs** — they read local files/DBs | sources in `gittan report` |
@@ -84,12 +84,18 @@ The first accounting push, and draft-only by construction.
   `nocfo_contact_id`, one row per project + day referencing the profile's
   `nocfo_product_id`; hours go in `product_count`, and name, unit, price and
   VAT are copied from the NoCFO product read just before the POST.
-- **Guardrails:** `--dry-run` previews rows offline (no network call); a real
-  run prints the exact payload before an interactive confirm per draft (default No); local op-log
-  `nocfo_oplog.jsonl` (`pending` before the POST, `created`/`rejected` after)
-  blocks a second draft for the same contact + period, including after a timeout
-  or 5xx; each POST carries NoCFO's `Idempotency-Key` header.
-- **Open:** not yet run against a live account
+- **Guardrails:** `--dry-run` previews rows offline (no network call) and says
+  the receiver is not checked. A real run reads the receiver contact first and
+  lists every missing invoicing field at once (street, city, postal code, and
+  for a `BUSINESS` contact its business id); nothing is sent until they are
+  present. It then prints the exact payload before an interactive confirm per
+  draft (default No). A 412 prints the `field_errors` keys instead of the raw
+  body. Local op-log `nocfo_oplog.jsonl` (`pending` before the POST,
+  `created`/`rejected` after) blocks a second draft for the same contact +
+  period, including after a timeout or 5xx; each POST carries NoCFO's
+  `Idempotency-Key` header.
+- **Open:** one live draft was created on a test contact (2026-12-06). Whether
+  the row `amount` is VAT-exclusive on a VAT-bearing product is still unchecked
   ([`nocfo-draft-invoice-task.md`](../task-prompts/nocfo-draft-invoice-task.md)).
 
 ### Briox — manual handoff, no API yet

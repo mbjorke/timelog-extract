@@ -103,6 +103,23 @@ class DraftInvoice:
         }
 
 
+# NoCFO rejects a draft (HTTP 412) when these are blank. Email is not required.
+RECEIVER_ADDRESS_FIELDS = ("invoicing_street", "invoicing_city", "invoicing_postal_code")
+
+
+def missing_receiver_fields(contact: Dict[str, Any]) -> List[str]:
+    """Invoicing details still empty on a NoCFO contact, in a stable order.
+
+    A ``BUSINESS`` contact also needs ``contact_business_id``. Other types do
+    not, and an email address is never required for a draft.
+    """
+    missing = [name for name in RECEIVER_ADDRESS_FIELDS if not str(contact.get(name) or "").strip()]
+    if str(contact.get("type") or "").strip().upper() == "BUSINESS":
+        if not str(contact.get("contact_business_id") or "").strip():
+            missing.append("contact_business_id")
+    return missing
+
+
 def _as_int(value: Any) -> Optional[int]:
     if value in (None, ""):
         return None

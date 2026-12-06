@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `gittan nocfo-invoice` reads the NoCFO receiver before asking and lists
+  every missing invoicing field at once (street, city, postal code, and a
+  business id when the contact is a company). A 412 prints those field names
+  instead of the raw response. `--dry-run` stays offline and says the receiver
+  is not checked.
 - Feat: `gittan nocfo-invoice` creates NoCFO sales-invoice **drafts** from approved
   (confirmed/edited) reported time. Hours go in `product_count`; name, unit, price
   and VAT come from the NoCFO product. Dry-run is offline; a real run shows the

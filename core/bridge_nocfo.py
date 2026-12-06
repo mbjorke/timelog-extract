@@ -24,10 +24,14 @@ from core.nocfo_client import (
     ENV_BUSINESS,
     ENV_TOKEN,
     NocfoHttpError,
+    attach_files_to_draft_invoice,
     create_draft_invoice,
     get_contact,
+    get_draft_invoice,
     get_product,
+    redact_credentials,
     resolve_nocfo_credentials,
+    upload_file,
 )
 from core.nocfo_invoice import (
     DEFAULT_PAYMENT_DAYS,
@@ -45,6 +49,7 @@ from core.nocfo_invoice import (
     record_op,
     skip_reason,
 )
+from core.nocfo_timesheet import attach_timesheet_to_draft, build_timesheet_spec
 from core.reported_time import reported_hours_by_project_day
 
 _FORBIDDEN_NOCFO_KEYS = frozenset({
@@ -70,6 +75,7 @@ class NocfoBridgeRequest:
     payment_days: int
     force_new: bool
     check_receiver: bool
+    attach_timesheet: bool = True
 
 
 def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
@@ -86,6 +92,7 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
     dry_run = parse_bool(body, "dryRun", True)
     force_new = parse_bool(body, "forceNew", False)
     check_receiver = parse_bool(body, "checkReceiver", False)
+    attach_timesheet = parse_bool(body, "attachTimesheet", True)
     raw_project = body.get("project")
     project = parse_text(raw_project, "project") if raw_project is not None else None
     raw_days = body.get("paymentDays")
@@ -103,6 +110,7 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
         payment_days=payment_days,
         force_new=force_new,
         check_receiver=check_receiver,
+        attach_timesheet=attach_timesheet,
     )
 
 
@@ -125,7 +133,15 @@ def _missing_env_names() -> List[str]:
 
 
 def _empty_summary() -> Dict[str, int]:
-    return {"created": 0, "skipped": 0, "blocked": 0, "failed": 0, "previewed": 0}
+    return {
+        "created": 0,
+        "skipped": 0,
+        "blocked": 0,
+        "failed": 0,
+        "previewed": 0,
+        "attached": 0,
+        "attachmentFailed": 0,
+    }
 
 
 def _error_response(
@@ -308,7 +324,7 @@ def _run_nocfo_dry_run(
         except NocfoOplogError as exc:
             return _error_response(
                 code="oplog_error",
-                output=str(exc),
+                output=redact_credentials(str(exc), creds),
                 dry_run=True,
                 nocfo_configured=nocfo_configured,
                 missing_env=missing_env,
@@ -334,11 +350,16 @@ def _run_nocfo_dry_run(
     for draft in drafts:
         entry = _draft_base_dict(draft)
         payload = draft.payload(products, req.payment_days)
+        contact_name = str((contacts.get(draft.contact_id) or {}).get("name") or "").strip() or None
+        spec = build_timesheet_spec(draft, customer_name=contact_name)
         entry["payload"] = payload
         entry["receiverChecked"] = receiver_checked and draft.contact_id in contacts
+        entry["attachment"] = spec.to_dict(status="planned" if req.attach_timesheet else "skipped")
         lines.append(_draft_header_line(draft))
         for row, _ in draft.rows:
             lines.append(f"  {row.day}  {row.project}  {row.hours:.2f} h")
+        if req.attach_timesheet:
+            lines.append(f"  Attachment: {spec.summary_line()}")
 
         prior = seen.get(draft.marker)
         if prior and not req.force_new:
@@ -396,9 +417,11 @@ def _run_nocfo_dry_run(
                 "blocked": blocked,
                 "failed": 0,
                 "previewed": previewed,
+                "attached": 0,
+                "attachmentFailed": 0,
             },
         },
-        "output": "\n".join(lines),
+        "output": redact_credentials("\n".join(lines), creds),
     }
 
 
@@ -415,7 +438,7 @@ def _run_nocfo_create(
     except NocfoOplogError as exc:
         return _error_response(
             code="oplog_error",
-            output=str(exc),
+            output=redact_credentials(str(exc), creds),
             dry_run=False,
             nocfo_configured=True,
             missing_env=[],
@@ -429,9 +452,11 @@ def _run_nocfo_create(
     assert products is not None and contacts is not None
 
     results: List[Dict[str, Any]] = []
-    created = skipped = blocked = failed = 0
+    created = skipped = blocked = failed = attached = attachment_failed = 0
     for draft in drafts:
         entry = _draft_base_dict(draft)
+        contact_name = str((contacts.get(draft.contact_id) or {}).get("name") or "").strip() or None
+        spec = build_timesheet_spec(draft, customer_name=contact_name)
         lines.append(_draft_header_line(draft))
         for row, _ in draft.rows:
             lines.append(f"  {row.day}  {row.project}  {row.hours:.2f} h")
@@ -514,7 +539,7 @@ def _run_nocfo_create(
                     key = str(uuid.uuid4())
                 record_op(make_op("pending"), data_dir=data_dir)
         except NocfoOplogError as exc:
-            msg = str(exc)
+            msg = redact_credentials(str(exc), creds)
             entry.update({"status": "failed", "reason": "oplog_error", "message": msg})
             lines.append(msg)
             failed += 1
@@ -543,7 +568,7 @@ def _run_nocfo_create(
                         "the attempt stays marked pending until resolved."
                     )
                 field_errors = exc.field_error_keys()
-                msg = _rejection_message(exc)
+                msg = redact_credentials(_rejection_message(exc), creds)
                 entry.update({
                     "status": "rejected",
                     "reason": "precondition_failed" if exc.status == 412 else "http_rejected",
@@ -585,36 +610,78 @@ def _run_nocfo_create(
         created += 1
         msg = f"Created NoCFO draft invoice id={invoice_id} (status {invoice_status})."
         lines.append(msg)
-        warning = None
+        warnings: List[str] = []
         try:
             with oplog_lock(data_dir=data_dir):
                 record_op(make_op("created", invoice_id), data_dir=data_dir)
         except OSError as exc:
-            warning = (
+            oplog_warn = (
                 f"Warning: could not record draft {invoice_id} in the local op-log ({exc}); "
                 "it stays marked pending, so this period is still protected from a repeat."
             )
-            lines.append(warning)
+            warnings.append(oplog_warn)
+            lines.append(oplog_warn)
+
+        if req.attach_timesheet:
+            att = attach_timesheet_to_draft(
+                creds,
+                draft,
+                invoice_id,
+                customer_name=contact_name,
+                idempotency_key=key,
+                upload_fn=upload_file,
+                get_invoice_fn=get_draft_invoice,
+                attach_fn=attach_files_to_draft_invoice,
+            )
+            entry["attachment"] = att.to_dict()
+            if att.status == "attached":
+                attached += 1
+                lines.append(
+                    f"Attached timesheet PDF {att.spec.filename} "
+                    f"(file id={att.attachment_id}) to draft {invoice_id}."
+                )
+            else:
+                attachment_failed += 1
+                if att.warning:
+                    warnings.append(att.warning)
+                    lines.append(att.warning)
+        else:
+            entry["attachment"] = spec.to_dict(status="skipped")
+
+        combined_warning = " ".join(warnings) if warnings else None
         entry.update({
             "status": "created",
             "invoiceId": invoice_id,
             "invoiceStatus": invoice_status,
             "missingFields": [],
             "message": msg,
-            **({"warning": warning} if warning else {}),
+            **({"warning": combined_warning} if combined_warning else {}),
         })
         results.append(entry)
 
-    lines.append(f"NoCFO summary: created={created}, skipped={skipped}, blocked={blocked}, failed={failed}")
+    summary_line = (
+        f"NoCFO summary: created={created}, skipped={skipped}, blocked={blocked}, failed={failed}"
+    )
+    if attached or attachment_failed:
+        summary_line += f", attached={attached}, attachment_failed={attachment_failed}"
+    lines.append(summary_line)
     if created:
         lines.append("Next: open the draft in NoCFO, check rows and VAT, then accept and send it there.")
 
     ok = failed == 0 and blocked == 0
+    if ok and attachment_failed > 0:
+        code = "partial_success"
+    elif ok:
+        code = "ok"
+    elif blocked and not failed:
+        code = "blocked"
+    else:
+        code = "failed"
     return {
         "ok": ok,
         "dryRun": False,
         "data": {
-            "code": "ok" if ok else ("blocked" if blocked and not failed else "failed"),
+            "code": code,
             "nocfoConfigured": True,
             "missingEnv": [],
             "receiverChecked": True,
@@ -626,7 +693,9 @@ def _run_nocfo_create(
                 "blocked": blocked,
                 "failed": failed,
                 "previewed": 0,
+                "attached": attached,
+                "attachmentFailed": attachment_failed,
             },
         },
-        "output": "\n".join(lines),
+        "output": redact_credentials("\n".join(lines), creds),
     }

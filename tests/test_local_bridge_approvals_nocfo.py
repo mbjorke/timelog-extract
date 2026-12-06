@@ -391,6 +391,12 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(body["data"]["drafts"][0]["contactId"], 101)
         self.assertEqual(body["data"]["drafts"][0]["totalHours"], 3.5)
         self.assertEqual(body["data"]["drafts"][0]["status"], "preview")
+        att = body["data"]["drafts"][0]["attachment"]
+        self.assertEqual(att["status"], "planned")
+        self.assertEqual(att["format"], "pdf")
+        self.assertEqual(att["rowCount"], 1)
+        self.assertEqual(att["totalHours"], 3.5)
+        self.assertTrue(att["filename"].endswith(".pdf"))
 
     def test_nocfo_dry_run_with_check_receiver_surfaces_missing_fields(self):
         self._approve_kettu_and_side()
@@ -433,10 +439,14 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
     def test_nocfo_create_draft_and_idempotent_skip_on_second_call(self):
         self._approve_kettu_and_side()
         secret = "super-secret-nocfo-token-xyz"
-        with patch.dict(os.environ, {"NOCFO_API_TOKEN": secret, "NOCFO_BUSINESS": "demo-oy"}), \
+        secret_biz = "private-biz-slug-oy"
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": secret, "NOCFO_BUSINESS": secret_biz}), \
                 patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
                 patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
-                patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 900, "status": "DRAFT"}) as cd:
+                patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 900, "status": "DRAFT"}) as cd, \
+                patch.object(bridge_nocfo, "upload_file", return_value={"id": 42, "name": "timesheet.pdf"}) as uf, \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 900, "status": "DRAFT", "attachments": []}) as gi, \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 900, "attachments": [42]}) as af:
             status1, _, first = self.request(
                 "POST",
                 "nocfo-invoice",
@@ -450,15 +460,24 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual((status1, status2), (200, 200))
         self.assertTrue(first["ok"])
         self.assertEqual(first["data"]["summary"]["created"], 1)
+        self.assertEqual(first["data"]["summary"]["attached"], 1)
+        self.assertEqual(first["data"]["summary"]["attachmentFailed"], 0)
         self.assertEqual(first["data"]["drafts"][0]["status"], "created")
         self.assertEqual(first["data"]["drafts"][0]["invoiceId"], "900")
         self.assertEqual(first["data"]["drafts"][0]["invoiceStatus"], "DRAFT")
+        self.assertEqual(first["data"]["drafts"][0]["attachment"]["status"], "attached")
+        self.assertEqual(first["data"]["drafts"][0]["attachment"]["attachmentId"], 42)
+        uf.assert_called_once()
+        self.assertTrue(uf.call_args.kwargs["content"].startswith(b"%PDF-"))
+        gi.assert_called_once()
+        af.assert_called_once()
         # Never sends a status field to NoCFO (drafts only)
         sent_payload = cd.call_args.args[1]
         self.assertNotIn("status", sent_payload)
         self.assertTrue(cd.call_args.kwargs.get("idempotency_key"))
         # Second call skips without POSTing again
         self.assertEqual(cd.call_count, 1)
+        self.assertEqual(uf.call_count, 1)
         self.assertTrue(second["ok"])
         self.assertEqual(second["data"]["summary"]["skipped"], 1)
         self.assertEqual(second["data"]["drafts"][0]["status"], "skipped")
@@ -466,6 +485,8 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(second["data"]["drafts"][0]["invoiceId"], "900")
         self.assertNotIn(secret, json.dumps(first))
         self.assertNotIn(secret, json.dumps(second))
+        self.assertNotIn(secret_biz, json.dumps(first))
+        self.assertNotIn(secret_biz, json.dumps(second))
 
     def test_nocfo_create_surfaces_412_field_errors_and_allows_retry(self):
         self._approve_kettu_and_side()
@@ -480,7 +501,10 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
                 patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
                 patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
-                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[err, {"id": 901, "status": "DRAFT"}]) as cd:
+                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[err, {"id": 901, "status": "DRAFT"}]) as cd, \
+                patch.object(bridge_nocfo, "upload_file", return_value={"id": 43}), \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 901, "status": "DRAFT", "attachments": []}), \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 901, "attachments": [43]}):
             _, _, first = self.request(
                 "POST",
                 "nocfo-invoice",
@@ -506,7 +530,10 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
                 patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
                 patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
-                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[TimeoutError("timed out"), {"id": 902}]) as cd:
+                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[TimeoutError("timed out"), {"id": 902, "status": "DRAFT", "attachments": []}]) as cd, \
+                patch.object(bridge_nocfo, "upload_file", return_value={"id": 44}), \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 902, "status": "DRAFT", "attachments": [501, 502]}), \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 902, "attachments": [501, 502, 44]}) as af:
             _, _, first = self.request(
                 "POST",
                 "nocfo-invoice",
@@ -528,9 +555,75 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(blocked["data"]["drafts"][0]["reason"], "pending_attempt")
         self.assertTrue(retried["ok"])
         self.assertEqual(retried["data"]["drafts"][0]["invoiceId"], "902")
+        self.assertEqual(retried["data"]["drafts"][0]["attachment"]["status"], "attached")
+        # Replayed POST had stale attachments:[], but live GET preserved [501, 502].
+        self.assertEqual(af.call_args.args[2], [501, 502, 44])
         keys = [c.kwargs["idempotency_key"] for c in cd.call_args_list]
         self.assertEqual(len(keys), 2)
         self.assertEqual(keys[0], keys[1])
+
+    def test_nocfo_attachment_failure_is_partial_success_and_never_retries_draft(self):
+        self._approve_kettu_and_side()
+        secret = "tok-leak-check-123"
+        secret_biz = "secret-biz-leak-456"
+        err = nocfo_client.NocfoHttpError(
+            f"HTTP 502 for {secret_biz} with {secret}", 502,
+        )
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": secret, "NOCFO_BUSINESS": secret_biz}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 905, "status": "DRAFT"}) as cd, \
+                patch.object(bridge_nocfo, "upload_file", return_value={"id": 88}), \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 905, "status": "DRAFT", "attachments": []}), \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", side_effect=err):
+            status1, _, first = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+            status2, _, second = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+        self.assertEqual((status1, status2), (200, 200))
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["data"]["code"], "partial_success")
+        self.assertEqual(first["data"]["summary"]["created"], 1)
+        self.assertEqual(first["data"]["summary"]["attached"], 0)
+        self.assertEqual(first["data"]["summary"]["attachmentFailed"], 1)
+        d1 = first["data"]["drafts"][0]
+        self.assertEqual(d1["status"], "created")
+        self.assertEqual(d1["invoiceId"], "905")
+        self.assertEqual(d1["attachment"]["status"], "failed")
+        self.assertEqual(d1["attachment"]["attachmentId"], 88)
+        self.assertIn("905", d1["warning"])
+        self.assertIn("88", d1["warning"])
+        # Draft creation is NEVER retried on attachment failure, and second call skips.
+        self.assertEqual(cd.call_count, 1)
+        self.assertEqual(second["data"]["drafts"][0]["status"], "skipped")
+        self.assertEqual(second["data"]["drafts"][0]["reason"], "already_created")
+        self.assertNotIn(secret, json.dumps(first))
+        self.assertNotIn(secret_biz, json.dumps(first))
+
+    def test_nocfo_attach_timesheet_false_skips_upload_and_link(self):
+        self._approve_kettu_and_side()
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 906, "status": "DRAFT"}), \
+                patch.object(bridge_nocfo, "upload_file") as uf, \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice") as af:
+            _, _, body = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False, "attachTimesheet": False},
+            )
+        self.assertTrue(body["ok"])
+        uf.assert_not_called()
+        af.assert_not_called()
+        self.assertEqual(body["data"]["drafts"][0]["attachment"]["status"], "skipped")
+        self.assertEqual(body["data"]["summary"]["attached"], 0)
 
     def test_nocfo_damaged_oplog_fails_closed(self):
         self._approve_kettu_and_side()

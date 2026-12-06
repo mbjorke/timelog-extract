@@ -27,10 +27,14 @@ from core.nocfo_client import (
     ENV_BUSINESS,
     ENV_TOKEN,
     NocfoHttpError,
+    attach_files_to_draft_invoice,
     create_draft_invoice,
     get_contact,
+    get_draft_invoice,
     get_product,
+    redact_credentials,
     resolve_nocfo_credentials,
+    upload_file,
 )
 from core.nocfo_invoice import (
     DEFAULT_PAYMENT_DAYS,
@@ -45,16 +49,20 @@ from core.nocfo_invoice import (
     payload_hash,
     record_op,
 )
+from core.nocfo_timesheet import attach_timesheet_to_draft, build_timesheet_spec
 from core.reported_time import reported_hours_by_project_day
 
 
-def _print_draft(draft) -> None:
+def _print_draft(draft, *, customer_name: Optional[str] = None, attach_timesheet: bool = True) -> None:
     typer.echo(
         f"Draft for NoCFO contact {draft.contact_id}: {len(draft.rows)} row(s), "
         f"{draft.total_hours:.2f} h ({draft.date_from} – {draft.date_to})"
     )
     for row, _product in draft.rows:
         typer.echo(f"  {row.day}  {row.project}  {row.hours:.2f} h")
+    if attach_timesheet:
+        spec = build_timesheet_spec(draft, customer_name=customer_name)
+        typer.echo(f"  Attachment: {spec.summary_line()}")
 
 
 def _placeholder_products(drafts) -> dict:
@@ -104,6 +112,7 @@ def nocfo_invoice(
     payment_days: Annotated[int, typer.Option("--payment-days", min=0, help="Payment term in days")] = DEFAULT_PAYMENT_DAYS,
     dry_run: Annotated[bool, typer.Option(help="Preview offline; no network call")] = False,
     force_new: Annotated[bool, typer.Option("--force-new", help="Create a draft even if one exists (or may exist) for this contact and period")] = False,
+    attach_timesheet: Annotated[bool, typer.Option("--attach-timesheet/--no-attach-timesheet", help="Attach a generated timesheet PDF to each draft")] = True,
     nocfo_api_token: Annotated[Optional[str], typer.Option(help=f"NoCFO personal API token (default: ${ENV_TOKEN})")] = None,
     nocfo_business: Annotated[Optional[str], typer.Option(help=f"NoCFO business slug (default: ${ENV_BUSINESS})")] = None,
 ):
@@ -128,7 +137,7 @@ def nocfo_invoice(
     if dry_run:
         placeholders = _placeholder_products(drafts)
         for draft in drafts:
-            _print_draft(draft)
+            _print_draft(draft, attach_timesheet=attach_timesheet)
             typer.echo(json.dumps(draft.payload(placeholders, payment_days), indent=2, ensure_ascii=False))
         typer.echo("Dry run: nothing was sent to NoCFO. The receiver is not checked. "
                    "A real run reads the contact and lists every missing invoicing detail before asking, "
@@ -148,17 +157,19 @@ def nocfo_invoice(
         try:
             products[pid] = get_product(creds, pid)
         except Exception as exc:  # noqa: BLE001 - read failure: nothing was written
-            raise typer.BadParameter(f"Could not read NoCFO product {pid}: {exc}")
+            raise typer.BadParameter(f"Could not read NoCFO product {pid}: {redact_credentials(str(exc), creds)}")
     contacts = {}
     for cid in sorted({d.contact_id for d in to_create}):
         try:
             contacts[cid] = get_contact(creds, cid)
         except Exception as exc:  # noqa: BLE001 - read failure: nothing was written
-            raise typer.BadParameter(f"Could not read NoCFO contact {cid}: {exc}")
+            raise typer.BadParameter(f"Could not read NoCFO contact {cid}: {redact_credentials(str(exc), creds)}")
 
-    created = skipped = failed = 0
+    created = skipped = failed = attached = attachment_failed = 0
     for draft in drafts:
-        _print_draft(draft)
+        contact = contacts.get(draft.contact_id)
+        contact_name = str((contact or {}).get("name") or "").strip() or None
+        _print_draft(draft, customer_name=contact_name, attach_timesheet=attach_timesheet)
         prior = seen.get(draft.marker)
         if prior and not force_new:
             typer.echo(_skip_reason(prior))
@@ -214,15 +225,19 @@ def nocfo_invoice(
                         f"Warning: could not record rejection in the local op-log ({op_exc}); "
                         "the attempt stays marked pending until resolved."
                     )
-                typer.echo(_rejection_message(exc))
+                typer.echo(redact_credentials(_rejection_message(exc), creds))
             else:
-                typer.echo(f"Failed with an unknown outcome: {exc}. A draft may exist in NoCFO; "
-                           "check there before re-running (then use --force-new if there is none).")
+                typer.echo(
+                    f"Failed with an unknown outcome: {redact_credentials(str(exc), creds)}. "
+                    "A draft may exist in NoCFO; check there before re-running (then use --force-new if there is none)."
+                )
             continue
         except Exception as exc:  # noqa: BLE001 - outcome unknown: keep it pending
             failed += 1
-            typer.echo(f"Failed with an unknown outcome: {exc}. A draft may exist in NoCFO; "
-                       "check there before re-running (then use --force-new if there is none).")
+            typer.echo(
+                f"Failed with an unknown outcome: {redact_credentials(str(exc), creds)}. "
+                "A draft may exist in NoCFO; check there before re-running (then use --force-new if there is none)."
+            )
             continue
         invoice_id = str(response.get("id"))
         created += 1
@@ -233,7 +248,31 @@ def nocfo_invoice(
         except OSError as exc:
             typer.echo(f"Warning: could not record draft {invoice_id} in the local op-log ({exc}); "
                        "it stays marked pending, so this period is still protected from a repeat.")
+        if attach_timesheet:
+            att = attach_timesheet_to_draft(
+                creds,
+                draft,
+                invoice_id,
+                customer_name=contact_name,
+                idempotency_key=key,
+                upload_fn=upload_file,
+                get_invoice_fn=get_draft_invoice,
+                attach_fn=attach_files_to_draft_invoice,
+            )
+            if att.status == "attached":
+                attached += 1
+                typer.echo(
+                    f"Attached timesheet PDF {att.spec.filename} "
+                    f"(file id={att.attachment_id}) to draft {invoice_id}."
+                )
+            else:
+                attachment_failed += 1
+                if att.warning:
+                    typer.echo(att.warning)
 
-    typer.echo(f"NoCFO summary: created={created}, skipped={skipped}, failed={failed}")
+    summary = f"NoCFO summary: created={created}, skipped={skipped}, failed={failed}"
+    if attached or attachment_failed:
+        summary += f", attached={attached}, attachment_failed={attachment_failed}"
+    typer.echo(summary)
     if created:
         typer.echo("Next: open the draft in NoCFO, check rows and VAT, then accept and send it there.")

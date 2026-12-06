@@ -151,6 +151,7 @@ class CloudCaptureHookTests(unittest.TestCase):
         self.assertEqual(shown, "data\n")
 
     def test_a_conflicting_local_edit_never_leaves_conflict_markers(self):
+        # The local edit wins: it may be the operator turning capture off.
         (self.other / "README.md").write_text("upstream\n", encoding="utf-8")
         _git(self.other, "commit", "-qam", "other")
         _git(self.other, "push", "-q")
@@ -158,7 +159,8 @@ class CloudCaptureHookTests(unittest.TestCase):
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("conflicted with upstream", result.stderr)
-        self.assertEqual((self.data / "README.md").read_text(encoding="utf-8"), "upstream\n")
+        self.assertEqual((self.data / "README.md").read_text(encoding="utf-8"), "local\n")
+        self.assertEqual(_git(self.remote, "show", "main:README.md").stdout, "upstream\n")
         self.assertIn("autostash", _git(self.data, "stash", "list").stdout)
         self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", self._remote_files())
 

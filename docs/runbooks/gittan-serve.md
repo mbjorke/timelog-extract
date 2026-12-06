@@ -27,6 +27,12 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 | `/__gittan/nocfo-invoice` | `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "dryRun": true/false, "checkReceiver"?: true, "attachTimesheet"?: true}` | preview or create NoCFO sales-invoice **DRAFT**s from confirmed hours and attach a generated timesheet PDF (never accepts or sends; credentials come only from `NOCFO_API_TOKEN` + `NOCFO_BUSINESS` in the `gittan serve` environment) |
 | `/__gittan/summarize` | `{"range": "...", "rows": [...], "language": "sv"}` | your AI command, see below |
 
+## Read-only status routes (GET)
+
+| Route | Query parameters | Runs |
+| --- | --- | --- |
+| `/__gittan/nocfo-invoice/status` | optional `from=YYYY-MM-DD&to=YYYY-MM-DD` (together) and/or `ids=101,102` (positive integer invoice IDs, max 50) | strictly read-only live status lookup via `GET /v1/invoicing/{business}/invoice/{id}/` for drafts recorded in the local NoCFO op-log (and/or requested `ids`). Returns per-draft `state` (`ok`, `deleted` on HTTP 404, or `error`), live `invoiceStatus` (`DRAFT`, `ACCEPTED`, `PAID`, `CREDIT_LOSS`), `invoiceNumber`, `attachmentCount`, `totalAmount`, `updatedAt`, and `checkedAt`. Never mutates invoices or leaks `NOCFO_API_TOKEN` / `NOCFO_BUSINESS`. |
+
 ## Week summary with your own AI
 
 Nothing is configured by default. Pick one:

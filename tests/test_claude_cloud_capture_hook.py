@@ -67,10 +67,17 @@ class CloudCaptureHookTests(unittest.TestCase):
         _git(root, "clone", "-q", str(self.remote), str(self.data))
         self.other = root / "other-session"
         _git(root, "clone", "-q", str(self.remote), str(self.other))
+        self._consent("on")
         self.gittan = root / "gittan"
         self.gittan.write_text(_FAKE_GITTAN, encoding="utf-8")
         self.gittan.chmod(self.gittan.stat().st_mode | stat.S_IXUSR)
         self.calls = root / "calls.log"
+
+    def _consent(self, value):
+        # Untracked in the data repo; the hook only ever commits evidence/.
+        (self.data / "timelog_projects.json").write_text(
+            '{"shadow_log": "%s", "projects": []}\n' % value, encoding="utf-8"
+        )
 
     def tearDown(self):
         self._stack.close()
@@ -184,7 +191,7 @@ class CloudCaptureHookTests(unittest.TestCase):
         self.assertIn("evidence/2026-12.claude-cloud-123-payload.jsonl", self._remote_files())
 
     def test_disabled_capture_pushes_nothing_not_even_config_edits(self):
-        (self.data / "config.json").write_text('{"shadow_log": "off"}\n', encoding="utf-8")
+        self._consent("off")
         result = self._run(FAKE_GITTAN_DISABLED="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self._remote_files(), ["README.md"])
@@ -215,8 +222,30 @@ class CloudCaptureHookTests(unittest.TestCase):
         _git(self.data, "remote", "set-url", "origin", str(self.data / "nowhere.git"))
         self._run()
         _git(self.data, "remote", "set-url", "origin", good)
+        self._consent("off")
         result = self._run(event="SessionEnd", FAKE_GITTAN_DISABLED="1")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._remote_files(), ["README.md"])
+
+    def test_opt_out_holds_even_when_capture_fails_early(self):
+        good = _git(self.data, "remote", "get-url", "origin").stdout.strip()
+        _git(self.data, "remote", "set-url", "origin", str(self.data / "nowhere.git"))
+        self._run()
+        _git(self.data, "remote", "set-url", "origin", good)
+        self._consent("off")
+        calls_before = self.calls.read_text(encoding="utf-8")
+        result = self._run(event="SessionEnd", FAKE_GITTAN_FAIL="1")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(self._remote_files(), ["README.md"])
+        self.assertEqual(self.calls.read_text(encoding="utf-8"), calls_before)
+
+    def test_missing_or_malformed_config_means_no_consent(self):
+        (self.data / "timelog_projects.json").write_text("{not json", encoding="utf-8")
+        self._run()
+        self.assertFalse(self.calls.exists())
+        (self.data / "timelog_projects.json").unlink()
+        self._run(event="SessionEnd")
+        self.assertFalse(self.calls.exists())
         self.assertEqual(self._remote_files(), ["README.md"])
 
     def test_a_local_deletion_survives_a_conflicting_upstream_edit(self):

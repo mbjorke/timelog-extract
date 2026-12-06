@@ -11,7 +11,8 @@
 # Opt-in at every level, and a no-op anywhere it was not asked for:
 #   - only runs in a Claude Code cloud session (CLAUDE_CODE_REMOTE=true)
 #   - only when GITTAN_HOME points at a git clone of the private data repo
-#   - capture runs with --if-enabled, so "shadow_log" must be on in that config
+#   - "shadow_log" must be on in that repo's timelog_projects.json (checked here,
+#     and again by capture --if-enabled)
 #
 # Every container has the same host name, so the device label is derived from
 # the session id ("claude-cloud-<id>"). Distinct labels mean distinct month
@@ -34,6 +35,20 @@ log() { printf '%s cloud-capture: %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >&2; }
 
 DATA_DIR="${GITTAN_HOME:-}"
 [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR/.git" ] || exit 0
+
+# Consent first, independently of gittan: "shadow_log": "on" in the projects
+# config, read the same way gittan reads it (missing, malformed or anything but
+# "on" is off). Checked before any capture, pull or push, so an opt-out stops
+# publication even when capture itself fails before reaching its own check.
+config="${GITTAN_PROJECTS_CONFIG:-$DATA_DIR/timelog_projects.json}"
+if ! python3 -c 'import json,sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(d, dict) and str(d.get("shadow_log", "off")).strip().lower() == "on" else 1)' "$config" 2>/dev/null; then
+  exit 0
+fi
 
 # The hook payload arrives on stdin as JSON; only the event name matters here.
 payload="$(cat 2>/dev/null || true)"

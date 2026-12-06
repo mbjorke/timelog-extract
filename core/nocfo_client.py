@@ -14,21 +14,26 @@ Endpoint shapes follow NoCFO's own open-source toolkit (``nocfo-cli`` on PyPI)
 and the request schemas in NoCFO's published OpenAPI document
 (``https://api-prd.nocfo.io/openapi``):
 base ``https://api-prd.nocfo.io``, header ``Authorization: Token <token>``, a
-personal token created at login.nocfo.io. Credentials come from the
-environment (``NOCFO_API_TOKEN``, ``NOCFO_BUSINESS``, optional
-``NOCFO_BASE_URL``) — the same variable names ``nocfo-cli`` reads — or from CLI
-flags. Tokens are never written to disk by Gittan.
+personal token created at login.nocfo.io. Credentials come from CLI flags,
+environment variables (``NOCFO_API_TOKEN``, ``NOCFO_BUSINESS``, optional
+``NOCFO_BASE_URL``), or ``nocfo-cli``'s local auth store
+(``~/.config/nocfo-cli/config.json``, created by ``nocfo auth configure``,
+providing ``api_token`` and optional ``base_url``). Tokens are never written to
+disk by Gittan.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request
 
 from core.http_security import build_https_opener
@@ -37,6 +42,8 @@ DEFAULT_BASE_URL = "https://api-prd.nocfo.io"
 ENV_TOKEN = "NOCFO_API_TOKEN"
 ENV_BUSINESS = "NOCFO_BUSINESS"
 ENV_BASE_URL = "NOCFO_BASE_URL"
+NOCFO_CLI_CONFIG_DISPLAY = "~/.config/nocfo-cli/config.json"
+_MAX_CLI_CONFIG_BYTES = 64 * 1024
 _TIMEOUT_SECONDS = 20
 # Shown in the exception text only. The body is parsed in full first, so a long
 # 412 still yields every field_errors key.
@@ -83,7 +90,7 @@ _MIN_BARE_REDACT_LEN = 4
 
 
 def redact_credentials(text: str, creds: Optional[NocfoCredentials]) -> str:
-    """Scrub ``NOCFO_API_TOKEN`` and ``NOCFO_BUSINESS`` from messages/logs."""
+    """Scrub NoCFO API token and business slug from messages/logs."""
     if not text or creds is None:
         return text
     cleaned = text
@@ -104,18 +111,258 @@ def redact_credentials(text: str, creds: Optional[NocfoCredentials]) -> str:
     return cleaned
 
 
+@dataclass(frozen=True)
+class NocfoCliConfig:
+    """Values read from ``nocfo-cli``'s local store (``~/.config/nocfo-cli/config.json``)."""
+
+    api_token: Optional[str] = None
+    base_url: Optional[str] = None
+    warning: Optional[str] = None
+
+    def __repr__(self) -> str:  # never leak the stored token into logs/tracebacks
+        return f"NocfoCliConfig(has_token={bool(self.api_token)}, base_url={self.base_url!r})"
+
+
+@dataclass(frozen=True)
+class NocfoCredentialStatus:
+    """Resolved credentials (when complete) plus which settings are still missing."""
+
+    credentials: Optional[NocfoCredentials]
+    missing: Tuple[str, ...]
+    token_source: Optional[str] = None  # "flag" | "env" | "nocfo_cli" | None
+    config_warning: Optional[str] = None
+
+    def __repr__(self) -> str:
+        return (
+            f"NocfoCredentialStatus(configured={self.credentials is not None}, "
+            f"missing={self.missing!r}, token_source={self.token_source!r})"
+        )
+
+
+def nocfo_cli_config_path() -> Path:
+    """Return ``nocfo-cli``'s config path (``~/.config/nocfo-cli/config.json``)."""
+    return Path.home() / ".config" / "nocfo-cli" / "config.json"
+
+
+def _has_whitespace_or_control(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def _sanitize_cli_token(value: object) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or _has_whitespace_or_control(cleaned):
+        return None
+    return cleaned
+
+
+def _sanitize_cli_base_url(value: object) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().rstrip("/")
+    if not cleaned or _has_whitespace_or_control(cleaned):
+        return None
+    parsed = urlparse(cleaned)
+    try:
+        _ = parsed.port
+    except ValueError:
+        return None
+    if (
+        (parsed.scheme or "").lower() != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    return cleaned
+
+
+def load_nocfo_cli_config(config_path: Optional[Path] = None) -> NocfoCliConfig:
+    """Read ``nocfo-cli``'s config file safely (read-only, fail-closed, non-blocking).
+
+    Matches ``nocfo-cli`` v1.10.0 ``ConfigStore`` (``~/.config/nocfo-cli/config.json``):
+    reads ``api_token`` and optional ``base_url``. Fails closed on missing, symlinked,
+    non-regular, foreign-owned, group/world-accessible (POSIX), oversized, unreadable,
+    or invalid JSON files.
+    """
+    path = config_path if config_path is not None else nocfo_cli_config_path()
+    try:
+        if path.is_symlink():
+            return NocfoCliConfig(
+                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is a symbolic link."
+            )
+    except OSError:
+        return NocfoCliConfig(warning=f"Could not read {NOCFO_CLI_CONFIG_DISPLAY}.")
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return NocfoCliConfig()
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return NocfoCliConfig(
+                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is a symbolic link."
+            )
+        return NocfoCliConfig(warning=f"Could not read {NOCFO_CLI_CONFIG_DISPLAY}.")
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return NocfoCliConfig(
+                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is not a regular file."
+            )
+        if os.name == "posix":
+            if st.st_uid != os.geteuid():
+                return NocfoCliConfig(
+                    warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is not owned by the current user."
+                )
+            if st.st_mode & 0o077:
+                return NocfoCliConfig(
+                    warning=(
+                        f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because its permissions are too open "
+                        f"(run `chmod 600 {NOCFO_CLI_CONFIG_DISPLAY}`)."
+                    )
+                )
+        if st.st_size > _MAX_CLI_CONFIG_BYTES:
+            return NocfoCliConfig(
+                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is unexpectedly large."
+            )
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            raw_bytes = fh.read(_MAX_CLI_CONFIG_BYTES + 1)
+    except OSError:
+        return NocfoCliConfig(warning=f"Could not read {NOCFO_CLI_CONFIG_DISPLAY}.")
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    if len(raw_bytes) > _MAX_CLI_CONFIG_BYTES:
+        return NocfoCliConfig(
+            warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is unexpectedly large."
+        )
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return NocfoCliConfig(
+            warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is not valid JSON."
+        )
+    if not isinstance(parsed, dict):
+        return NocfoCliConfig(
+            warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it does not contain a JSON object."
+        )
+
+    raw_token = parsed.get("api_token")
+    api_token = _sanitize_cli_token(raw_token)
+    token_warning: Optional[str] = None
+    if raw_token is not None and api_token is None and (not isinstance(raw_token, str) or raw_token.strip()):
+        token_warning = f"Ignored invalid api_token in {NOCFO_CLI_CONFIG_DISPLAY}."
+
+    base_url = _sanitize_cli_base_url(parsed.get("base_url"))
+    return NocfoCliConfig(api_token=api_token, base_url=base_url, warning=token_warning)
+
+
+def inspect_nocfo_credentials(
+    token: Optional[str] = None,
+    business: Optional[str] = None,
+    base_url: Optional[str] = None,
+    *,
+    config_path: Optional[Path] = None,
+) -> NocfoCredentialStatus:
+    """Resolve NoCFO credentials with precedence: flags > env > ``nocfo auth`` store.
+
+    ``nocfo-cli`` stores ``api_token`` and optional ``base_url`` in
+    ``~/.config/nocfo-cli/config.json``; it does not store a default business slug,
+    so ``NOCFO_BUSINESS`` (or ``--nocfo-business``) is still required.
+    """
+    flag_token = (token or "").strip()
+    env_token = (os.environ.get(ENV_TOKEN) or "").strip()
+    flag_business = (business or "").strip()
+    env_business = (os.environ.get(ENV_BUSINESS) or "").strip()
+    flag_base = (base_url or "").strip()
+    env_base = (os.environ.get(ENV_BASE_URL) or "").strip()
+
+    need_cli_config = not (flag_token or env_token) or not (flag_base or env_base)
+    cli_cfg = load_nocfo_cli_config(config_path) if need_cli_config else NocfoCliConfig()
+
+    if flag_token:
+        resolved_token, token_source = flag_token, "flag"
+    elif env_token:
+        resolved_token, token_source = env_token, "env"
+    elif cli_cfg.api_token:
+        resolved_token, token_source = cli_cfg.api_token, "nocfo_cli"
+    else:
+        resolved_token, token_source = "", None
+
+    resolved_business = flag_business or env_business
+    resolved_base = (flag_base or env_base or cli_cfg.base_url or DEFAULT_BASE_URL).strip().rstrip("/")
+
+    missing: list[str] = []
+    if not resolved_token:
+        missing.append(ENV_TOKEN)
+    if not resolved_business:
+        missing.append(ENV_BUSINESS)
+
+    warning = cli_cfg.warning if token_source is None else None
+    creds = NocfoCredentials(resolved_token, resolved_business, resolved_base) if not missing else None
+    return NocfoCredentialStatus(
+        credentials=creds,
+        missing=tuple(missing),
+        token_source=token_source,
+        config_warning=warning,
+    )
+
+
+def missing_credentials_message(
+    status: NocfoCredentialStatus,
+    *,
+    include_cli_flags: bool = False,
+) -> str:
+    """Build a clear, secret-free error message for missing NoCFO credentials."""
+    missing_token = ENV_TOKEN in status.missing
+    missing_business = ENV_BUSINESS in status.missing
+    token_hint = (
+        f"run `nocfo auth configure` or set {ENV_TOKEN} (or pass --nocfo-api-token)"
+        if include_cli_flags
+        else f"run `nocfo auth configure` or set {ENV_TOKEN}"
+    )
+    biz_hint = (
+        f"set {ENV_BUSINESS} (or pass --nocfo-business)"
+        if include_cli_flags
+        else f"set {ENV_BUSINESS}"
+    )
+
+    if missing_token and missing_business:
+        msg = f"Missing NoCFO credentials: {token_hint}, and {biz_hint}."
+    elif missing_token:
+        msg = f"Missing NoCFO API token: {token_hint}."
+    elif missing_business:
+        msg = f"Missing NoCFO business slug: {biz_hint}."
+    else:
+        msg = f"Missing NoCFO credentials: {token_hint}, and {biz_hint}."
+
+    if missing_token and status.config_warning:
+        msg = f"{msg} {status.config_warning}"
+    return msg
+
+
 def resolve_nocfo_credentials(
     token: Optional[str] = None,
     business: Optional[str] = None,
     base_url: Optional[str] = None,
+    *,
+    config_path: Optional[Path] = None,
 ) -> Optional[NocfoCredentials]:
-    """Flags win over environment; ``None`` when token or business is missing."""
-    resolved_token = (token or os.environ.get(ENV_TOKEN) or "").strip()
-    resolved_business = (business or os.environ.get(ENV_BUSINESS) or "").strip()
-    resolved_base = (base_url or os.environ.get(ENV_BASE_URL) or DEFAULT_BASE_URL).strip().rstrip("/")
-    if not resolved_token or not resolved_business:
-        return None
-    return NocfoCredentials(resolved_token, resolved_business, resolved_base)
+    """Flags win over environment, then ``nocfo auth`` config; ``None`` when incomplete."""
+    return inspect_nocfo_credentials(
+        token,
+        business,
+        base_url,
+        config_path=config_path,
+    ).credentials
 
 
 def draft_invoice_path(business: str) -> str:

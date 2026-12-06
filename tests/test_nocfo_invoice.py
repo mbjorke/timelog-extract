@@ -112,6 +112,27 @@ class BuildDraftsTests(unittest.TestCase):
 
 
 class ClientTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cli_cfg_path = Path(self.tmp.name) / ".config" / "nocfo-cli" / "config.json"
+        self.cfg_patch = patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path)
+        self.cfg_patch.start()
+
+    def tearDown(self):
+        self.cfg_patch.stop()
+        self.tmp.cleanup()
+
+    def _write_cli_config(self, payload: object, *, mode: int = 0o600) -> Path:
+        self.cli_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(payload, bytes):
+            self.cli_cfg_path.write_bytes(payload)
+        elif isinstance(payload, str):
+            self.cli_cfg_path.write_text(payload, encoding="utf-8")
+        else:
+            self.cli_cfg_path.write_text(json.dumps(payload), encoding="utf-8")
+        self.cli_cfg_path.chmod(mode)
+        return self.cli_cfg_path
+
     def test_credentials_from_env_and_repr_hides_token(self):
         env = {"NOCFO_API_TOKEN": "secret-token", "NOCFO_BUSINESS": "demo-oy"}
         with patch.dict(os.environ, env, clear=True):
@@ -124,6 +145,223 @@ class ClientTests(unittest.TestCase):
     def test_missing_business_means_no_credentials(self):
         with patch.dict(os.environ, {"NOCFO_API_TOKEN": "t"}, clear=True):
             self.assertIsNone(nocfo_client.resolve_nocfo_credentials())
+
+    def test_credentials_fallback_to_nocfo_cli_config_and_env_takes_precedence(self):
+        stored_tok = "nocfo-cli-stored-token-1234"
+        self._write_cli_config({
+            "api_token": f"  {stored_tok}  ",
+            "base_url": "https://api-staging.nocfo.io/",
+            "output_format": "json",
+        })
+
+        # Fallback: token + base_url from nocfo auth config, business from env
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": "demo-oy"}, clear=True):
+            status = nocfo_client.inspect_nocfo_credentials()
+        self.assertEqual(status.token_source, "nocfo_cli")
+        self.assertEqual(status.missing, ())
+        self.assertIsNone(status.config_warning)
+        self.assertIsNotNone(status.credentials)
+        self.assertEqual(status.credentials.api_token, stored_tok)
+        self.assertEqual(status.credentials.business, "demo-oy")
+        self.assertEqual(status.credentials.base_url, "https://api-staging.nocfo.io")
+        self.assertNotIn(stored_tok, repr(status))
+        self.assertNotIn(stored_tok, repr(status.credentials))
+
+        # Env precedence: NOCFO_API_TOKEN and NOCFO_BASE_URL override nocfo auth config
+        with patch.dict(
+            os.environ,
+            {
+                "NOCFO_API_TOKEN": "env-token-9999",
+                "NOCFO_BUSINESS": "env-oy",
+                "NOCFO_BASE_URL": "https://api-custom.nocfo.io/",
+            },
+            clear=True,
+        ):
+            env_status = nocfo_client.inspect_nocfo_credentials()
+        self.assertEqual(env_status.token_source, "env")
+        self.assertEqual(env_status.credentials.api_token, "env-token-9999")
+        self.assertEqual(env_status.credentials.business, "env-oy")
+        self.assertEqual(env_status.credentials.base_url, "https://api-custom.nocfo.io")
+
+        # Partial override: env token + env business + stored base_url when NOCFO_BASE_URL unset
+        with patch.dict(
+            os.environ,
+            {"NOCFO_API_TOKEN": "env-token-9999", "NOCFO_BUSINESS": "env-oy"},
+            clear=True,
+        ):
+            partial = nocfo_client.inspect_nocfo_credentials()
+        self.assertEqual(partial.token_source, "env")
+        self.assertEqual(partial.credentials.api_token, "env-token-9999")
+        self.assertEqual(partial.credentials.base_url, "https://api-staging.nocfo.io")
+
+        # CLI flags beat both env and nocfo auth config
+        with patch.dict(
+            os.environ,
+            {"NOCFO_API_TOKEN": "env-token-9999", "NOCFO_BUSINESS": "env-oy"},
+            clear=True,
+        ):
+            flag_status = nocfo_client.inspect_nocfo_credentials(
+                token="flag-token-7777",
+                business="flag-oy",
+                base_url="https://api-flag.nocfo.io/",
+            )
+        self.assertEqual(flag_status.token_source, "flag")
+        self.assertEqual(flag_status.credentials.api_token, "flag-token-7777")
+        self.assertEqual(flag_status.credentials.business, "flag-oy")
+        self.assertEqual(flag_status.credentials.base_url, "https://api-flag.nocfo.io")
+
+        # Token from nocfo auth + business from CLI flag (no env vars at all)
+        with patch.dict(os.environ, {}, clear=True):
+            flag_biz = nocfo_client.inspect_nocfo_credentials(business="flag-only-oy")
+        self.assertEqual(flag_biz.token_source, "nocfo_cli")
+        self.assertEqual(flag_biz.credentials.api_token, stored_tok)
+        self.assertEqual(flag_biz.credentials.business, "flag-only-oy")
+
+    def test_partial_missing_credentials_reports_only_missing_piece(self):
+        # Token in nocfo auth store, but NOCFO_BUSINESS unset -> only business missing
+        self._write_cli_config({"api_token": "stored-token-1234"})
+        with patch.dict(os.environ, {}, clear=True):
+            status = nocfo_client.inspect_nocfo_credentials()
+        self.assertIsNone(status.credentials)
+        self.assertEqual(status.token_source, "nocfo_cli")
+        self.assertEqual(status.missing, ("NOCFO_BUSINESS",))
+        msg = nocfo_client.missing_credentials_message(status)
+        self.assertIn("NOCFO_BUSINESS", msg)
+        self.assertNotIn("NOCFO_API_TOKEN", msg)
+        self.assertNotIn("stored-token-1234", msg)
+
+        # Env token set, NOCFO_BUSINESS unset -> only business missing
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "env-token-5678"}, clear=True):
+            env_only = nocfo_client.inspect_nocfo_credentials()
+        self.assertIsNone(env_only.credentials)
+        self.assertEqual(env_only.token_source, "env")
+        self.assertEqual(env_only.missing, ("NOCFO_BUSINESS",))
+
+        # NOCFO_BUSINESS set, no token anywhere -> only token missing with nocfo auth hint
+        self.cli_cfg_path.unlink()
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": "demo-oy"}, clear=True):
+            biz_only = nocfo_client.inspect_nocfo_credentials()
+        self.assertIsNone(biz_only.credentials)
+        self.assertIsNone(biz_only.token_source)
+        self.assertEqual(biz_only.missing, ("NOCFO_API_TOKEN",))
+        biz_msg = nocfo_client.missing_credentials_message(biz_only)
+        self.assertIn("nocfo auth configure", biz_msg)
+        self.assertIn("NOCFO_API_TOKEN", biz_msg)
+        self.assertNotIn("NOCFO_BUSINESS", biz_msg)
+
+    def test_nocfo_cli_config_fails_closed_on_corrupt_unsafe_or_unreadable_files(self):
+        # 1. Missing file -> empty, no warning
+        cfg = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+        self.assertIsNone(cfg.api_token)
+        self.assertIsNone(cfg.warning)
+
+        # 2. Corrupt JSON, invalid UTF-8, non-object JSON, whitespace/non-string token
+        bad_payloads = (
+            "{not json",
+            b"\xff\xfe\x00",
+            json.dumps(["not", "an", "object"]),
+            json.dumps({"api_token": "has whitespace"}),
+            json.dumps({"api_token": "tok\r\nX-Injected: 1"}),
+            json.dumps({"api_token": 12345678}),
+        )
+        for payload in bad_payloads:
+            self._write_cli_config(payload, mode=0o600)
+            loaded = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+            self.assertIsNone(loaded.api_token, payload)
+            self.assertTrue(loaded.warning, payload)
+
+        # 3. Non-HTTPS or malformed base_url is ignored while valid token still loads
+        for bad_url in ("http://api.nocfo.io", "https://user:pass@api.nocfo.io", "https://api.nocfo.io?x=1", 42):
+            self._write_cli_config({"api_token": "valid-tok-1234", "base_url": bad_url}, mode=0o600)
+            loaded = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+            self.assertEqual(loaded.api_token, "valid-tok-1234", bad_url)
+            self.assertIsNone(loaded.base_url, bad_url)
+            self.assertNotIn("valid-tok-1234", repr(loaded))
+
+        # 4. Overly permissive permissions (POSIX) -> fail closed with chmod 600 hint
+        if os.name == "posix":
+            for bad_mode in (0o644, 0o660, 0o604):
+                self._write_cli_config({"api_token": "leaked-if-read-9999"}, mode=bad_mode)
+                loaded = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+                self.assertIsNone(loaded.api_token, oct(bad_mode))
+                self.assertIn("chmod 600", loaded.warning or "")
+                self.assertNotIn("leaked-if-read-9999", loaded.warning or "")
+
+            # 5. Foreign owner UID -> fail closed
+            self._write_cli_config({"api_token": "foreign-owner-tok-1234"}, mode=0o600)
+            real_fstat = os.fstat
+
+            def fake_fstat(fd):
+                st = real_fstat(fd)
+                fake = MagicMock(wraps=st)
+                fake.st_mode = st.st_mode
+                fake.st_size = st.st_size
+                fake.st_uid = os.geteuid() + 1
+                return fake
+
+            with patch.object(nocfo_client.os, "fstat", side_effect=fake_fstat):
+                loaded = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+            self.assertIsNone(loaded.api_token)
+            self.assertIn("not owned", loaded.warning or "")
+
+        # 6. Symlink -> fail closed
+        target = Path(self.tmp.name) / "real_config.json"
+        target.write_text(json.dumps({"api_token": "symlink-tok-1234"}), encoding="utf-8")
+        target.chmod(0o600)
+        self.cli_cfg_path.unlink()
+        self.cli_cfg_path.symlink_to(target)
+        loaded_link = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+        self.assertIsNone(loaded_link.api_token)
+        self.assertIn("symbolic link", loaded_link.warning or "")
+        self.cli_cfg_path.unlink()
+
+        # 7. Directory at config path -> fail closed
+        self.cli_cfg_path.mkdir()
+        loaded_dir = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+        self.assertIsNone(loaded_dir.api_token)
+        self.assertIn("regular file", loaded_dir.warning or "")
+        self.cli_cfg_path.rmdir()
+
+        # 8. FIFO (named pipe) -> fail closed without blocking
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(self.cli_cfg_path, 0o600)
+            loaded_fifo = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+            self.assertIsNone(loaded_fifo.api_token)
+            self.assertIn("regular file", loaded_fifo.warning or "")
+            self.cli_cfg_path.unlink()
+
+        # 9. Oversized file -> fail closed
+        self._write_cli_config("{" + (" " * (nocfo_client._MAX_CLI_CONFIG_BYTES + 10)) + "}", mode=0o600)
+        loaded_big = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+        self.assertIsNone(loaded_big.api_token)
+        self.assertIn("large", loaded_big.warning or "")
+
+        # 10. Unreadable file (PermissionError) -> fail closed
+        self._write_cli_config({"api_token": "unreadable-tok-1234"}, mode=0o600)
+        with patch.object(nocfo_client.os, "open", side_effect=PermissionError("denied")):
+            loaded_unreadable = nocfo_client.load_nocfo_cli_config(self.cli_cfg_path)
+        self.assertIsNone(loaded_unreadable.api_token)
+        self.assertIn("Could not read", loaded_unreadable.warning or "")
+
+    def test_redact_credentials_scrubs_token_loaded_from_nocfo_cli(self):
+        stored_tok = "nocfo-auth-secret+tok/99"
+        biz_slug = "private-customer-oy"
+        self._write_cli_config({"api_token": stored_tok}, mode=0o600)
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": biz_slug}, clear=True):
+            creds = nocfo_client.resolve_nocfo_credentials()
+        self.assertIsNotNone(creds)
+        raw = (
+            f"Authorization: Token {stored_tok} Bearer {stored_tok} "
+            f"raw={stored_tok} enc=nocfo-auth-secret%2Btok%2F99 "
+            f"/v1/invoicing/{biz_slug}/invoice/ ({biz_slug})"
+        )
+        scrubbed = nocfo_client.redact_credentials(raw, creds)
+        self.assertNotIn(stored_tok, scrubbed)
+        self.assertNotIn("nocfo-auth-secret%2Btok%2F99", scrubbed)
+        self.assertNotIn(biz_slug, scrubbed)
+        self.assertIn("Token [REDACTED]", scrubbed)
+        self.assertIn("Bearer [REDACTED]", scrubbed)
+        self.assertIn("/v1/invoicing/{business}/invoice/", scrubbed)
 
     def test_refuses_payload_that_sets_status(self):
         creds = nocfo_client.NocfoCredentials("t", "demo-oy")
@@ -411,9 +649,11 @@ class CliTests(unittest.TestCase):
         base = Path(self.tmp.name)
         self.config = base / "timelog_projects.json"
         self.config.write_text(json.dumps({"projects": PROJECTS}), encoding="utf-8")
+        self.cli_cfg_path = base / ".config" / "nocfo-cli" / "config.json"
         self.patches = [
             patch.object(rt, "reported_base_dir", return_value=base / "reported"),
             patch.object(ni, "oplog_path", return_value=base / "nocfo_oplog.jsonl"),
+            patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path),
             patch.dict(os.environ, {"NOCFO_API_TOKEN": "t", "NOCFO_BUSINESS": "demo-oy"}),
             patch.object(cli_mod, "get_product", return_value=PRODUCT),
             patch.object(cli_mod, "get_contact", return_value=CONTACT),
@@ -623,6 +863,38 @@ class CliTests(unittest.TestCase):
             result = self._run(input="y\n")
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("NOCFO_API_TOKEN", result.output)
+        self.assertIn("NOCFO_BUSINESS", result.output)
+        self.assertIn("nocfo auth configure", result.output)
+
+    def test_cli_uses_nocfo_auth_token_when_env_token_unset_and_redacts_errors(self):
+        stored_tok = "nocfo-cli-cli-test-secret-42"
+        biz = "secret-cli-biz-42"
+        self.cli_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        self.cli_cfg_path.write_text(json.dumps({"api_token": stored_tok}), encoding="utf-8")
+        self.cli_cfg_path.chmod(0o600)
+
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": biz}, clear=True), \
+                patch.object(cli_mod, "create_draft_invoice", return_value={"id": 930, "status": "DRAFT"}) as create:
+            result = self._run(input="y\n")
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        self.assertEqual(create.call_count, 1)
+        used_creds = create.call_args.args[0]
+        self.assertEqual(used_creds.api_token, stored_tok)
+        self.assertEqual(used_creds.business, biz)
+        self.assertNotIn(stored_tok, result.output)
+        self.assertNotIn(biz, result.output)
+
+        # On a read failure with nocfo auth credentials, neither token nor business leaks.
+        ni.oplog_path().unlink(missing_ok=True)
+        err = nocfo_client.NocfoHttpError(
+            f"GET /v1/invoicing/{biz}/product/7/ failed with Token {stored_tok}", 401,
+        )
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": biz}, clear=True), \
+                patch.object(cli_mod, "get_product", side_effect=err):
+            failed = self._run(input="y\n")
+        self.assertNotEqual(failed.exit_code, 0)
+        self.assertNotIn(stored_tok, failed.output)
+        self.assertNotIn(biz, failed.output)
 
     def test_damaged_oplog_stops_creation(self):
         ni.oplog_path().write_text("{not json\n", encoding="utf-8")

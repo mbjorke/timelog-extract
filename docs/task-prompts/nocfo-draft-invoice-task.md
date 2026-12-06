@@ -22,7 +22,16 @@ draft-first*). Partner shape: [`partner-briefs/nocfo.md`](../ideas/partner-brief
   project + day, so the customer sees the hour basis the user approved.
 - **D4 — Auth.** The user's own NoCFO personal API token (`NOCFO_API_TOKEN`)
   and business slug (`NOCFO_BUSINESS`), the same variables NoCFO's own
-  `nocfo-cli` reads. Gittan never stores the token. Partner OAuth is
+  `nocfo-cli` reads. When `NOCFO_API_TOKEN` is unset (and `--nocfo-api-token`
+  is not passed), Gittan falls back to `nocfo-cli`'s local auth store
+  (`~/.config/nocfo-cli/config.json`, written with `0600` permissions by
+  `nocfo auth configure`) for `api_token` and optional `base_url` (precedence:
+  CLI flags > env vars > `~/.config/nocfo-cli/config.json` > default base URL).
+  `nocfo-cli` (verified v1.10.0) does not store a default business slug, so
+  `NOCFO_BUSINESS` (or `--nocfo-business`) is still required. Gittan reads the
+  file strictly read-only and fails closed on missing, symlinked, non-regular,
+  wrong-owner, overly permissive (`mode & 0o077 != 0`), oversized, or corrupt
+  files. Gittan never writes or stores the token. Partner OAuth is
   `do not build yet`.
 - **D5 — Idempotency.** Local op-log (`<gittan data dir>/nocfo_oplog.jsonl`)
   keyed by contact + period. A `pending` row is written before each POST and
@@ -134,8 +143,6 @@ Feature: Receiver precheck for NoCFO drafts
 ### Later
 
 - `gittan doctor` row for NoCFO token readiness.
-- Read the token stored by `nocfo auth configure` when `NOCFO_API_TOKEN` is unset,
-  so an operator who set up the NoCFO CLI does not export it by hand.
 - Read back draft status (accepted / sent / paid) for the effective hourly rate.
 - Partner OAuth instead of a personal token — `do not build yet`.
 
@@ -184,3 +191,7 @@ unchecked, hence `conditional GO`.
     and draft attachment linking (`PATCH /v1/invoicing/{business}/invoice/{id}/` with
     `attachments`); wired timesheet PDF generation and partial-success handling into CLI
     and `/__gittan/nocfo-invoice`.
+  - 2026-12-06: Added safe read-only fallback to `nocfo-cli`'s local auth store
+    (`~/.config/nocfo-cli/config.json`, `api_token` and optional HTTPS `base_url`) when
+    `NOCFO_API_TOKEN` is unset; explicit CLI flags and env vars always take precedence,
+    and `NOCFO_BUSINESS` remains required (`nocfo-cli` v1.10.0 does not store a business slug).

@@ -26,14 +26,16 @@ from core.config import default_projects_config_option, load_projects_config_pay
 from core.nocfo_client import (
     ENV_BUSINESS,
     ENV_TOKEN,
+    NOCFO_CLI_CONFIG_DISPLAY,
     NocfoHttpError,
     attach_files_to_draft_invoice,
     create_draft_invoice,
     get_contact,
     get_draft_invoice,
     get_product,
+    inspect_nocfo_credentials,
+    missing_credentials_message,
     redact_credentials,
-    resolve_nocfo_credentials,
     upload_file,
 )
 from core.nocfo_invoice import (
@@ -113,7 +115,7 @@ def nocfo_invoice(
     dry_run: Annotated[bool, typer.Option(help="Preview offline; no network call")] = False,
     force_new: Annotated[bool, typer.Option("--force-new", help="Create a draft even if one exists (or may exist) for this contact and period")] = False,
     attach_timesheet: Annotated[bool, typer.Option("--attach-timesheet/--no-attach-timesheet", help="Attach a generated timesheet PDF to each draft")] = True,
-    nocfo_api_token: Annotated[Optional[str], typer.Option(help=f"NoCFO personal API token (default: ${ENV_TOKEN})")] = None,
+    nocfo_api_token: Annotated[Optional[str], typer.Option(help=f"NoCFO personal API token (default: ${ENV_TOKEN}, or {NOCFO_CLI_CONFIG_DISPLAY} from `nocfo auth configure`)")] = None,
     nocfo_business: Annotated[Optional[str], typer.Option(help=f"NoCFO business slug (default: ${ENV_BUSINESS})")] = None,
 ):
     """Create NoCFO sales-invoice DRAFTS from approved (confirmed) hours. Never accepts or sends."""
@@ -144,9 +146,10 @@ def nocfo_invoice(
                    "and reads name, unit, price and VAT from each NoCFO product.")
         return
 
-    creds = resolve_nocfo_credentials(nocfo_api_token, nocfo_business)
+    cred_status = inspect_nocfo_credentials(nocfo_api_token, nocfo_business)
+    creds = cred_status.credentials
     if creds is None:
-        raise typer.BadParameter(f"Missing NoCFO credentials: set {ENV_TOKEN} and {ENV_BUSINESS}")
+        raise typer.BadParameter(missing_credentials_message(cred_status, include_cli_flags=True))
 
     seen = _blocking_or_exit(creds.business)
     # Only read products for drafts that can still be created, so a deleted

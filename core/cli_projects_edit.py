@@ -151,7 +151,9 @@ def projects_set(
         drop = {_norm(t) for t in removes}
         kept = [t for t in terms if _norm(t) not in drop]
         for term in adds:
-            if term not in {_norm(t) for t in kept}:
+            # Matching is literal (inner spaces count), so only an exact
+            # duplicate is skipped; "weekly  meeting" does not cover "weekly meeting".
+            if term not in {t.strip().lower() for t in kept}:
                 kept.append(term)
         if not kept:
             raise typer.BadParameter("a project needs at least one match term; Gittan would stop finding its time")

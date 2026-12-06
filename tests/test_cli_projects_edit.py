@@ -85,6 +85,17 @@ class ProjectsEditTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, msg=result.output)
         self.assertEqual(self.saved("Project  Alpha")["match_terms"], ["alpha", "beta"])
 
+    def test_add_term_differing_only_in_inner_spaces_is_added(self):
+        self.run_cli("projects-set", "saimaa-site", "--add-term", "weekly  meeting")
+        self.run_cli("projects-set", "saimaa-site", "--add-term", "weekly meeting")
+        # --add-term collapses spaces, so the first stored "weekly meeting" too
+        self.assertEqual(self.saved("saimaa-site")["match_terms"], ["saimaa", "weekly meeting"])
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["projects"][1]["match_terms"] = ["saimaa", "weekly  meeting"]
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.run_cli("projects-set", "saimaa-site", "--add-term", "weekly meeting")
+        self.assertEqual(self.saved("saimaa-site")["match_terms"], ["saimaa", "weekly  meeting", "weekly meeting"])
+
     def test_default_client_follows_when_customer_was_implicit(self):
         data = json.loads(self.path.read_text(encoding="utf-8"))
         data["projects"].append({"name": "solo", "default_client": "solo", "match_terms": ["solo"]})

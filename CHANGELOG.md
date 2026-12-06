@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat (GH-470): cloud sessions capture themselves. A Claude Code Stop/SessionEnd
+  hook (`scripts/hooks/claude_cloud_capture.sh`) runs `gittan capture` in a cloud
+  container and pushes the evidence to the private data repo before the container
+  is reclaimed. Opt-in (cloud session + `GITTAN_HOME` data repo + `shadow_log`), one
+  device label per session, and it never fails the session.
 - Feat: `gittan nocfo-invoice` creates NoCFO sales-invoice **drafts** from approved
   (confirmed/edited) reported time. Hours go in `product_count`; name, unit, price
   and VAT come from the NoCFO product. Dry-run is offline; a real run shows the

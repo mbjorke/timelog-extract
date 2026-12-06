@@ -128,11 +128,24 @@ def _scrub_secret_variants(text: str, raw_token: str, raw_business: str, raw_bas
             enc = quote(raw_secret, safe="")
             if enc and enc != raw_secret:
                 cleaned = cleaned.replace(enc, placeholder)
-    if raw_base_url.strip():
-        parsed = urlparse(raw_base_url.strip())
-        for part in (parsed.password, parsed.username):
+    stripped_base = raw_base_url.strip()
+    if stripped_base:
+        try:
+            parsed = urlparse(stripped_base)
+            userinfo_parts: Tuple[Optional[str], ...] = (parsed.password, parsed.username)
+        except ValueError:
+            userinfo_parts = ()
+        for part in userinfo_parts:
             if part and len(part) >= _MIN_BARE_REDACT_LEN:
                 cleaned = cleaned.replace(part, "[REDACTED]")
+        if "@" in stripped_base and "://" in stripped_base:
+            after_scheme = stripped_base.split("://", 1)[1]
+            authority = after_scheme.split("/", 1)[0]
+            if "@" in authority:
+                userinfo = authority.rsplit("@", 1)[0]
+                for part in (userinfo, *userinfo.split(":")):
+                    if part and len(part) >= _MIN_BARE_REDACT_LEN:
+                        cleaned = cleaned.replace(part, "[REDACTED]")
     return cleaned
 
 
@@ -155,21 +168,24 @@ def _validate_credentials_format(creds: NocfoCredentials) -> List[str]:
     issues: List[str] = []
 
     base = creds.base_url
-    parsed = urlparse(base)
-    scheme = (parsed.scheme or "").lower()
-    invalid_port = False
-    try:
-        _ = parsed.port
-    except ValueError:
-        invalid_port = True
     if any(ch.isspace() for ch in base):
         issues.append(f"{ENV_BASE_URL} must not contain whitespace")
-    elif scheme == "http":
-        issues.append(f"{ENV_BASE_URL} must use https:// (insecure http:// is refused)")
-    elif scheme != "https" or not parsed.hostname or invalid_port:
-        issues.append(f"{ENV_BASE_URL} must be a valid https:// URL")
-    elif parsed.username or parsed.password:
-        issues.append(f"{ENV_BASE_URL} must not contain embedded userinfo credentials")
+    else:
+        try:
+            parsed = urlparse(base)
+            scheme = (parsed.scheme or "").lower()
+            hostname = parsed.hostname
+            _ = parsed.port
+            has_userinfo = bool(parsed.username or parsed.password)
+        except ValueError:
+            issues.append(f"{ENV_BASE_URL} must be a valid https:// URL")
+        else:
+            if scheme == "http":
+                issues.append(f"{ENV_BASE_URL} must use https:// (insecure http:// is refused)")
+            elif scheme != "https" or not hostname:
+                issues.append(f"{ENV_BASE_URL} must be a valid https:// URL")
+            elif has_userinfo:
+                issues.append(f"{ENV_BASE_URL} must not contain embedded userinfo credentials")
 
     tok = creds.api_token
     if tok.lower().startswith(("token ", "bearer ")) or any(ch.isspace() for ch in tok):

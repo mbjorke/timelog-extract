@@ -51,7 +51,13 @@ def _github_api_base_warning(api_base: str) -> str:
     return ""
 
 
-def add_github_doctor_row(table: Table, gh_mode: str, github_user: str | None) -> None:
+def add_github_doctor_row(
+    table: Table,
+    gh_mode: str,
+    github_user: str | None,
+    *,
+    offline: bool = False,
+) -> None:
     """
     Append a GitHub source status row to the provided doctor health-check table.
     
@@ -64,6 +70,7 @@ def add_github_doctor_row(table: Table, gh_mode: str, github_user: str | None) -
         table (Table): The Rich table to append the status row to.
         gh_mode (str): The configured GitHub mode (e.g., "off" or "on"); "off" produces a disabled row.
         github_user (str | None): Optional explicit GitHub username to use instead of the `GITHUB_USER` env var.
+        offline (bool): When True, skip the live `gh` CLI auth probe.
     """
     gh_users = resolve_github_usernames(SimpleNamespace(github_user=github_user))
     gh_token_present = bool((os.getenv("GITHUB_TOKEN") or "").strip())
@@ -85,16 +92,19 @@ def add_github_doctor_row(table: Table, gh_mode: str, github_user: str | None) -
             f"[{STYLE_MUTED}]Not configured ({gh_mode}); set --github-user or GITHUB_USER[/{STYLE_MUTED}]",
         )
     else:
-        gh_cli = probe_gh_cli_auth()
         if gh_token_present:
             token_note = "token present"
-        elif gh_cli.authenticated:
-            token_note = (
-                "no GITHUB_TOKEN env var (gh CLI authenticated — "
-                "optional: export GITHUB_TOKEN=$(gh auth token))"
-            )
+        elif offline:
+            token_note = "no GITHUB_TOKEN env var (gh CLI auth check skipped: --offline)"
         else:
-            token_note = "no token (public API limits apply; run `gh auth login` for private repos)"
+            gh_cli = probe_gh_cli_auth()
+            if gh_cli.authenticated:
+                token_note = (
+                    "no GITHUB_TOKEN env var (gh CLI authenticated — "
+                    "optional: export GITHUB_TOKEN=$(gh auth token))"
+                )
+            else:
+                token_note = "no token (public API limits apply; run `gh auth login` for private repos)"
         user_note = _format_github_users(gh_users)
         table.add_row(
             "GitHub Source",
@@ -103,8 +113,15 @@ def add_github_doctor_row(table: Table, gh_mode: str, github_user: str | None) -
         )
 
 
-def add_gh_cli_doctor_row(table: Table) -> None:
+def add_gh_cli_doctor_row(table: Table, *, offline: bool = False) -> None:
     """Append GitHub CLI (`gh`) auth status — optional but needed for private repo discovery."""
+    if offline:
+        table.add_row(
+            "GitHub CLI (gh)",
+            NA_ICON,
+            f"[{STYLE_MUTED}]Live auth check skipped (--offline)[/{STYLE_MUTED}]",
+        )
+        return
     gh_cli = probe_gh_cli_auth()
     if not gh_cli.installed:
         table.add_row(
@@ -214,10 +231,11 @@ def add_remote_api_doctor_rows(
     github_user: str | None,
     toggl_source: str,
     jira_sync: str,
+    offline: bool = False,
 ) -> None:
     """Append GitHub, Toggl, and Jira API integration rows."""
-    add_gh_cli_doctor_row(table)
-    add_github_doctor_row(table, gh_mode, github_user)
+    add_gh_cli_doctor_row(table, offline=offline)
+    add_github_doctor_row(table, gh_mode, github_user, offline=offline)
     add_toggl_doctor_row(table, toggl_source)
     # Sync readiness is about credentials, not the read-source toggle, so it is
     # evaluated in "auto" mode independently of --toggl-source.

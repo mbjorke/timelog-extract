@@ -404,6 +404,7 @@ def doctor(
             github_user=github_user,
             toggl_source=toggl_source,
             jira_sync=jira_mode,
+            offline=offline,
         )
         add_nocfo_doctor_rows(
             table,

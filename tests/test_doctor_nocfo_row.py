@@ -218,6 +218,42 @@ class CredentialValidationTests(unittest.TestCase):
             self.assertNotIn(secret, msg)
             self.assertNotIn(secret, serialized)
 
+    def test_malformed_bracket_base_url_does_not_crash_and_redacts_secrets(self):
+        for bad_base, offline in (
+            ("https://[::1", False),
+            ("https://[::1", True),
+            ("https://alice:pw-secret-42@[::1", True),
+        ):
+            env = _clean_nocfo_env(
+                NOCFO_API_TOKEN=SECRET_TOKEN,
+                NOCFO_BUSINESS=SECRET_BUSINESS,
+                NOCFO_BASE_URL=bad_base,
+            )
+            table, rows = _make_table()
+            with patch.dict(os.environ, env, clear=True), patch.object(
+                dnr, "verify_business_access", side_effect=AssertionError("must not call network")
+            ):
+                report = dnr.add_nocfo_doctor_rows(table, nocfo_mode="auto", projects=[], offline=offline)
+
+            self.assertEqual(report.business_status, "fail")
+            self.assertEqual(rows[0][0], "NoCFO")
+            self.assertEqual(rows[0][1], FAIL_ICON)
+            self.assertIn("NOCFO_BASE_URL must be a valid https:// URL", rows[0][2])
+            serialized = json.dumps(report.to_dict())
+            for secret in (SECRET_TOKEN, SECRET_BUSINESS, "pw-secret-42"):
+                self.assertNotIn(secret, rows[0][2])
+                self.assertNotIn(secret, serialized)
+
+        scrubbed = dnr._scrub_secret_variants(
+            f"failed with {SECRET_TOKEN} pw-secret-42 for {SECRET_BUSINESS}",
+            SECRET_TOKEN,
+            SECRET_BUSINESS,
+            "https://alice:pw-secret-42@[::1",
+        )
+        self.assertNotIn(SECRET_TOKEN, scrubbed)
+        self.assertNotIn(SECRET_BUSINESS, scrubbed)
+        self.assertNotIn("pw-secret-42", scrubbed)
+
     def test_offline_mode_skips_live_network_calls_and_checks_local_mappings(self):
         env = _clean_nocfo_env(NOCFO_API_TOKEN=SECRET_TOKEN, NOCFO_BUSINESS=SECRET_BUSINESS)
         projects = [{"name": "project-alpha", "nocfo_contact_id": 101, "nocfo_product_id": 7}]
@@ -612,6 +648,39 @@ class DoctorCliNocfoIntegrationTests(unittest.TestCase):
                 res_bad = runner.invoke(app, ["doctor", "--nocfo", "bogus"])
                 self.assertNotEqual(res_bad.exit_code, 0)
                 self.assertIn("Expected one of: auto, on, off", res_bad.output)
+
+    def test_cli_doctor_offline_skips_gh_and_survives_malformed_nocfo_url(self):
+        runner = CliRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = tmp_path / "timelog_projects.json"
+            wl = tmp_path / "TIMELOG.md"
+            wl.write_text("# TIMELOG\n", encoding="utf-8")
+            cfg.write_text(json.dumps({"worklog": str(wl), "projects": []}), encoding="utf-8")
+            env = _clean_nocfo_env(
+                GITTAN_PROJECTS_CONFIG=str(cfg),
+                GITHUB_USER="example-user",
+                GITHUB_TOKEN="",
+                NOCFO_API_TOKEN=SECRET_TOKEN,
+                NOCFO_BUSINESS=SECRET_BUSINESS,
+                NOCFO_BASE_URL="https://[::1",
+            )
+            with patch.dict(os.environ, env, clear=True), patch(
+                "core.doctor_source_rows.probe_gh_cli_auth",
+                side_effect=AssertionError("must not call gh in --offline mode"),
+            ), patch.object(
+                dnr,
+                "verify_business_access",
+                side_effect=AssertionError("must not call NoCFO in --offline mode"),
+            ):
+                res = runner.invoke(app, ["doctor", "--offline"])
+
+            self.assertEqual(res.exit_code, 0, msg=res.output)
+            self.assertIn("GitHub CLI (gh)", res.output)
+            self.assertIn("Live auth check skipped (--offline)", res.output)
+            self.assertIn("NOCFO_BASE_URL must be a valid https://", res.output)
+            self.assertNotIn(SECRET_TOKEN, res.output)
+            self.assertNotIn(SECRET_BUSINESS, res.output)
 
 
 if __name__ == "__main__":

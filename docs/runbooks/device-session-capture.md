@@ -84,12 +84,15 @@ Set it up once in the cloud environment:
            mine = [{"type": "command", "command": cmd}]
            groups.append({"hooks": mine})
        if event == "SessionEnd":
-           # SessionEnd hooks get 1.5 s by default; a per-hook timeout lifts that
-           # to at most 60 s. Stop keeps its own (longer) default untouched.
+           # SessionEnd hooks get 1.5 s by default. Give this hook 120 s; Stop
+           # keeps its own (longer) default untouched.
            for hook in mine:
-               hook["timeout"] = max(int(hook.get("timeout", 0)), 60)
-   # The SessionEnd budget above 60 s comes only from this variable.
-   s.setdefault("env", {}).setdefault("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS", "120000")
+               hook["timeout"] = max(int(hook.get("timeout", 0)), 120)
+   # Hook timeouts raise the shared SessionEnd budget only up to 60 s; the rest
+   # comes from this variable. Raise it to 120 s, never lower a longer one.
+   env = s.setdefault("env", {})
+   budget = env.get("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS", "0")
+   env["CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS"] = str(max(int(budget) if str(budget).isdigit() else 0, 120000))
    p.write_text(json.dumps(s, indent=2))
    PY
    ```
@@ -100,7 +103,8 @@ Only the `evidence/` folder is committed; a commit that failed to push is
 retried on the next run. A `Stop` run is
 skipped if the last one was under 5 minutes ago (`GITTAN_CLOUD_CAPTURE_MIN_SECONDS`);
 `SessionEnd` always runs. Its time budget is short by default, so the snippet sets
-a 60 s per-hook timeout and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=120000`; check
+a 120 s hook timeout and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=120000` (raising,
+never lowering, values already there); check
 once in a real cloud session that the final push completes.
 With `shadow_log` off the hook publishes nothing, not even commits an earlier run
 could not push. The hook never fails the session: a missing binary, a

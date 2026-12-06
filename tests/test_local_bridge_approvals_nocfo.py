@@ -77,6 +77,9 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         (self.home / "timelog_projects.json").write_text(json.dumps(PROJECTS), encoding="utf-8")
+        self.cli_cfg_path = self.home / ".config" / "nocfo-cli" / "config.json"
+        self.cli_cfg_patch = patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path)
+        self.cli_cfg_patch.start()
         self.env = patch.dict(
             os.environ,
             {"GITTAN_HOME": str(self.home), "NOCFO_API_TOKEN": "", "NOCFO_BUSINESS": ""},
@@ -95,6 +98,7 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.env.stop()
+        self.cli_cfg_patch.stop()
         self.tmp.cleanup()
 
     def request(self, method, route, body=None, origin=None, host=None):
@@ -435,6 +439,95 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertFalse(body["ok"])
         self.assertEqual(body["data"]["code"], "missing_credentials")
         self.assertEqual(body["data"]["missingEnv"], ["NOCFO_API_TOKEN", "NOCFO_BUSINESS"])
+        self.assertIn("nocfo auth configure", body["output"])
+
+    def test_nocfo_bridge_uses_nocfo_auth_fallback_and_never_leaks_credentials(self):
+        self._approve_kettu_and_side()
+        stored_tok = "bridge-nocfo-auth-secret-999"
+        secret_biz = "bridge-private-biz-oy"
+        self.cli_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        self.cli_cfg_path.write_text(json.dumps({"api_token": stored_tok}), encoding="utf-8")
+        self.cli_cfg_path.chmod(0o600)
+
+        # 1. Partial: token from nocfo auth, NOCFO_BUSINESS unset -> only NOCFO_BUSINESS missing, no token leak
+        status_partial, _, partial = self.request(
+            "POST",
+            "nocfo-invoice",
+            {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+        )
+        self.assertEqual(status_partial, 200)
+        self.assertFalse(partial["ok"])
+        self.assertFalse(partial["data"]["nocfoConfigured"])
+        self.assertEqual(partial["data"]["code"], "missing_credentials")
+        self.assertEqual(partial["data"]["missingEnv"], ["NOCFO_BUSINESS"])
+        self.assertNotIn(stored_tok, json.dumps(partial))
+
+        # 2. Full fallback: token from nocfo auth + NOCFO_BUSINESS in env -> creates draft & attaches PDF
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": secret_biz}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 940, "status": "DRAFT"}) as cd, \
+                patch.object(bridge_nocfo, "upload_file", return_value={"id": 55}), \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 940, "status": "DRAFT", "attachments": []}), \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 940, "attachments": [55]}):
+            status_ok, _, created = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+        self.assertEqual(status_ok, 200)
+        self.assertTrue(created["ok"])
+        self.assertTrue(created["data"]["nocfoConfigured"])
+        self.assertEqual(created["data"]["missingEnv"], [])
+        self.assertEqual(created["data"]["drafts"][0]["invoiceId"], "940")
+        used_creds = cd.call_args.args[0]
+        self.assertEqual(used_creds.api_token, stored_tok)
+        self.assertEqual(used_creds.business, secret_biz)
+        self.assertNotIn(stored_tok, json.dumps(created))
+        self.assertNotIn(secret_biz, json.dumps(created))
+
+        # 3. Error path with nocfo auth token scrubs token and business from response
+        err = nocfo_client.NocfoHttpError(
+            f"NoCFO POST /v1/invoicing/{secret_biz}/invoice/ failed with Token {stored_tok}",
+            401,
+        )
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": secret_biz}), \
+                patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=err):
+            status_err, _, failed = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False, "forceNew": True},
+            )
+        self.assertEqual(status_err, 200)
+        self.assertFalse(failed["ok"])
+        self.assertNotIn(stored_tok, json.dumps(failed))
+        self.assertNotIn(secret_biz, json.dumps(failed))
+
+    def test_nocfo_bridge_fails_closed_on_overly_permissive_nocfo_cli_config(self):
+        if os.name != "posix":
+            self.skipTest("POSIX file permissions test")
+        self._approve_kettu_and_side()
+        stored_tok = "bridge-open-perms-secret-777"
+        self.cli_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        self.cli_cfg_path.write_text(json.dumps({"api_token": stored_tok}), encoding="utf-8")
+        self.cli_cfg_path.chmod(0o644)
+
+        with patch.dict(os.environ, {"NOCFO_BUSINESS": "demo-oy"}):
+            status, _, body = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+            )
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"])
+        self.assertFalse(body["data"]["nocfoConfigured"])
+        self.assertEqual(body["data"]["code"], "missing_credentials")
+        self.assertEqual(body["data"]["missingEnv"], ["NOCFO_API_TOKEN"])
+        self.assertIn("chmod 600", body["output"])
+        self.assertNotIn(stored_tok, json.dumps(body))
+        self.assertNotIn(str(self.home), json.dumps(body))
 
     def test_nocfo_create_draft_and_idempotent_skip_on_second_call(self):
         self._approve_kettu_and_side()

@@ -2,8 +2,12 @@
 
 Safety invariants:
 - NoCFO credentials are read only from the bridge process environment
-  (``NOCFO_API_TOKEN``, ``NOCFO_BUSINESS``) — never accepted in a request body
-  and never included in any response.
+  (``NOCFO_API_TOKEN``, ``NOCFO_BUSINESS``, optional ``NOCFO_BASE_URL``) with
+  independent read-only fallback to ``nocfo-cli``'s local auth store
+  (``~/.config/nocfo-cli/config.json``) for ``api_token`` (when
+  ``NOCFO_API_TOKEN`` is unset) and optional HTTPS ``base_url`` (when
+  ``NOCFO_BASE_URL`` is unset) — never accepted in a request body and never
+  included in any response.
 - Invoice creation is strictly DRAFT-only (via
   ``core.nocfo_client.create_draft_invoice``), with receiver field precheck and
   local op-log idempotency matching ``core/cli_nocfo_invoice.py``.
@@ -12,7 +16,6 @@ Safety invariants:
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,16 +24,15 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.bridge_reported import BadRequest, parse_bool, parse_day, parse_text
 from core.config import load_projects_config_payload
 from core.nocfo_client import (
-    ENV_BUSINESS,
-    ENV_TOKEN,
     NocfoHttpError,
     attach_files_to_draft_invoice,
     create_draft_invoice,
     get_contact,
     get_draft_invoice,
     get_product,
+    inspect_nocfo_credentials,
+    missing_credentials_message,
     redact_credentials,
-    resolve_nocfo_credentials,
     upload_file,
 )
 from core.nocfo_invoice import (
@@ -83,7 +85,7 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
     if forbidden:
         raise BadRequest(
             f"unsupported field(s): {', '.join(forbidden)}. "
-            "NoCFO credentials come from the server environment and drafts are never accepted or sent here."
+            "NoCFO credentials come from the server environment or local nocfo auth config and drafts are never accepted or sent here."
         )
     start = parse_day(body.get("from"), "from")
     end = parse_day(body.get("to"), "to")
@@ -126,10 +128,6 @@ def _rejection_message(exc: NocfoHttpError) -> str:
     if keys:
         return f"Failed (NoCFO rejected it, HTTP {exc.status}, nothing created): {', '.join(keys)}"
     return f"Failed (NoCFO rejected it, HTTP {exc.status}, nothing created)."
-
-
-def _missing_env_names() -> List[str]:
-    return [name for name in (ENV_TOKEN, ENV_BUSINESS) if not (os.environ.get(name) or "").strip()]
 
 
 def _empty_summary() -> Dict[str, int]:
@@ -191,8 +189,9 @@ def run_nocfo_invoice(
     data_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Preview (`dry_run=True`) or create (`dry_run=False`) NoCFO DRAFT invoices."""
-    missing_env = _missing_env_names()
-    creds = resolve_nocfo_credentials()
+    cred_status = inspect_nocfo_credentials()
+    creds = cred_status.credentials
+    missing_env = list(cred_status.missing)
     nocfo_configured = creds is not None
 
     try:
@@ -236,7 +235,7 @@ def run_nocfo_invoice(
         return _run_nocfo_dry_run(req, drafts, unmapped, lines, creds, nocfo_configured, missing_env, data_dir)
 
     if creds is None:
-        lines.append(f"Missing NoCFO credentials: set {ENV_TOKEN} and {ENV_BUSINESS}")
+        lines.append(missing_credentials_message(cred_status))
         return _error_response(
             code="missing_credentials",
             output="\n".join(lines),

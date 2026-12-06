@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Feat: `/__gittan/report` on `gittan serve` returns `gittan report` as JSON
+  (last 90 days, or `from`/`to`) so the web view can show hours without a
+  separate export file. Same loopback guards as the other routes.
 - Feat: `gittan serve` runs a local bridge for the Gittan web view on
   127.0.0.1 only (default port 8787). It answers the same `/__gittan/projects`
   and `/__gittan/customers` requests as the web view's dev server, plus

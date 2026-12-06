@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core.local_bridge import (
+    _REPORT_CACHE,
     BadRequest,
     BridgeConfig,
     build_billing,
@@ -22,6 +23,7 @@ from core.local_bridge import (
     normalise_origin,
     origin_allowed,
     projects_args,
+    report_args,
     run_gittan,
 )
 
@@ -86,6 +88,19 @@ class ArgsTests(unittest.TestCase):
             with self.assertRaises(BadRequest, msg=bad):
                 customers_args(bad)
 
+    def test_report_contract(self):
+        args = report_args({"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(args[:5], ["report", "--from", "2026-12-01", "--to", "2026-12-06"])
+        self.assertIn("--format", args)
+        self.assertIn("json", args)
+        default = report_args({})
+        self.assertEqual(default[0], "report")
+        self.assertRegex(default[2], r"\d{4}-\d{2}-\d{2}")
+        self.assertLessEqual(default[2], default[4])
+        for bad in ({"from": "yesterday"}, {"from": "2026-12-06", "to": "2026-12-01"}, {"to": 1}):
+            with self.assertRaises(BadRequest, msg=bad):
+                report_args(bad)
+
 
 class GuardTests(unittest.TestCase):
     def test_origins(self):
@@ -138,6 +153,7 @@ class ServerTests(unittest.TestCase):
     """A real server on a free port; the CLI runs for real against a synthetic GITTAN_HOME."""
 
     def setUp(self):
+        _REPORT_CACHE.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.home = _home(self.tmp.name)
         self.env = patch.dict(os.environ, {"GITTAN_HOME": str(self.home)})
@@ -225,6 +241,47 @@ class ServerTests(unittest.TestCase):
         path = str(self.home / "timelog_projects.json")
         self.assertEqual(calls[0][:3], ["projects-show", "--config", path])
         self.assertEqual(calls[1][:3], ["customers-show", "--projects-config", path])
+
+    def test_report_uses_the_bridge_projects_config(self):
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, '{"version": "4"}')
+        status, _, body = self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(body["data"]["version"], "4")
+        path = str(self.home / "timelog_projects.json")
+        self.assertEqual(calls[0][:3], ["report", "--projects-config", path])
+        self.assertIn("--screen-time", calls[0])
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(len(calls), 1)
+
+    def test_report_rejects_a_bad_date_without_running(self):
+        calls = []
+        self.config.runner = lambda args: calls.append(args) or (True, "{}")
+        status, _, _ = self.request("POST", "report", {"from": "yesterday", "to": "2026-12-06"})
+        self.assertEqual(status, 400)
+        self.assertEqual(calls, [])
+
+    def test_report_returns_sessions_from_the_worklog(self):
+        day = "2026-12-06"
+        (self.home / "TIMELOG.md").write_text(
+            f"# TIMELOG\n\n## {day} 09:15\n- kettu: drafted the intake form\n\n"
+            f"## {day} 13:40\n- kettu: reviewed the intake form\n",
+            encoding="utf-8",
+        )
+        config = json.loads((self.home / "timelog_projects.json").read_text(encoding="utf-8"))
+        config["worklog"] = "TIMELOG.md"
+        (self.home / "timelog_projects.json").write_text(json.dumps(config), encoding="utf-8")
+        status, _, body = self.request("POST", "report", {"from": day, "to": day})
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"], body.get("output"))
+        sessions = [
+            session
+            for bucket in (body["data"].get("days") or {}).values()
+            for session in (bucket.get("sessions") or [])
+        ]
+        self.assertGreaterEqual(len(sessions), 1)
+        self.assertIn("kettu-portal", sessions[0].get("projects") or [])
 
     def test_bad_request_runs_nothing(self):
         calls = []

@@ -4,8 +4,10 @@ The web view (gittan-hive) can be opened from anywhere, but the data it edits
 stays on this machine: hours, project rules, customers and keys never leave it.
 This bridge listens on 127.0.0.1 only and answers the same ``/__gittan/*``
 requests the web view's dev server used to answer, by running the same
-prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``),
-and ``/__gittan/summarize`` runs the person's own configured AI command
+prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``).
+``/__gittan/report`` runs ``gittan report`` and returns the truth payload, so
+the week view can show hours when no export file is sitting next to the app.
+``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``).
 
 Guards, in order:
@@ -30,6 +32,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
@@ -44,6 +47,7 @@ ROUTE_PREFIX = "/__gittan/"
 MAX_BODY = 200_000  # a week of rows for /summarize; edits are far smaller
 MAX_ITEMS = 50
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 
 
@@ -148,6 +152,32 @@ def customers_args(body: dict) -> list[str]:
         *(["--dry-run"] if body.get("dryRun") is True else []),
         "--",
         slug,
+    ]
+
+
+def report_args(body: dict) -> list[str]:
+    """``gittan report`` for the week view. Defaults to the last 90 days, same as the export."""
+    from datetime import date, timedelta
+
+    start = body.get("from")
+    end = body.get("to")
+    if start is None and end is None:
+        today = date.today()
+        start = (today - timedelta(days=90)).isoformat()
+        end = today.isoformat()
+    for label, value in (("from", start), ("to", end)):
+        if not isinstance(value, str) or not DAY.fullmatch(value):
+            raise BadRequest(f"{label} must be YYYY-MM-DD")
+    if start > end:
+        raise BadRequest("from must be on or before to")
+    return [
+        "report",
+        "--from", start,
+        "--to", end,
+        "--screen-time", "off",
+        "--shadow-replay", "on",
+        "--format", "json",
+        "--quiet",
     ]
 
 
@@ -271,10 +301,12 @@ Runner = Callable[[list[str]], tuple[bool, str]]
 def run_gittan(args: list[str]) -> tuple[bool, str]:
     """This same Gittan, in a child process, so each request is one plain CLI run."""
     cmd = [sys.executable, "-c", "import timelog_extract; timelog_extract.main()", *args]
+    # A 90-day report reads every collector. Edits stay on the short limit.
+    timeout = 180 if args[:1] == ["report"] else 60
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return False, "gittan took longer than 60 seconds"
+        return False, f"gittan took longer than {timeout} seconds"
     if done.returncode != 0:
         return False, f"{done.stdout}\n{done.stderr}".strip()
     return True, done.stdout.strip()
@@ -292,6 +324,25 @@ class BridgeConfig:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
+# Opening the app asks for the report twice (the start page, then the week).
+# A second identical ask within this window reuses the first answer.
+_REPORT_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
+_REPORT_CACHE_SECONDS = 30.0
+
+
+def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
+    key = tuple(args)
+    now = time.monotonic()
+    with config.lock:
+        hit = _REPORT_CACHE.get(key)
+        if hit is not None and now - hit[0] < _REPORT_CACHE_SECONDS:
+            return True, hit[1]
+        ok, output = config.runner(args)
+        if ok:
+            _REPORT_CACHE[key] = (time.monotonic(), output)
+        return ok, output
+
+
 def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
     """(status, JSON answer) for one request. Pure apart from the runner and file reads."""
     if route == "health":
@@ -300,6 +351,22 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return 200, {"ok": True, "gittan": package_version()}
     if route == "billing":
         return 200, {"ok": True, "data": build_billing(config.projects_config, config.data_dir)}
+    if route == "report":
+        try:
+            args = report_args(body)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
+        # Same projects file this bridge was started with, so the hours match billing.
+        args = [args[0], "--projects-config", str(config.projects_config), *args[1:]]
+        ok, output = _cached_report(config, args)
+        data = None
+        if ok:
+            try:
+                data = json.loads(output)
+            except ValueError:
+                data = None
+        good = ok and isinstance(data, dict)
+        return 200, {"ok": good, "data": data, "output": "" if good else output[:500]}
     if route == "summarize":
         from core.summarize import SummarizeError, summarize
 

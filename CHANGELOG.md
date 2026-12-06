@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `gittan projects-show --json` and `gittan projects-set PROJECT` read and edit
+  one project's rules without prompts (customer, `--add-term`/`--remove-term`,
+  `--nocfo-contact-id`/`--nocfo-product-id`, `none` clears). Only the named fields
+  change, other keys stay as they were, a backup is written before each save, and
+  `--dry-run` writes nothing. For apps such as the Gittan web view's edit dialog.
 - Feat (GH-470): cloud sessions capture themselves. A Claude Code Stop/SessionEnd
   hook (`scripts/hooks/claude_cloud_capture.sh`) runs `gittan capture` in a cloud
   container and pushes the evidence to the private data repo before the container

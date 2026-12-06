@@ -150,6 +150,18 @@ class CloudCaptureHookTests(unittest.TestCase):
         shown = _git(self.remote, "show", "main:README.md").stdout
         self.assertEqual(shown, "data\n")
 
+    def test_a_conflicting_local_edit_never_leaves_conflict_markers(self):
+        (self.other / "README.md").write_text("upstream\n", encoding="utf-8")
+        _git(self.other, "commit", "-qam", "other")
+        _git(self.other, "push", "-q")
+        (self.data / "README.md").write_text("local\n", encoding="utf-8")
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("conflicted with upstream", result.stderr)
+        self.assertEqual((self.data / "README.md").read_text(encoding="utf-8"), "upstream\n")
+        self.assertIn("autostash", _git(self.data, "stash", "list").stdout)
+        self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", self._remote_files())
+
     def test_a_failed_capture_is_reported_and_never_breaks_the_session(self):
         result = self._run(FAKE_GITTAN_FAIL="1")
         self.assertEqual(result.returncode, 0)

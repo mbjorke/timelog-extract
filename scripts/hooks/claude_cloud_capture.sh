@@ -98,6 +98,18 @@ if ! out="$(git pull --rebase --autostash -q 2>&1)"; then
   printf '%s\n' "$out" >&2
   exit 0
 fi
+# A local edit that overlaps an upstream change comes back from the autostash
+# with conflict markers, and git still exits 0. A config full of markers reads
+# as "shadow_log off" and silently stops capture, so take the upstream version
+# and say so; the local edit stays in `git stash list`.
+conflicted="$(git diff --name-only --diff-filter=U 2>/dev/null)"
+if [ -n "$conflicted" ]; then
+  printf '%s\n' "$conflicted" | while IFS= read -r f; do
+    git reset -q -- "$f" 2>/dev/null
+    git checkout -q HEAD -- "$f" 2>/dev/null
+  done
+  log "local edits conflicted with upstream; kept upstream, local edits are in git stash: $(printf '%s' "$conflicted" | tr '\n' ' ')"
+fi
 if ! out="$(git push -q 2>&1)"; then
   log "push failed, commit kept locally (lost when the container is reclaimed)"
   printf '%s\n' "$out" >&2

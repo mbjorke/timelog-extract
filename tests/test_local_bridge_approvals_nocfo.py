@@ -758,6 +758,308 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         blocking = ni.blocking_markers("demo-oy", data_dir=self.home)
         self.assertEqual(blocking["gittan:202:2026-11-23:2026-11-29"].status, "pending")
 
+    def test_nocfo_errors_never_leak_business_slug_and_keep_status_and_field_errors(self):
+        self._approve_kettu_and_side()
+        biz = "secret-biz-slug-99"
+        tok = "secret-tok-99"
+        env = {"NOCFO_API_TOKEN": tok, "NOCFO_BUSINESS": biz}
+
+        # 1. Product lookup HTTP 401 and transport error containing business path
+        prod_http_err = nocfo_client.NocfoHttpError(
+            f"NoCFO GET /v1/invoicing/{biz}/product/7/ failed: HTTP 401 unauthorized",
+            401,
+        )
+        prod_net_err = RuntimeError(f"NoCFO GET /v1/invoicing/{biz}/product/7/ failed: timed out")
+        for side_effect, expected_status in ((prod_http_err, 401), (prod_net_err, None)):
+            with patch.dict(os.environ, env), \
+                    patch.object(bridge_nocfo, "get_product", side_effect=side_effect):
+                status, _, body = self.request(
+                    "POST",
+                    "nocfo-invoice",
+                    {"from": "2026-11-23", "to": "2026-11-29", "dryRun": True, "checkReceiver": True},
+                )
+            self.assertEqual(status, 200)
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["data"]["code"], "nocfo_read_error")
+            self.assertEqual(body["data"].get("httpStatus"), expected_status)
+            if expected_status is not None:
+                self.assertIn(f"HTTP {expected_status}", body["output"])
+            serialized = json.dumps(body)
+            self.assertNotIn(biz, serialized)
+            self.assertNotIn(tok, serialized)
+
+        # 2. Contact lookup HTTP 403 and transport error containing business path
+        contact_http_err = nocfo_client.NocfoHttpError(
+            f"NoCFO GET /v1/business/{biz}/contacts/101/ failed: HTTP 403 forbidden",
+            403,
+        )
+        contact_net_err = RuntimeError(f"NoCFO GET /v1/business/{biz}/contacts/101/ failed: dns failed")
+        for side_effect, expected_status in ((contact_http_err, 403), (contact_net_err, None)):
+            with patch.dict(os.environ, env), \
+                    patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                    patch.object(bridge_nocfo, "get_contact", side_effect=side_effect):
+                status, _, body = self.request(
+                    "POST",
+                    "nocfo-invoice",
+                    {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+                )
+            self.assertEqual(status, 200)
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["data"]["code"], "nocfo_read_error")
+            self.assertEqual(body["data"].get("httpStatus"), expected_status)
+            if expected_status is not None:
+                self.assertIn(f"HTTP {expected_status}", body["output"])
+            serialized = json.dumps(body)
+            self.assertNotIn(biz, serialized)
+            self.assertNotIn(tok, serialized)
+
+        # 3. Create rejection (412 with field_errors and 400 without field_errors)
+        err_412 = nocfo_client.NocfoHttpError(
+            f"NoCFO POST /v1/invoicing/{biz}/invoice/ failed: HTTP 412 precondition",
+            412,
+            body={"field_errors": {"receiver.invoicing_street": ["Required"]}},
+        )
+        err_400 = nocfo_client.NocfoHttpError(
+            f"NoCFO POST /v1/invoicing/{biz}/invoice/ failed: HTTP 400 bad request",
+            400,
+        )
+        for err, expected_fields in ((err_412, ["receiver.invoicing_street"]), (err_400, [])):
+            with patch.dict(os.environ, env), \
+                    patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                    patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                    patch.object(bridge_nocfo, "create_draft_invoice", side_effect=err):
+                status, _, body = self.request(
+                    "POST",
+                    "nocfo-invoice",
+                    {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False},
+                )
+            self.assertEqual(status, 200)
+            self.assertFalse(body["ok"])
+            draft = body["data"]["drafts"][0]
+            self.assertEqual(draft["status"], "rejected")
+            self.assertEqual(draft["httpStatus"], err.status)
+            self.assertEqual(draft["fieldErrors"], expected_fields)
+            self.assertIn(f"HTTP {err.status}", draft["message"])
+            for key in expected_fields:
+                self.assertIn(key, draft["message"])
+            serialized = json.dumps(body)
+            self.assertNotIn(biz, serialized)
+            self.assertNotIn(tok, serialized)
+
+        # 4. Create unknown outcome (HTTP 502 and RuntimeError with business path)
+        err_502 = nocfo_client.NocfoHttpError(
+            f"NoCFO POST /v1/invoicing/{biz}/invoice/ failed: HTTP 502 gateway",
+            502,
+        )
+        net_err = RuntimeError(f"NoCFO POST /v1/invoicing/{biz}/invoice/ failed: reset by peer")
+        for idx, (side_effect, expected_status) in enumerate(((err_502, 502), (net_err, None))):
+            with patch.dict(os.environ, env), \
+                    patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
+                    patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
+                    patch.object(bridge_nocfo, "create_draft_invoice", side_effect=side_effect):
+                status, _, body = self.request(
+                    "POST",
+                    "nocfo-invoice",
+                    {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False, "forceNew": idx > 0},
+                )
+            self.assertEqual(status, 200)
+            self.assertFalse(body["ok"])
+            draft = body["data"]["drafts"][0]
+            self.assertEqual(draft["status"], "unknown_outcome")
+            self.assertEqual(draft.get("httpStatus"), expected_status)
+            if expected_status is not None:
+                self.assertIn(f"HTTP {expected_status}", draft["message"])
+            serialized = json.dumps(body)
+            self.assertNotIn(biz, serialized)
+            self.assertNotIn(tok, serialized)
+
+    def test_nocfo_unreadable_oplog_returns_oplog_error_for_preview_and_create(self):
+        self._approve_kettu_and_side()
+        oplog = self.home / ni.OPLOG_FILENAME
+        # Case 1: Invalid UTF-8 bytes trigger UnicodeDecodeError
+        oplog.write_bytes(b"\xff\xfe\x00invalid-utf8")
+        for dry_run in (True, False):
+            with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                    patch.object(bridge_nocfo, "create_draft_invoice") as cd:
+                status, _, body = self.request(
+                    "POST",
+                    "nocfo-invoice",
+                    {"from": "2026-11-23", "to": "2026-11-29", "dryRun": dry_run},
+                )
+            self.assertEqual(status, 200, dry_run)
+            self.assertFalse(body["ok"], dry_run)
+            self.assertEqual(body["data"]["code"], "oplog_error", dry_run)
+            cd.assert_not_called()
+
+        # Case 2: OSError / PermissionError reading the op-log
+        oplog.write_text("", encoding="utf-8")
+        orig_read_text = Path.read_text
+
+        def fail_oplog_read(path_self, *args, **kwargs):
+            if path_self == oplog:
+                raise PermissionError("Permission denied")
+            return orig_read_text(path_self, *args, **kwargs)
+
+        for dry_run in (True, False):
+            with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                    patch.object(Path, "read_text", fail_oplog_read), \
+                    patch.object(bridge_nocfo, "create_draft_invoice") as cd:
+                status, _, body = self.request(
+                    "POST",
+                    "nocfo-invoice",
+                    {"from": "2026-11-23", "to": "2026-11-29", "dryRun": dry_run},
+                )
+            self.assertEqual(status, 200, dry_run)
+            self.assertFalse(body["ok"], dry_run)
+            self.assertEqual(body["data"]["code"], "oplog_error", dry_run)
+            cd.assert_not_called()
+
+    def test_reported_rejects_oversized_integers_with_400_and_allows_valid_hours_and_zero_dismiss(self):
+        huge = 10**400
+        bad_bodies = [
+            {"action": "set", "items": [{"project": "kettu-portal", "day": "2026-11-24", "hours": huge, "originRef": ["a"]}]},
+            {"action": "set", "items": [{"project": "kettu-portal", "day": "2026-11-24", "hours": -huge, "originRef": ["a"]}]},
+            {"action": "set", "items": [{"project": "kettu-portal", "day": "2026-11-24", "hours": 2, "observedHours": huge, "originRef": ["a"]}]},
+            {"action": "set", "items": [{"project": "kettu-portal", "day": "2026-11-24", "approved": False, "hours": huge}]},
+            {"action": "set", "items": [{"project": "kettu-portal", "day": "2026-11-24", "approved": False, "hours": -huge}]},
+        ]
+        for body in bad_bodies:
+            status, _, resp = self.request("POST", "reported", body)
+            self.assertEqual(status, 400, resp)
+            self.assertIn("error", resp)
+
+        # Ordinary integer hours and dismissal with hours=0 remain valid.
+        status_ok, _, body_ok = self.request(
+            "POST",
+            "reported",
+            {"action": "set", "items": [{"project": "kettu-portal", "day": "2026-11-24", "hours": 2, "originRef": ["2026-11-24T0900"]}]},
+        )
+        self.assertEqual(status_ok, 200, body_ok)
+        self.assertTrue(body_ok["ok"])
+        self.assertEqual(rt.reported_hours_by_project_day(data_dir=self.home), {("kettu-portal", "2026-11-24"): 2.0})
+
+        status_dis, _, body_dis = self.request(
+            "POST",
+            "reported",
+            {"action": "set", "items": [{"project": "kettu-portal", "day": "2026-11-24", "approved": False, "hours": 0}]},
+        )
+        self.assertEqual(status_dis, 200, body_dis)
+        self.assertTrue(body_dis["ok"])
+        self.assertEqual(body_dis["data"]["dismissed"], 1)
+        self.assertEqual(rt.reported_hours_by_project_day(data_dir=self.home), {})
+
+    def test_reported_reapproving_dismissed_per_issue_day_restores_issue_keys(self):
+        # Seed per-issue records (one confirmed, one edited) then dismiss both (as via CLI).
+        originals = [
+            rt.ReportedTimeRecord(
+                date="2026-11-24",
+                project="kettu-portal",
+                hours=2.0,
+                source="session",
+                state="confirmed",
+                origin_ref=["2026-11-24T0900"],
+                issue_key="KAN-2",
+            ),
+            rt.ReportedTimeRecord(
+                date="2026-11-24",
+                project="kettu-portal",
+                hours=2.5,
+                source="session",
+                state="edited",
+                edited_from_hours=3.0,
+                origin_ref=["2026-11-24T1300"],
+                issue_key="KAN-3",
+            ),
+        ]
+        for rec in originals:
+            rt.append_record(rec, data_dir=self.home)
+            rt.append_record(
+                rt.ReportedTimeRecord(
+                    date=rec.date,
+                    project=rec.project,
+                    hours=rec.hours,
+                    source=rec.source,
+                    state="dismissed",
+                    origin_ref=list(rec.origin_ref),
+                    edited_from_hours=rec.edited_from_hours,
+                    issue_key=rec.issue_key,
+                    id=rec.id,
+                ),
+                data_dir=self.home,
+            )
+        self.assertEqual(rt.reported_hours_by_project_day(data_dir=self.home), {})
+
+        # Reapproving the matching total + origin refs restores both per-issue records.
+        status, _, body = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-24",
+                        "approved": True,
+                        "hours": 4.5,
+                        "originRef": ["2026-11-24T0900", "2026-11-24T1300"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"])
+        self.assertEqual((body["data"]["confirmed"], body["data"]["edited"], body["data"]["written"]), (1, 1, 2))
+
+        active = rt.query(data_dir=self.home, states=rt.REPORTED_STATES)
+        self.assertEqual(
+            {(r.issue_key, r.hours, r.state, r.edited_from_hours, tuple(r.origin_ref)) for r in active},
+            {
+                ("KAN-2", 2.0, "confirmed", None, ("2026-11-24T0900",)),
+                ("KAN-3", 2.5, "edited", 3.0, ("2026-11-24T1300",)),
+            },
+        )
+
+        # Repeating the same approval is an idempotent no-op.
+        _, _, repeat = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-24",
+                        "approved": True,
+                        "hours": 4.5,
+                        "originRef": ["2026-11-24T0900", "2026-11-24T1300"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual((repeat["data"]["already"], repeat["data"]["written"]), (1, 0))
+
+        # A non-matching approval on a different day with no matching split still creates an aggregate record.
+        status_agg, _, body_agg = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-25",
+                        "approved": True,
+                        "hours": 3.0,
+                        "originRef": ["2026-11-25T0900"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(status_agg, 200, body_agg)
+        day25 = [r for r in rt.query(data_dir=self.home, date="2026-11-25", states=rt.REPORTED_STATES)]
+        self.assertEqual(len(day25), 1)
+        self.assertIsNone(day25[0].issue_key)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,8 @@ Safety invariants:
 - Manual time records (``source="manual"``) are never modified or dismissed by
   session approval toggles from the week UI.
 - Per-issue session records (e.g. from ``reported review --git-repo``) are
-  preserved when an approval write matches their summed day total.
+  preserved when an approval write matches their summed day total, and
+  restored with their original ``issue_key`` when reapproved after dismissal.
 """
 
 from __future__ import annotations
@@ -66,7 +67,13 @@ def parse_bool(body: dict, key: str, default: bool) -> bool:
 
 
 def _parse_hours(value: object, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BadRequest(f"{label} must be a finite number")
+    if isinstance(value, int):
+        if not 0 < value <= 24:
+            raise BadRequest(f"{label} must be greater than 0 and at most 24")
+        return float(value)
+    if not math.isfinite(value):
         raise BadRequest(f"{label} must be a finite number")
     rounded = round(float(value), 2)
     if not 0 < rounded <= 24:
@@ -125,7 +132,7 @@ def parse_reported_items(raw: object) -> List[ReportedApprovalItem]:
         else:
             raw_hours = entry.get("hours")
             if raw_hours is not None:
-                if isinstance(raw_hours, bool) or not isinstance(raw_hours, (int, float)) or float(raw_hours) != 0.0:
+                if isinstance(raw_hours, bool) or not isinstance(raw_hours, (int, float)) or raw_hours != 0:
                     raise BadRequest("dismissed item must omit hours or pass 0")
             items.append(ReportedApprovalItem(project, day, False, None, None, []))
     return items
@@ -160,6 +167,69 @@ def _dismissed_copy(rec: ReportedTimeRecord) -> ReportedTimeRecord:
         issue_key=rec.issue_key,
         id=rec.id,
     )
+
+
+def _restored_copy(rec: ReportedTimeRecord) -> ReportedTimeRecord:
+    restored_state = "edited" if rec.edited_from_hours is not None else "confirmed"
+    return ReportedTimeRecord(
+        date=rec.date,
+        project=rec.project,
+        hours=rec.hours,
+        source=rec.source,
+        state=restored_state,
+        origin_ref=list(rec.origin_ref),
+        note=rec.note,
+        edited_from_hours=rec.edited_from_hours,
+        issue_key=rec.issue_key,
+        id=rec.id,
+    )
+
+
+def _matching_dismissed_issue_records(
+    latest: Dict[str, ReportedTimeRecord],
+    item: ReportedApprovalItem,
+) -> List[ReportedTimeRecord]:
+    """Return dismissed per-issue session records matching an approval, if any.
+
+    Matches when dismissed session records for ``(project, day)`` — including
+    at least one with an ``issue_key`` — cover the exact requested ``origin_ref``
+    set and sum to the exact requested ``hours``.
+    """
+    assert item.hours is not None
+    item_refs = set(item.origin_ref)
+    target_cents = round(item.hours * 100)
+    dismissed_candidates = [
+        rec
+        for rec in latest.values()
+        if rec.project == item.project
+        and rec.date == item.day
+        and rec.source == "session"
+        and rec.state == "dismissed"
+        and set(rec.origin_ref).issubset(item_refs)
+    ]
+    issue_only = [rec for rec in dismissed_candidates if rec.issue_key]
+    if not issue_only:
+        return []
+
+    issue_refs = {ref for rec in issue_only for ref in rec.origin_ref}
+    non_overlapping_unassigned = [
+        rec
+        for rec in dismissed_candidates
+        if rec.issue_key is None and not (set(rec.origin_ref) & issue_refs)
+    ]
+    candidate_groups = [issue_only]
+    if non_overlapping_unassigned:
+        unassigned_ref_total = sum(len(rec.origin_ref) for rec in non_overlapping_unassigned)
+        unassigned_ref_unique = len({ref for rec in non_overlapping_unassigned for ref in rec.origin_ref})
+        if unassigned_ref_total == unassigned_ref_unique:
+            candidate_groups.append(issue_only + non_overlapping_unassigned)
+
+    for group in candidate_groups:
+        union_refs = sorted({ref for rec in group for ref in rec.origin_ref})
+        group_cents = round(sum(float(rec.hours) for rec in group) * 100)
+        if union_refs == item.origin_ref and group_cents == target_cents:
+            return sorted(group, key=lambda r: (r.issue_key or "", r.id))
+    return []
 
 
 def _read_reported_snapshot(
@@ -253,6 +323,22 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
             and active_sessions[0].edited_from_hours == edited_from
         ):
             already += 1
+            continue
+
+        restored = _matching_dismissed_issue_records(latest, item)
+        if restored:
+            for rec in active_sessions:
+                d_rec = _dismissed_copy(rec)
+                planned.append(d_rec)
+                latest[d_rec.id] = d_rec
+            for rec in restored:
+                r_rec = _restored_copy(rec)
+                planned.append(r_rec)
+                latest[r_rec.id] = r_rec
+                if r_rec.state == "edited":
+                    edited += 1
+                else:
+                    confirmed += 1
             continue
 
         new_rec = ReportedTimeRecord(

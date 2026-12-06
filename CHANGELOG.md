@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Feat: `gittan customers-show --json` and `gittan customers-set SLUG` read and edit
+  the customer files in `<gittan home>/invoice/customers/` without prompts (`--name`,
+  `--hourly-rate` or `none`, `--billing-model`, `--add-key`/`--remove-key`, `--create`).
+  Edits touch only those top-level keys line by line, so comments and other keys
+  stay; a shape the editor does not understand is refused, not guessed. A backup goes
+  to `customers/.backup/` before each save. For the Gittan web view's customer dialog.
 - Feat: `gittan reported confirm --item PROJECT@YYYY-MM-DD[=HOURS]` confirms observed
   project-days without prompts, so an app (the Gittan web Tid view) can turn its
   approvals into reported time that `gittan nocfo-invoice` then invoices. Differing

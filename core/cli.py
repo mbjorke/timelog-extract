@@ -12,6 +12,7 @@ from core import (
     cli_capture,  # noqa: F401
     cli_cast,  # noqa: F401
     cli_config,  # noqa: F401
+    cli_customers,  # noqa: F401
     cli_doctor_sources_projects,  # noqa: F401
     cli_evidence,  # noqa: F401
     cli_global_timelog_setup,  # noqa: F401

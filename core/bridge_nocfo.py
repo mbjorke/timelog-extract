@@ -1,0 +1,580 @@
+"""Bridge operation for `/__gittan/nocfo-invoice` (preview and DRAFT creation).
+
+Safety invariants:
+- NoCFO credentials are read only from the bridge process environment
+  (``NOCFO_API_TOKEN``, ``NOCFO_BUSINESS``) — never accepted in a request body
+  and never included in any response.
+- Invoice creation is strictly DRAFT-only (via
+  ``core.nocfo_client.create_draft_invoice``), with receiver field precheck and
+  local op-log idempotency matching ``core/cli_nocfo_invoice.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.bridge_reported import BadRequest, parse_bool, parse_day, parse_text
+from core.config import load_projects_config_payload
+from core.nocfo_client import (
+    ENV_BUSINESS,
+    ENV_TOKEN,
+    NocfoHttpError,
+    create_draft_invoice,
+    get_contact,
+    get_product,
+    resolve_nocfo_credentials,
+)
+from core.nocfo_invoice import (
+    DEFAULT_PAYMENT_DAYS,
+    DraftInvoice,
+    NocfoOplogError,
+    NocfoOpRow,
+    blocking_markers,
+    build_drafts,
+    build_mapping,
+    missing_receiver_fields,
+    missing_receiver_message,
+    payload_hash,
+    placeholder_products,
+    record_op,
+    skip_reason,
+)
+from core.reported_time import reported_hours_by_project_day
+
+_FORBIDDEN_NOCFO_KEYS = frozenset({
+    "nocfoApiToken",
+    "nocfo_api_token",
+    "apiToken",
+    "api_token",
+    "token",
+    "nocfoBusiness",
+    "nocfo_business",
+    "status",
+    "accept",
+    "send",
+})
+
+
+@dataclass(frozen=True)
+class NocfoBridgeRequest:
+    date_from: str
+    date_to: str
+    dry_run: bool
+    project: Optional[str]
+    payment_days: int
+    force_new: bool
+    check_receiver: bool
+
+
+def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
+    forbidden = sorted(k for k in body if k in _FORBIDDEN_NOCFO_KEYS)
+    if forbidden:
+        raise BadRequest(
+            f"unsupported field(s): {', '.join(forbidden)}. "
+            "NoCFO credentials come from the server environment and drafts are never accepted or sent here."
+        )
+    start = parse_day(body.get("from"), "from")
+    end = parse_day(body.get("to"), "to")
+    if start > end:
+        raise BadRequest("from must be on or before to")
+    dry_run = parse_bool(body, "dryRun", True)
+    force_new = parse_bool(body, "forceNew", False)
+    check_receiver = parse_bool(body, "checkReceiver", False)
+    raw_project = body.get("project")
+    project = parse_text(raw_project, "project") if raw_project is not None else None
+    raw_days = body.get("paymentDays")
+    if raw_days is None:
+        payment_days = DEFAULT_PAYMENT_DAYS
+    elif isinstance(raw_days, bool) or not isinstance(raw_days, int) or not 0 <= raw_days <= 365:
+        raise BadRequest("paymentDays must be a whole number between 0 and 365")
+    else:
+        payment_days = raw_days
+    return NocfoBridgeRequest(
+        date_from=start,
+        date_to=end,
+        dry_run=dry_run,
+        project=project,
+        payment_days=payment_days,
+        force_new=force_new,
+        check_receiver=check_receiver,
+    )
+
+
+def _rejection_message(exc: NocfoHttpError) -> str:
+    keys = exc.field_error_keys()
+    if exc.status == 412 and keys:
+        return f"Failed (NoCFO rejected it, nothing created): {', '.join(keys)}"
+    return f"Failed (NoCFO rejected it, nothing created): {exc}"
+
+
+def _missing_env_names() -> List[str]:
+    return [name for name in (ENV_TOKEN, ENV_BUSINESS) if not (os.environ.get(name) or "").strip()]
+
+
+def _empty_summary() -> Dict[str, int]:
+    return {"created": 0, "skipped": 0, "blocked": 0, "failed": 0, "previewed": 0}
+
+
+def _error_response(
+    *,
+    code: str,
+    output: str,
+    dry_run: bool,
+    nocfo_configured: bool,
+    missing_env: List[str],
+    unmapped: Dict[str, float],
+    http_status: Optional[int] = None,
+) -> Dict[str, Any]:
+    data: Dict[str, Any] = {
+        "code": code,
+        "nocfoConfigured": nocfo_configured,
+        "missingEnv": missing_env,
+        "drafts": [],
+        "unmapped": unmapped,
+        "summary": _empty_summary(),
+    }
+    if http_status is not None:
+        data["httpStatus"] = http_status
+    return {"ok": False, "dryRun": dry_run, "data": data, "output": output}
+
+
+def _draft_base_dict(draft: DraftInvoice) -> Dict[str, Any]:
+    return {
+        "contactId": draft.contact_id,
+        "dateFrom": draft.date_from,
+        "dateTo": draft.date_to,
+        "totalHours": draft.total_hours,
+        "marker": draft.marker,
+        "rows": [{"day": r.day, "project": r.project, "hours": r.hours} for r, _ in draft.rows],
+    }
+
+
+def _draft_header_line(draft: DraftInvoice) -> str:
+    return (
+        f"Draft for NoCFO contact {draft.contact_id}: {len(draft.rows)} row(s), "
+        f"{draft.total_hours:.2f} h ({draft.date_from} – {draft.date_to})"
+    )
+
+
+def run_nocfo_invoice(
+    req: NocfoBridgeRequest,
+    projects_config: Path,
+    data_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Preview (`dry_run=True`) or create (`dry_run=False`) NoCFO DRAFT invoices."""
+    missing_env = _missing_env_names()
+    creds = resolve_nocfo_credentials()
+    nocfo_configured = creds is not None
+
+    try:
+        config_payload = load_projects_config_payload(projects_config)
+    except (OSError, ValueError) as exc:
+        return _error_response(
+            code="config_error",
+            output=f"Could not read projects config: {exc}",
+            dry_run=req.dry_run,
+            nocfo_configured=nocfo_configured,
+            missing_env=missing_env,
+            unmapped={},
+        )
+
+    mapping = build_mapping(config_payload.get("projects", []))
+    approved = reported_hours_by_project_day(data_dir=data_dir)
+    drafts, unmapped = build_drafts(approved, mapping, req.date_from, req.date_to, project_filter=req.project)
+
+    lines: List[str] = [
+        f"Not invoiced (no nocfo_contact_id/nocfo_product_id): {name} {hours:.2f} h"
+        for name, hours in sorted(unmapped.items())
+    ]
+
+    if not drafts:
+        lines.append("No approved hours to invoice in this period.")
+        return {
+            "ok": True,
+            "dryRun": req.dry_run,
+            "data": {
+                "code": "no_approved_hours",
+                "nocfoConfigured": nocfo_configured,
+                "missingEnv": missing_env,
+                "drafts": [],
+                "unmapped": unmapped,
+                "summary": _empty_summary(),
+            },
+            "output": "\n".join(lines),
+        }
+
+    if req.dry_run:
+        return _run_nocfo_dry_run(req, drafts, unmapped, lines, creds, nocfo_configured, missing_env, data_dir)
+
+    if creds is None:
+        lines.append(f"Missing NoCFO credentials: set {ENV_TOKEN} and {ENV_BUSINESS}")
+        return _error_response(
+            code="missing_credentials",
+            output="\n".join(lines),
+            dry_run=False,
+            nocfo_configured=False,
+            missing_env=missing_env,
+            unmapped=unmapped,
+        )
+
+    return _run_nocfo_create(req, drafts, unmapped, lines, creds, data_dir)
+
+
+def _fetch_nocfo_lookups(
+    creds: Any,
+    drafts: List[DraftInvoice],
+    unmapped: Dict[str, float],
+    *,
+    dry_run: bool,
+) -> Tuple[Optional[Dict[int, Dict[str, Any]]], Optional[Dict[int, Dict[str, Any]]], Optional[Dict[str, Any]]]:
+    """Read products and contacts from NoCFO (read-only)."""
+    products: Dict[int, Dict[str, Any]] = {}
+    for pid in sorted({pid for d in drafts for pid in d.product_ids}):
+        try:
+            products[pid] = get_product(creds, pid)
+        except NocfoHttpError as exc:
+            return None, None, _error_response(
+                code="nocfo_read_error",
+                output=f"Could not read NoCFO product {pid}: {exc}",
+                dry_run=dry_run,
+                nocfo_configured=True,
+                missing_env=[],
+                unmapped=unmapped,
+                http_status=exc.status,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return None, None, _error_response(
+                code="nocfo_read_error",
+                output=f"Could not read NoCFO product {pid}: {exc}",
+                dry_run=dry_run,
+                nocfo_configured=True,
+                missing_env=[],
+                unmapped=unmapped,
+            )
+
+    contacts: Dict[int, Dict[str, Any]] = {}
+    for cid in sorted({d.contact_id for d in drafts}):
+        try:
+            contacts[cid] = get_contact(creds, cid)
+        except NocfoHttpError as exc:
+            return None, None, _error_response(
+                code="nocfo_read_error",
+                output=f"Could not read NoCFO contact {cid}: {exc}",
+                dry_run=dry_run,
+                nocfo_configured=True,
+                missing_env=[],
+                unmapped=unmapped,
+                http_status=exc.status,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return None, None, _error_response(
+                code="nocfo_read_error",
+                output=f"Could not read NoCFO contact {cid}: {exc}",
+                dry_run=dry_run,
+                nocfo_configured=True,
+                missing_env=[],
+                unmapped=unmapped,
+            )
+    return products, contacts, None
+
+
+def _run_nocfo_dry_run(
+    req: NocfoBridgeRequest,
+    drafts: List[DraftInvoice],
+    unmapped: Dict[str, float],
+    lines: List[str],
+    creds: Any,
+    nocfo_configured: bool,
+    missing_env: List[str],
+    data_dir: Optional[Path],
+) -> Dict[str, Any]:
+    seen: Dict[str, NocfoOpRow] = {}
+    if creds is not None:
+        try:
+            seen = blocking_markers(creds.business, data_dir=data_dir)
+        except NocfoOplogError as exc:
+            return _error_response(
+                code="oplog_error",
+                output=str(exc),
+                dry_run=True,
+                nocfo_configured=nocfo_configured,
+                missing_env=missing_env,
+                unmapped=unmapped,
+            )
+
+    products: Dict[int, Dict[str, Any]] = placeholder_products(drafts)
+    contacts: Dict[int, Dict[str, Any]] = {}
+    receiver_checked = False
+
+    if req.check_receiver and creds is not None:
+        to_check = [d for d in drafts if req.force_new or d.marker not in seen]
+        fetched_products, fetched_contacts, err = _fetch_nocfo_lookups(creds, to_check, unmapped, dry_run=True)
+        if err is not None:
+            return err
+        assert fetched_products is not None and fetched_contacts is not None
+        products.update(fetched_products)
+        contacts = fetched_contacts
+        receiver_checked = True
+
+    results: List[Dict[str, Any]] = []
+    previewed = skipped = blocked = 0
+    for draft in drafts:
+        entry = _draft_base_dict(draft)
+        payload = draft.payload(products, req.payment_days)
+        entry["payload"] = payload
+        entry["receiverChecked"] = receiver_checked and draft.contact_id in contacts
+        lines.append(_draft_header_line(draft))
+        for row, _ in draft.rows:
+            lines.append(f"  {row.day}  {row.project}  {row.hours:.2f} h")
+
+        prior = seen.get(draft.marker)
+        if prior and not req.force_new:
+            reason_code = "pending_attempt" if prior.status == "pending" else "already_created"
+            msg = skip_reason(prior)
+            entry.update({
+                "status": "would_skip",
+                "reason": reason_code,
+                "invoiceId": prior.invoice_id or None,
+                "createdAt": prior.created_at,
+                "missingFields": [],
+                "message": msg,
+            })
+            lines.append(msg)
+            skipped += 1
+        elif draft.contact_id in contacts:
+            missing = missing_receiver_fields(contacts[draft.contact_id])
+            if missing:
+                msg = missing_receiver_message(draft.contact_id, missing)
+                entry.update({
+                    "status": "blocked",
+                    "reason": "missing_receiver_fields",
+                    "missingFields": missing,
+                    "message": msg,
+                })
+                lines.append(msg)
+                blocked += 1
+            else:
+                entry.update({"status": "preview", "missingFields": [], "message": "Ready to create as DRAFT in NoCFO."})
+                lines.append(json.dumps(payload, indent=2, ensure_ascii=False))
+                previewed += 1
+        else:
+            entry.update({"status": "preview", "missingFields": [], "message": "Offline preview; receiver not checked."})
+            lines.append(json.dumps(payload, indent=2, ensure_ascii=False))
+            previewed += 1
+        results.append(entry)
+
+    lines.append(
+        "Dry run: nothing was sent to NoCFO."
+        + ("" if receiver_checked else " The receiver was not checked.")
+    )
+    return {
+        "ok": blocked == 0,
+        "dryRun": True,
+        "data": {
+            "code": "blocked" if blocked else "ok",
+            "nocfoConfigured": nocfo_configured,
+            "missingEnv": missing_env,
+            "receiverChecked": receiver_checked,
+            "drafts": results,
+            "unmapped": unmapped,
+            "summary": {
+                "created": 0,
+                "skipped": skipped,
+                "blocked": blocked,
+                "failed": 0,
+                "previewed": previewed,
+            },
+        },
+        "output": "\n".join(lines),
+    }
+
+
+def _run_nocfo_create(
+    req: NocfoBridgeRequest,
+    drafts: List[DraftInvoice],
+    unmapped: Dict[str, float],
+    lines: List[str],
+    creds: Any,
+    data_dir: Optional[Path],
+) -> Dict[str, Any]:
+    try:
+        seen = blocking_markers(creds.business, data_dir=data_dir)
+    except NocfoOplogError as exc:
+        return _error_response(
+            code="oplog_error",
+            output=str(exc),
+            dry_run=False,
+            nocfo_configured=True,
+            missing_env=[],
+            unmapped=unmapped,
+        )
+
+    to_create = [d for d in drafts if req.force_new or d.marker not in seen]
+    products, contacts, err = _fetch_nocfo_lookups(creds, to_create, unmapped, dry_run=False)
+    if err is not None:
+        return err
+    assert products is not None and contacts is not None
+
+    results: List[Dict[str, Any]] = []
+    created = skipped = blocked = failed = 0
+    for draft in drafts:
+        entry = _draft_base_dict(draft)
+        lines.append(_draft_header_line(draft))
+        for row, _ in draft.rows:
+            lines.append(f"  {row.day}  {row.project}  {row.hours:.2f} h")
+
+        prior = seen.get(draft.marker)
+        if prior and not req.force_new:
+            reason_code = "pending_attempt" if prior.status == "pending" else "already_created"
+            msg = skip_reason(prior)
+            entry.update({
+                "status": "skipped",
+                "reason": reason_code,
+                "invoiceId": prior.invoice_id or None,
+                "createdAt": prior.created_at,
+                "missingFields": [],
+                "message": msg,
+            })
+            lines.append(msg)
+            skipped += 1
+            results.append(entry)
+            continue
+
+        missing = missing_receiver_fields(contacts[draft.contact_id])
+        if missing:
+            msg = missing_receiver_message(draft.contact_id, missing)
+            entry.update({
+                "status": "blocked",
+                "reason": "missing_receiver_fields",
+                "missingFields": missing,
+                "message": msg,
+            })
+            lines.append(msg)
+            blocked += 1
+            results.append(entry)
+            continue
+
+        body = draft.payload(products, req.payment_days)
+        body_hash = payload_hash(body)
+        if prior and prior.status == "pending" and prior.payload_hash == body_hash and prior.idempotency_key:
+            key = prior.idempotency_key
+        else:
+            key = str(uuid.uuid4())
+
+        def make_op(status: str, invoice_id: str = "") -> NocfoOpRow:
+            return NocfoOpRow(
+                marker=draft.marker,
+                business=creds.business,
+                invoice_id=invoice_id,
+                contact_id=draft.contact_id,
+                status=status,
+                total_hours=draft.total_hours,
+                payload_hash=body_hash,
+                idempotency_key=key,
+            )
+
+        try:
+            record_op(make_op("pending"), data_dir=data_dir)
+        except OSError as exc:
+            msg = f"Could not write the local NoCFO op-log ({exc}); nothing was sent."
+            entry.update({"status": "failed", "reason": "oplog_write_error", "message": msg})
+            lines.append(msg)
+            failed += 1
+            results.append(entry)
+            continue
+
+        try:
+            response = create_draft_invoice(creds, body, idempotency_key=key)
+        except NocfoHttpError as exc:
+            failed += 1
+            if exc.definitely_not_created:
+                record_op(make_op("rejected"), data_dir=data_dir)
+                field_errors = exc.field_error_keys()
+                msg = _rejection_message(exc)
+                entry.update({
+                    "status": "rejected",
+                    "reason": "precondition_failed" if exc.status == 412 else "http_rejected",
+                    "httpStatus": exc.status,
+                    "fieldErrors": field_errors,
+                    "message": msg,
+                })
+                lines.append(msg)
+            else:
+                msg = (
+                    f"Failed with an unknown outcome: {exc}. A draft may exist in NoCFO; "
+                    "check there before re-running."
+                )
+                entry.update({
+                    "status": "unknown_outcome",
+                    "reason": "unknown_outcome",
+                    "httpStatus": exc.status,
+                    "message": msg,
+                })
+                lines.append(msg)
+            results.append(entry)
+            continue
+        except Exception as exc:  # noqa: BLE001 - outcome unknown: keep pending
+            failed += 1
+            msg = (
+                f"Failed with an unknown outcome: {exc}. A draft may exist in NoCFO; "
+                "check there before re-running."
+            )
+            entry.update({"status": "unknown_outcome", "reason": "unknown_outcome", "message": msg})
+            lines.append(msg)
+            results.append(entry)
+            continue
+
+        invoice_id = str(response.get("id"))
+        invoice_status = str(response.get("status") or "DRAFT")
+        created += 1
+        msg = f"Created NoCFO draft invoice id={invoice_id} (status {invoice_status})."
+        lines.append(msg)
+        warning = None
+        try:
+            record_op(make_op("created", invoice_id), data_dir=data_dir)
+        except OSError as exc:
+            warning = (
+                f"Warning: could not record draft {invoice_id} in the local op-log ({exc}); "
+                "it stays marked pending, so this period is still protected from a repeat."
+            )
+            lines.append(warning)
+        entry.update({
+            "status": "created",
+            "invoiceId": invoice_id,
+            "invoiceStatus": invoice_status,
+            "missingFields": [],
+            "message": msg,
+            **({"warning": warning} if warning else {}),
+        })
+        results.append(entry)
+
+    lines.append(f"NoCFO summary: created={created}, skipped={skipped}, blocked={blocked}, failed={failed}")
+    if created:
+        lines.append("Next: open the draft in NoCFO, check rows and VAT, then accept and send it there.")
+
+    ok = failed == 0 and blocked == 0
+    return {
+        "ok": ok,
+        "dryRun": False,
+        "data": {
+            "code": "ok" if ok else ("blocked" if blocked and not failed else "failed"),
+            "nocfoConfigured": True,
+            "missingEnv": [],
+            "receiverChecked": True,
+            "drafts": results,
+            "unmapped": unmapped,
+            "summary": {
+                "created": created,
+                "skipped": skipped,
+                "blocked": blocked,
+                "failed": failed,
+                "previewed": 0,
+            },
+        },
+        "output": "\n".join(lines),
+    }

@@ -52,6 +52,12 @@ def reported_base_dir(home: Optional[Path] = None) -> Path:
     return gittan_data_dir(home) / "reported"
 
 
+def _resolve_reported_dir(home: Optional[Path] = None, data_dir: Optional[Path] = None) -> Path:
+    if data_dir is not None:
+        return Path(data_dir) / "reported"
+    return reported_base_dir(home)
+
+
 def _month_path(base_dir: Path, month: str) -> Path:
     return base_dir / f"{month}.jsonl"
 
@@ -153,9 +159,14 @@ def record_from_dict(data: dict) -> ReportedTimeRecord:
     )
 
 
-def append_record(record: ReportedTimeRecord, home: Optional[Path] = None) -> Path:
+def append_record(
+    record: ReportedTimeRecord,
+    home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
+) -> Path:
     """Append one record to its month file; returns the file path written."""
-    base = reported_base_dir(home)
+    base = _resolve_reported_dir(home, data_dir)
     base.mkdir(parents=True, exist_ok=True)
     month = (record.date or "")[:7] or "unknown"
     path = _month_path(base, month)
@@ -164,10 +175,15 @@ def append_record(record: ReportedTimeRecord, home: Optional[Path] = None) -> Pa
     return path
 
 
-def load_records(home: Optional[Path] = None, months: Optional[List[str]] = None) -> List[ReportedTimeRecord]:
+def load_records(
+    home: Optional[Path] = None,
+    months: Optional[List[str]] = None,
+    *,
+    data_dir: Optional[Path] = None,
+) -> List[ReportedTimeRecord]:
     """Load all stored records (optionally only given ``YYYY-MM`` months), in
     write order. Garbled/unreadable lines are skipped, never raised."""
-    base = reported_base_dir(home)
+    base = _resolve_reported_dir(home, data_dir)
     if not base.is_dir():
         return []
     if months is not None:
@@ -207,9 +223,10 @@ def query(
     project: Optional[str] = None,
     date: Optional[str] = None,
     states: Optional[set] = None,
+    data_dir: Optional[Path] = None,
 ) -> List[ReportedTimeRecord]:
     """Return the current (latest-per-id) records, optionally filtered."""
-    records = list(latest_by_id(load_records(home)).values())
+    records = list(latest_by_id(load_records(home, data_dir=data_dir)).values())
     result = []
     for rec in records:
         if project is not None and rec.project != project:
@@ -225,13 +242,15 @@ def query(
 def reported_hours_by_project_day(
     home: Optional[Path] = None,
     states: Optional[set] = None,
+    *,
+    data_dir: Optional[Path] = None,
 ) -> Dict[Tuple[str, str], float]:
     """Project+day granularity at the read layer: sum reported (confirmed/edited)
     hours per ``(project, date)``. This is what sync/invoice consume."""
     if states is None:
         states = REPORTED_STATES
     totals: Dict[Tuple[str, str], float] = {}
-    for rec in latest_by_id(load_records(home)).values():
+    for rec in latest_by_id(load_records(home, data_dir=data_dir)).values():
         if rec.state not in states:
             continue
         key = (rec.project, rec.date)

@@ -79,10 +79,13 @@ Set it up once in the cloud environment:
    cmd = "GITTAN_HOME=~/.gittan bash ~/claude_cloud_capture.sh"
    for event in ("Stop", "SessionEnd"):
        groups = s.setdefault("hooks", {}).setdefault(event, [])
-       if not any(h.get("command") == cmd for g in groups for h in g.get("hooks", [])):
+       mine = [h for g in groups for h in g.get("hooks", []) if h.get("command") == cmd]
+       if not mine:
+           mine = [{"type": "command", "command": cmd}]
+           groups.append({"hooks": mine})
+       for hook in mine:
            # SessionEnd hooks get a short default timeout; capture + push needs more.
-           hook = {"type": "command", "command": cmd, "timeout": 120}
-           groups.append({"hooks": [hook]})
+           hook["timeout"] = max(int(hook.get("timeout", 0)), 120)
    p.write_text(json.dumps(s, indent=2))
    PY
    ```

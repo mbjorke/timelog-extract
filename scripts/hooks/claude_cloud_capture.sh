@@ -40,13 +40,15 @@ DATA_DIR="${GITTAN_HOME:-}"
 # config, read the same way gittan reads it (missing, malformed or anything but
 # "on" is off). Checked before any capture, pull or push, so an opt-out stops
 # publication even when capture itself fails before reaching its own check.
-config="${GITTAN_PROJECTS_CONFIG:-$DATA_DIR/timelog_projects.json}"
-if ! python3 -c 'import json,sys
+# Like gittan: GITTAN_PROJECTS_CONFIG is stripped and "~" expanded, and a blank
+# value falls back to the data repo's config.
+if ! python3 -c 'import json,os,sys
+path = sys.argv[1].strip() or os.path.join(sys.argv[2], "timelog_projects.json")
 try:
-    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    d = json.load(open(os.path.expanduser(path), encoding="utf-8"))
 except Exception:
     sys.exit(1)
-sys.exit(0 if isinstance(d, dict) and str(d.get("shadow_log", "off")).strip().lower() == "on" else 1)' "$config" 2>/dev/null; then
+sys.exit(0 if isinstance(d, dict) and str(d.get("shadow_log", "off")).strip().lower() == "on" else 1)' "${GITTAN_PROJECTS_CONFIG:-}" "$DATA_DIR" 2>/dev/null; then
   exit 0
 fi
 

@@ -94,6 +94,7 @@ class CloudCaptureHookTests(unittest.TestCase):
         }
         base.pop("GITTAN_DEVICE", None)
         base.pop("CLAUDE_CODE_SESSION_ID", None)
+        base.pop("GITTAN_PROJECTS_CONFIG", None)
         base.update(env)
         return subprocess.run(
             ["bash", str(SCRIPT)], capture_output=True, text=True, env=base,
@@ -247,6 +248,23 @@ class CloudCaptureHookTests(unittest.TestCase):
         self._run(event="SessionEnd")
         self.assertFalse(self.calls.exists())
         self.assertEqual(self._remote_files(), ["README.md"])
+
+    def test_projects_config_override_is_read_like_gittan_reads_it(self):
+        # gittan strips GITTAN_PROJECTS_CONFIG and expands "~"; the consent
+        # check must too, or it reads the wrong file (or none at all).
+        self._consent("off")
+        home = self.data.parent / "home"
+        (home / ".gittan").mkdir(parents=True)
+        (home / ".gittan" / "timelog_projects.json").write_text(
+            '{"shadow_log": "on", "projects": []}\n', encoding="utf-8"
+        )
+        result = self._run(HOME=str(home), GITTAN_PROJECTS_CONFIG="  ~/.gittan/timelog_projects.json ")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.calls.exists())
+        self.calls.unlink()
+        # A blank override falls back to the data repo's config, which is off.
+        self._run(event="SessionEnd", GITTAN_PROJECTS_CONFIG="   ")
+        self.assertFalse(self.calls.exists())
 
     def test_a_local_deletion_survives_a_conflicting_upstream_edit(self):
         (self.other / "README.md").write_text("upstream\n", encoding="utf-8")

@@ -90,7 +90,9 @@ ahead="$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 1)"
 [ "$ahead" = "0" ] && exit 0
 
 # Other sessions push to the same repo; their files differ, so a rebase is clean.
-if ! out="$(git pull --rebase -q 2>&1)"; then
+# --autostash keeps local edits outside evidence/ (never committed here) from
+# blocking the rebase.
+if ! out="$(git pull --rebase --autostash -q 2>&1)"; then
   git rebase --abort >/dev/null 2>&1 || true
   log "pull failed, commit kept locally (lost when the container is reclaimed)"
   printf '%s\n' "$out" >&2

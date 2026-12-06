@@ -137,6 +137,19 @@ class CloudCaptureHookTests(unittest.TestCase):
         self.assertIn("evidence/2026-12.claude-cloud-other.jsonl", files)
         self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", files)
 
+    def test_local_edits_outside_evidence_do_not_block_the_upload(self):
+        (self.other / "x.md").write_text("x\n", encoding="utf-8")
+        _git(self.other, "add", "-A")
+        _git(self.other, "commit", "-q", "-m", "other")
+        _git(self.other, "push", "-q")
+        (self.data / "README.md").write_text("edited locally\n", encoding="utf-8")
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", self._remote_files())
+        self.assertEqual((self.data / "README.md").read_text(encoding="utf-8"), "edited locally\n")
+        shown = _git(self.remote, "show", "main:README.md").stdout
+        self.assertEqual(shown, "data\n")
+
     def test_a_failed_capture_is_reported_and_never_breaks_the_session(self):
         result = self._run(FAKE_GITTAN_FAIL="1")
         self.assertEqual(result.returncode, 0)

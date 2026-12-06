@@ -169,7 +169,9 @@ chat-only user, who never sees an id.
    The hint never tells the assistant to confirm on the operator's behalf.
 
 A write tool takes a list of targets and needs one operator answer for the whole
-call, so approving a week is one question, not seven.
+call, so approving a week is one question, not seven. The call is all or nothing: every
+target is validated before anything is appended, and one invalid target rejects
+the whole call with a per-target reason. Nothing is half-approved.
 
 ## Behavior
 
@@ -182,7 +184,14 @@ Feature: Chat from hours to an invoice basis
     When the assistant asks Gittan for the invoice basis for "Customer X"
     Then the basis is empty
     And the reply says the hours need approval first
-    And next_action is "gittan_reported_confirm"
+    And next_action is "gittan_reported_proposals"
+
+  Scenario: One invalid target rejects the whole batch
+    Given a proposal for "Customer X" on Monday
+    And no proposal for "Customer X" on Tuesday
+    When the assistant confirms Monday and Tuesday in one call with the operator's quote
+    Then nothing is written
+    And the reply says Tuesday has no proposal
 
   Scenario: The operator names a project, not an id
     Given projects "Customer X web" and "Customer X support"

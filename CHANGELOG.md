@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `gittan reported confirm --item PROJECT@YYYY-MM-DD[=HOURS]` confirms observed
+  project-days without prompts, so an app (the Gittan web Tid view) can turn its
+  approvals into reported time that `gittan nocfo-invoice` then invoices. Differing
+  hours are stored as *edited*; a project-day Gittan never observed is refused
+  (exit 2), never invented.
 - Feat (GH-470): cloud sessions capture themselves. A Claude Code Stop/SessionEnd
   hook (`scripts/hooks/claude_cloud_capture.sh`) runs `gittan capture` in a cloud
   container and pushes the evidence to the private data repo before the container

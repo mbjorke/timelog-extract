@@ -8,7 +8,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 30 |
+| Commands | 31 |
 | Command groups | 2 |
 | Collectors | 22 |
 | Per-project config fields | 18 |
@@ -46,6 +46,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | config | `path` | Print active projects-config path and source. | (no spec) |
 | **reported** | _(group)_ | Review observed time into confirmed reported time, or add manual time. | |
 | reported | `add` | Add net-new manual time gittan never observed (SFTP, mail, meetings). | (no spec) |
+| reported | `confirm` | Confirm observed project-days without prompts (for apps such as the Gittan web view). | (no spec) |
 | reported | `list` | Show confirmed reported hours per project + day. | (no spec) |
 | reported | `review` | Confirm / edit / dismiss observed time into reported_time records. | (no spec) |
 | reported | `sync` | Auto-confirm observed time for projects opted into `auto_report`; leave the rest for review. | (no spec) |

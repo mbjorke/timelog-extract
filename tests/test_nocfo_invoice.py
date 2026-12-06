@@ -228,6 +228,17 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(out["attachments"], [10])
         req.assert_called_once_with(creds, "GET", "/v1/invoicing/demo-oy/invoice/55/")
 
+    def test_get_draft_invoice_forwards_custom_timeout_and_rejects_expired_budget(self):
+        creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
+        with patch.object(nocfo_client, "_request", return_value={"id": 55, "status": "DRAFT"}) as req:
+            nocfo_client.get_draft_invoice(creds, 55, timeout=3.5)
+        req.assert_called_once_with(creds, "GET", "/v1/invoicing/demo-oy/invoice/55/", timeout=3.5)
+
+        with patch.object(nocfo_client, "build_https_opener") as build_opener:
+            with self.assertRaises(TimeoutError):
+                nocfo_client.get_draft_invoice(creds, 55, timeout=0)
+        build_opener.assert_not_called()
+
     def test_attach_files_to_draft_invoice_patches_only_attachments(self):
         creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
         with patch.object(nocfo_client, "_request", return_value={"id": 55, "attachments": [10, 42]}) as req:

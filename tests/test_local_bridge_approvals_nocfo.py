@@ -10,6 +10,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -1300,6 +1301,21 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
             "nocfoApiToken=secret",
             "business=demo-oy",
             "status=ACCEPTED",
+            "offset=",
+            "offset=-1",
+            "offset=01",
+            "offset=abc",
+            "offset=1.5",
+            "offset=%200",
+            "offset=1&offset=2",
+            "limit=",
+            "limit=0",
+            "limit=-5",
+            "limit=51",
+            "limit=01",
+            "limit=abc",
+            "limit=%2010",
+            "limit=10&limit=20",
         ]
         with patch.object(bridge_nocfo_status, "get_draft_invoice") as gi:
             for q in bad_queries:
@@ -1584,6 +1600,176 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(draft["contactId"], 101)
         self.assertEqual(draft["customerName"], "Kettu Logistics Oy")
         self.assertIsNone(draft["marker"])
+
+    def test_nocfo_status_paginates_more_than_50_matched_invoices(self):
+        # Seed 63 created drafts in the same period (IDs 1001..1063, newest last in op-log).
+        for i in range(1, 64):
+            self._seed_op(
+                invoice_id=str(1000 + i),
+                contact_id=101,
+                date_from="2026-11-23",
+                date_to="2026-11-29",
+                total_hours=1.0,
+            )
+
+        def fake_get(_creds, inv_id, *, timeout=None):
+            return {
+                "id": int(inv_id),
+                "status": "DRAFT",
+                "invoice_number": None,
+                "receiver": 101,
+                "receiver_info": {"name": "Kettu Logistics Oy"},
+                "attachments": [],
+                "total_amount": 95.0,
+                "currency": "EUR",
+                "updated_at": "2026-12-06T10:00:00Z",
+            }
+
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
+                patch.object(bridge_nocfo_status, "get_draft_invoice", side_effect=fake_get) as gi:
+            # Page 1: default limit=50, offset=0 -> newest 50 IDs (1063 down to 1014).
+            s1, _, page1 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29")
+            # Page 2: offset=50 -> remaining 13 older IDs (1013 down to 1001).
+            s2, _, page2 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29&offset=50")
+            # Custom slice: limit=10&offset=55 -> last 8 IDs (1008 down to 1001).
+            s3, _, page3 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29&offset=55&limit=10")
+            # Past-the-end offset -> clean empty page with zero extra API calls.
+            calls_before_empty = gi.call_count
+            s4, _, page4 = self.request("GET", "nocfo-invoice/status?from=2026-11-23&to=2026-11-29&offset=100")
+            calls_after_empty = gi.call_count
+
+        self.assertEqual((s1, s2, s3, s4), (200, 200, 200, 200))
+        d1, d2, d3, d4 = page1["data"], page2["data"], page3["data"], page4["data"]
+
+        self.assertEqual(len(d1["drafts"]), 50)
+        self.assertEqual(d1["totalMatched"], 63)
+        self.assertEqual(d1["offset"], 0)
+        self.assertEqual(d1["limit"], 50)
+        self.assertEqual(d1["remaining"], 13)
+        self.assertTrue(d1["hasMore"])
+        self.assertEqual(d1["nextOffset"], 50)
+        self.assertEqual(d1["summary"]["total"], 50)
+        self.assertEqual(d1["summary"]["totalMatched"], 63)
+        self.assertEqual(d1["summary"]["remaining"], 13)
+        self.assertTrue(d1["summary"]["truncated"])
+
+        self.assertEqual(len(d2["drafts"]), 13)
+        self.assertEqual(d2["totalMatched"], 63)
+        self.assertEqual(d2["offset"], 50)
+        self.assertEqual(d2["remaining"], 0)
+        self.assertFalse(d2["hasMore"])
+        self.assertIsNone(d2["nextOffset"])
+        self.assertFalse(d2["summary"]["truncated"])
+
+        ids_p1 = [d["invoiceId"] for d in d1["drafts"]]
+        ids_p2 = [d["invoiceId"] for d in d2["drafts"]]
+        self.assertEqual(ids_p1[0], "1063")
+        self.assertEqual(ids_p1[-1], "1014")
+        self.assertEqual(ids_p2[0], "1013")
+        self.assertEqual(ids_p2[-1], "1001")
+        self.assertEqual(len(set(ids_p1) | set(ids_p2)), 63)
+        self.assertFalse(set(ids_p1) & set(ids_p2))
+
+        self.assertEqual([d["invoiceId"] for d in d3["drafts"]], [str(i) for i in range(1008, 1000, -1)])
+        self.assertEqual(d3["limit"], 10)
+        self.assertFalse(d3["hasMore"])
+
+        self.assertTrue(page4["ok"])
+        self.assertEqual(d4["code"], "no_drafts")
+        self.assertEqual(d4["drafts"], [])
+        self.assertEqual(d4["totalMatched"], 63)
+        self.assertEqual(d4["remaining"], 0)
+        self.assertFalse(d4["hasMore"])
+        self.assertEqual(calls_before_empty, calls_after_empty)
+
+    def test_nocfo_status_preserves_order_with_concurrency_and_bounds_per_request_timeout(self):
+        seen_timeouts: list[float] = []
+        lock = threading.Lock()
+        # Later IDs finish faster to prove output ordering stays deterministic.
+        delays = {201: 0.06, 202: 0.04, 203: 0.02, 204: 0.005, 205: 0.03, 206: 0.01}
+
+        def fake_get(_creds, inv_id, *, timeout=None):
+            with lock:
+                if timeout is not None:
+                    seen_timeouts.append(timeout)
+            time.sleep(delays[int(inv_id)])
+            return {
+                "id": int(inv_id),
+                "status": "ACCEPTED",
+                "invoice_number": int(inv_id) + 1000,
+                "receiver": 101,
+                "receiver_info": {"name": "Kettu Logistics Oy"},
+                "attachments": [],
+                "total_amount": 100.0,
+                "currency": "EUR",
+            }
+
+        req = bridge_nocfo_status.NocfoStatusRequest(ids=(201, 202, 203, 204, 205, 206))
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}):
+            res = bridge_nocfo_status.run_nocfo_invoice_status(
+                req,
+                self.config.projects_config,
+                data_dir=self.home,
+                get_invoice_fn=fake_get,
+                max_workers=4,
+                total_timeout_seconds=2.0,
+                per_request_timeout_seconds=0.5,
+            )
+
+        self.assertTrue(res["ok"])
+        self.assertEqual([d["invoiceId"] for d in res["data"]["drafts"]], ["201", "202", "203", "204", "205", "206"])
+        self.assertEqual(len(seen_timeouts), 6)
+        self.assertTrue(all(0 < t <= 0.5 for t in seen_timeouts), seen_timeouts)
+
+    def test_nocfo_status_enforces_overall_deadline_without_hanging(self):
+        release = threading.Event()
+
+        def slow_or_fast(_creds, inv_id, *, timeout=None):
+            num = int(inv_id)
+            if num == 301:
+                return {
+                    "id": 301,
+                    "status": "DRAFT",
+                    "invoice_number": None,
+                    "receiver": 101,
+                    "receiver_info": {"name": "Kettu Logistics Oy"},
+                    "attachments": [],
+                    "total_amount": 50.0,
+                    "currency": "EUR",
+                }
+            # Simulate a stalled NoCFO endpoint; release event cleans up threads after assertion.
+            release.wait(timeout=2.0)
+            return {"id": num, "status": "DRAFT", "attachments": []}
+
+        req = bridge_nocfo_status.NocfoStatusRequest(ids=(301, 302, 303, 304, 305, 306))
+        started = time.monotonic()
+        try:
+            with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}):
+                res = bridge_nocfo_status.run_nocfo_invoice_status(
+                    req,
+                    self.config.projects_config,
+                    data_dir=self.home,
+                    get_invoice_fn=slow_or_fast,
+                    max_workers=2,
+                    total_timeout_seconds=0.15,
+                    per_request_timeout_seconds=0.1,
+                )
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+
+        self.assertLess(elapsed, 0.75, f"status call hung past deadline: {elapsed:.2f}s")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["data"]["code"], "partial_error")
+        drafts = res["data"]["drafts"]
+        self.assertEqual([d["invoiceId"] for d in drafts], ["301", "302", "303", "304", "305", "306"])
+        self.assertEqual(drafts[0]["state"], "ok")
+        for stalled in drafts[1:]:
+            self.assertEqual(stalled["state"], "error")
+            self.assertIn("deadline", stalled["error"])
+            self.assertIn("deadline", stalled["message"])
+        self.assertEqual(res["data"]["summary"]["found"], 1)
+        self.assertEqual(res["data"]["summary"]["errors"], 5)
 
 
 if __name__ == "__main__":

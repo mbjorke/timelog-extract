@@ -170,7 +170,11 @@ def _open_request(
     data: Optional[bytes],
     content_type: str,
     extra_headers: Optional[Dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> Any:
+    effective_timeout = _TIMEOUT_SECONDS if timeout is None else float(timeout)
+    if effective_timeout <= 0:
+        raise TimeoutError(f"NoCFO {method} {redact_credentials(path, creds)} timed out before send")
     headers = {
         "Authorization": f"Token {creds.api_token}",
         "Accept": "application/json",
@@ -182,7 +186,7 @@ def _open_request(
     opener = build_https_opener("NoCFO")
     safe_path = redact_credentials(path, creds)
     try:
-        with opener.open(req, timeout=_TIMEOUT_SECONDS) as resp:
+        with opener.open(req, timeout=effective_timeout) as resp:
             raw = resp.read().decode("utf-8") or "null"
     except HTTPError as exc:
         raw = ""
@@ -216,9 +220,10 @@ def _request(
     path: str,
     body: Optional[Dict[str, Any]] = None,
     extra_headers: Optional[Dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> Any:
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    return _open_request(creds, method, path, data, "application/json", extra_headers)
+    return _open_request(creds, method, path, data, "application/json", extra_headers, timeout=timeout)
 
 
 def _request_multipart(
@@ -264,7 +269,12 @@ def get_contact(creds: NocfoCredentials, contact_id: int) -> Dict[str, Any]:
     return parsed
 
 
-def get_draft_invoice(creds: NocfoCredentials, invoice_id: int | str) -> Dict[str, Any]:
+def get_draft_invoice(
+    creds: NocfoCredentials,
+    invoice_id: int | str,
+    *,
+    timeout: Optional[float] = None,
+) -> Dict[str, Any]:
     """Read one sales invoice's live state — read-only.
 
     ``GET /v1/invoicing/{business}/invoice/{invoice_id}/`` (NoCFO Invoice -
@@ -272,7 +282,8 @@ def get_draft_invoice(creds: NocfoCredentials, invoice_id: int | str) -> Dict[st
     idempotent replay of ``POST`` can never overwrite attachments added in
     NoCFO after the original create.
     """
-    parsed = _request(creds, "GET", invoice_detail_path(creds.business, invoice_id))
+    path = invoice_detail_path(creds.business, invoice_id)
+    parsed = _request(creds, "GET", path) if timeout is None else _request(creds, "GET", path, timeout=timeout)
     if not isinstance(parsed, dict):
         raise RuntimeError(f"NoCFO returned an unexpected response for invoice {invoice_id}")
     return parsed

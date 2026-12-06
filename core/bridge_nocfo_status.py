@@ -13,13 +13,18 @@ Safety invariants:
   and scrubbed from every response and error via :func:`redact_credentials`.
 - Per-draft failures (404 deleted, HTTP errors, network timeouts) are isolated
   to that draft entry instead of crashing the batch.
+- Fetches run with bounded concurrency and an overall wall-clock budget so a
+  NoCFO outage cannot stall a single ``GET`` request indefinitely.
 """
 
 from __future__ import annotations
 
+import inspect
 import math
 import os
 import re
+import time
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,8 +51,13 @@ from core.nocfo_invoice import (
 )
 
 MAX_STATUS_IDS = 50
-_ALLOWED_QUERY_KEYS = frozenset({"from", "to", "ids"})
+DEFAULT_STATUS_MAX_WORKERS = 4
+DEFAULT_PER_REQUEST_TIMEOUT_SECONDS = 8.0
+DEFAULT_STATUS_DEADLINE_SECONDS = 25.0
+
+_ALLOWED_QUERY_KEYS = frozenset({"from", "to", "ids", "offset", "limit"})
 _POSITIVE_INT_RE = re.compile(r"[1-9]\d{0,15}")
+_NON_NEGATIVE_INT_RE = re.compile(r"0|[1-9]\d{0,15}")
 _MAX_SAFE_INT = 2**53 - 1
 
 
@@ -56,6 +66,8 @@ class NocfoStatusRequest:
     date_from: Optional[str] = None
     date_to: Optional[str] = None
     ids: Tuple[int, ...] = ()
+    offset: int = 0
+    limit: int = MAX_STATUS_IDS
 
 
 def _parse_invoice_id(raw: str) -> int:
@@ -65,6 +77,26 @@ def _parse_invoice_id(raw: str) -> int:
     value = int(token)
     if value > _MAX_SAFE_INT:
         raise BadRequest("ids must be positive whole numbers below 2^53")
+    return value
+
+
+def _parse_offset(raw: str) -> int:
+    token = raw.strip()
+    if not token or token != raw or not _NON_NEGATIVE_INT_RE.fullmatch(token):
+        raise BadRequest("offset must be a non-negative whole number")
+    value = int(token)
+    if value > _MAX_SAFE_INT:
+        raise BadRequest("offset must be a non-negative whole number below 2^53")
+    return value
+
+
+def _parse_limit(raw: str) -> int:
+    token = raw.strip()
+    if not token or token != raw or not _POSITIVE_INT_RE.fullmatch(token):
+        raise BadRequest(f"limit must be a whole number between 1 and {MAX_STATUS_IDS}")
+    value = int(token)
+    if value < 1 or value > MAX_STATUS_IDS:
+        raise BadRequest(f"limit must be a whole number between 1 and {MAX_STATUS_IDS}")
     return value
 
 
@@ -97,6 +129,16 @@ def parse_nocfo_status_query(query: str) -> NocfoStatusRequest:
         if date_from > date_to:
             raise BadRequest("from must be on or before to")
 
+    raw_offset_list = grouped.get("offset", [])
+    if len(raw_offset_list) > 1:
+        raise BadRequest("offset may be provided at most once")
+    offset = _parse_offset(raw_offset_list[0]) if raw_offset_list else 0
+
+    raw_limit_list = grouped.get("limit", [])
+    if len(raw_limit_list) > 1:
+        raise BadRequest("limit may be provided at most once")
+    limit = _parse_limit(raw_limit_list[0]) if raw_limit_list else MAX_STATUS_IDS
+
     parsed_ids: List[int] = []
     seen_ids: set[int] = set()
     for raw_group in grouped.get("ids", []):
@@ -110,7 +152,13 @@ def parse_nocfo_status_query(query: str) -> NocfoStatusRequest:
                 if len(parsed_ids) > MAX_STATUS_IDS:
                     raise BadRequest(f"at most {MAX_STATUS_IDS} ids may be requested at once")
 
-    return NocfoStatusRequest(date_from=date_from, date_to=date_to, ids=tuple(parsed_ids))
+    return NocfoStatusRequest(
+        date_from=date_from,
+        date_to=date_to,
+        ids=tuple(parsed_ids),
+        offset=offset,
+        limit=limit,
+    )
 
 
 def _missing_env_names() -> List[str]:
@@ -243,8 +291,30 @@ def _extract_live_fields(
     return entry
 
 
-def _empty_summary() -> Dict[str, Any]:
-    return {"total": 0, "found": 0, "deleted": 0, "errors": 0, "byStatus": {}}
+def _pagination_fields(total_matched: int, offset: int, limit: int, page_count: int) -> Dict[str, Any]:
+    remaining = max(0, total_matched - (offset + page_count))
+    has_more = remaining > 0
+    return {
+        "totalMatched": total_matched,
+        "offset": offset,
+        "limit": limit,
+        "remaining": remaining,
+        "hasMore": has_more,
+        "nextOffset": (offset + page_count) if has_more else None,
+    }
+
+
+def _empty_summary(*, total_matched: int = 0, remaining: int = 0, truncated: bool = False) -> Dict[str, Any]:
+    return {
+        "total": 0,
+        "totalMatched": total_matched,
+        "remaining": remaining,
+        "truncated": truncated,
+        "found": 0,
+        "deleted": 0,
+        "errors": 0,
+        "byStatus": {},
+    }
 
 
 def _http_error_summary(exc: NocfoHttpError) -> str:
@@ -254,12 +324,93 @@ def _http_error_summary(exc: NocfoHttpError) -> str:
     return f"HTTP {exc.status}"
 
 
+def _supports_timeout_kwarg(fn: Callable[..., Any]) -> bool:
+    """Return True if ``fn`` (or a mock's callable ``side_effect``) accepts ``timeout``."""
+    target = getattr(fn, "side_effect", None)
+    check = target if callable(target) else fn
+    try:
+        sig = inspect.signature(check)
+    except (TypeError, ValueError):
+        return False
+    if "timeout" in sig.parameters:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
+def _fetch_batch_bounded(
+    page_ids: List[int],
+    creds: NocfoCredentials,
+    fetcher: Callable[..., Dict[str, Any]],
+    *,
+    max_workers: int,
+    total_timeout_seconds: float,
+    per_request_timeout_seconds: float,
+) -> List[Tuple[str, Any]]:
+    """Fetch invoices with bounded concurrency and an overall wall-clock deadline."""
+    effective_workers = max(1, min(int(max_workers), len(page_ids)))
+    per_req_cap = max(0.05, float(per_request_timeout_seconds))
+    deadline = time.monotonic() + max(0.0, float(total_timeout_seconds))
+    pass_timeout = _supports_timeout_kwarg(fetcher)
+
+    def _fetch_one(inv_id: int) -> Tuple[str, Any]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return ("deadline", None)
+        req_timeout = min(per_req_cap, remaining)
+        try:
+            invoice = (
+                fetcher(creds, inv_id, timeout=req_timeout)
+                if pass_timeout
+                else fetcher(creds, inv_id)
+            )
+            if not isinstance(invoice, dict):
+                raise RuntimeError("NoCFO returned an unexpected invoice response")
+            return ("ok", invoice)
+        except NocfoHttpError as exc:
+            return ("http_error", exc)
+        except TimeoutError as exc:
+            return ("timeout_exc", exc)
+        except Exception as exc:  # noqa: BLE001 - isolate per-draft failure
+            return ("error", exc)
+
+    outcomes: List[Optional[Tuple[str, Any]]] = [None] * len(page_ids)
+    # Do not use ``with ThreadPoolExecutor``: its __exit__ waits for slow threads
+    # even after the wall-clock deadline has elapsed.
+    pool = ThreadPoolExecutor(max_workers=effective_workers)
+    try:
+        future_to_idx: Dict[Future[Tuple[str, Any]], int] = {
+            pool.submit(_fetch_one, inv_id): idx for idx, inv_id in enumerate(page_ids)
+        }
+        pending = set(future_to_idx)
+        while pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+            for fut in done:
+                idx = future_to_idx[fut]
+                try:
+                    outcomes[idx] = fut.result()
+                except Exception as exc:  # noqa: BLE001
+                    outcomes[idx] = ("error", exc)
+        for fut in pending:
+            fut.cancel()
+            outcomes[future_to_idx[fut]] = ("deadline", None)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    return [outcome if outcome is not None else ("deadline", None) for outcome in outcomes]
+
+
 def run_nocfo_invoice_status(
     req: NocfoStatusRequest,
     projects_config: Path,
     data_dir: Optional[Path] = None,
     *,
-    get_invoice_fn: Optional[Callable[[NocfoCredentials, int | str], Dict[str, Any]]] = None,
+    get_invoice_fn: Optional[Callable[..., Dict[str, Any]]] = None,
+    max_workers: int = DEFAULT_STATUS_MAX_WORKERS,
+    total_timeout_seconds: float = DEFAULT_STATUS_DEADLINE_SECONDS,
+    per_request_timeout_seconds: float = DEFAULT_PER_REQUEST_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Fetch live NoCFO status for known/requested drafts (strictly read-only)."""
     checked_at = _utc_now_iso()
@@ -273,6 +424,7 @@ def run_nocfo_invoice_status(
                 "nocfoConfigured": False,
                 "missingEnv": missing_env,
                 "checkedAt": checked_at,
+                **_pagination_fields(0, req.offset, req.limit, 0),
                 "drafts": [],
                 "summary": _empty_summary(),
             },
@@ -299,6 +451,7 @@ def run_nocfo_invoice_status(
                 "nocfoConfigured": True,
                 "missingEnv": [],
                 "checkedAt": checked_at,
+                **_pagination_fields(0, req.offset, req.limit, 0),
                 "drafts": [],
                 "summary": _empty_summary(),
             },
@@ -307,22 +460,29 @@ def run_nocfo_invoice_status(
 
     op_by_id: Dict[int, NocfoOpRow] = {int(op.invoice_id): op for op in all_created}
 
-    target_ids: List[int] = []
+    all_target_ids: List[int] = []
     seen: set[int] = set()
     for inv_id in req.ids:
         if inv_id not in seen:
             seen.add(inv_id)
-            target_ids.append(inv_id)
+            all_target_ids.append(inv_id)
     if not req.ids or req.date_from is not None:
         for op in period_created:
-            if len(target_ids) >= MAX_STATUS_IDS:
-                break
             inv_id = int(op.invoice_id)
             if inv_id not in seen:
                 seen.add(inv_id)
-                target_ids.append(inv_id)
+                all_target_ids.append(inv_id)
 
-    if not target_ids:
+    total_matched = len(all_target_ids)
+    page_ids = all_target_ids[req.offset : req.offset + req.limit]
+    page_meta = _pagination_fields(total_matched, req.offset, req.limit, len(page_ids))
+
+    if not page_ids:
+        msg = (
+            f"No drafts at offset {req.offset} ({total_matched} total matched)."
+            if total_matched > 0
+            else "No NoCFO drafts recorded for this period."
+        )
         return {
             "ok": True,
             "data": {
@@ -330,27 +490,51 @@ def run_nocfo_invoice_status(
                 "nocfoConfigured": True,
                 "missingEnv": [],
                 "checkedAt": checked_at,
+                **page_meta,
                 "drafts": [],
-                "summary": _empty_summary(),
+                "summary": _empty_summary(
+                    total_matched=total_matched,
+                    remaining=page_meta["remaining"],
+                    truncated=page_meta["hasMore"],
+                ),
             },
-            "output": "No NoCFO drafts recorded for this period.",
+            "output": msg,
         }
 
     fetcher = get_invoice_fn or get_draft_invoice
     fallback_customers = _customer_names_by_contact(projects_config)
+    outcomes = _fetch_batch_bounded(
+        page_ids,
+        creds,
+        fetcher,
+        max_workers=max_workers,
+        total_timeout_seconds=total_timeout_seconds,
+        per_request_timeout_seconds=per_request_timeout_seconds,
+    )
 
     results: List[Dict[str, Any]] = []
     lines: List[str] = []
     found = deleted = errors = 0
     by_status: Dict[str, int] = {}
 
-    for inv_id in target_ids:
+    for inv_id, (kind, payload) in zip(page_ids, outcomes):
         entry = _base_entry(inv_id, op_by_id.get(inv_id), fallback_customers)
-        try:
-            invoice = fetcher(creds, inv_id)
-            if not isinstance(invoice, dict):
-                raise RuntimeError("NoCFO returned an unexpected invoice response")
-        except NocfoHttpError as exc:
+        if kind == "ok":
+            _extract_live_fields(payload, entry, fallback_customers)
+            found += 1
+            status_label = entry.get("invoiceStatus") or "UNKNOWN"
+            by_status[status_label] = by_status.get(status_label, 0) + 1
+            num_part = f" (#{entry['invoiceNumber']})" if entry.get("invoiceNumber") is not None else ""
+            att_count = entry["attachmentCount"]
+            att_word = "attachment" if att_count == 1 else "attachments"
+            msg = f"Invoice #{inv_id}{num_part}: {status_label} ({att_count} {att_word})."
+            entry["message"] = msg
+            lines.append(msg)
+            results.append(entry)
+            continue
+
+        if kind == "http_error":
+            exc: NocfoHttpError = payload
             if exc.status == 404:
                 deleted += 1
                 msg = f"Draft #{inv_id} was not found in NoCFO (HTTP 404 — likely deleted)."
@@ -381,34 +565,35 @@ def run_nocfo_invoice_status(
                 lines.append(msg)
             results.append(entry)
             continue
-        except Exception as exc:  # noqa: BLE001 - isolate per-draft failure
-            errors += 1
-            err_ctx = redact_credentials(f"request failed ({type(exc).__name__})", creds)
-            msg = redact_credentials(f"Could not read draft #{inv_id} from NoCFO ({err_ctx}).", creds)
-            entry.update({
-                "state": "error",
-                "invoiceStatus": None,
-                "invoiceNumber": None,
-                "attachmentIds": [],
-                "attachmentCount": 0,
-                "error": err_ctx,
-                "message": msg,
-            })
-            lines.append(msg)
-            results.append(entry)
-            continue
 
-        _extract_live_fields(invoice, entry, fallback_customers)
-        found += 1
-        status_label = entry.get("invoiceStatus") or "UNKNOWN"
-        by_status[status_label] = by_status.get(status_label, 0) + 1
-        num_part = f" (#{entry['invoiceNumber']})" if entry.get("invoiceNumber") is not None else ""
-        att_count = entry["attachmentCount"]
-        att_word = "attachment" if att_count == 1 else "attachments"
-        msg = f"Invoice #{inv_id}{num_part}: {status_label} ({att_count} {att_word})."
-        entry["message"] = msg
+        errors += 1
+        if kind == "deadline":
+            err_ctx = "request timed out (status deadline exceeded)"
+            msg = f"Could not read draft #{inv_id} from NoCFO ({err_ctx})."
+        elif kind == "timeout_exc":
+            err_ctx = "request timed out (TimeoutError)"
+            msg = f"Could not read draft #{inv_id} from NoCFO ({err_ctx})."
+        else:
+            err_ctx = redact_credentials(f"request failed ({type(payload).__name__})", creds)
+            msg = redact_credentials(f"Could not read draft #{inv_id} from NoCFO ({err_ctx}).", creds)
+
+        entry.update({
+            "state": "error",
+            "invoiceStatus": None,
+            "invoiceNumber": None,
+            "attachmentIds": [],
+            "attachmentCount": 0,
+            "error": err_ctx,
+            "message": msg,
+        })
         lines.append(msg)
         results.append(entry)
+
+    if page_meta["hasMore"]:
+        lines.append(
+            f"Showing {len(results)} of {total_matched} matched drafts "
+            f"(offset={req.offset}, remaining={page_meta['remaining']}, nextOffset={page_meta['nextOffset']})."
+        )
 
     total = len(results)
     if errors == 0:
@@ -425,9 +610,13 @@ def run_nocfo_invoice_status(
             "nocfoConfigured": True,
             "missingEnv": [],
             "checkedAt": checked_at,
+            **page_meta,
             "drafts": results,
             "summary": {
                 "total": total,
+                "totalMatched": total_matched,
+                "remaining": page_meta["remaining"],
+                "truncated": page_meta["hasMore"],
                 "found": found,
                 "deleted": deleted,
                 "errors": errors,

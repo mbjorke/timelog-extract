@@ -41,6 +41,7 @@ from core.nocfo_invoice import (
     build_drafts,
     build_mapping,
     missing_receiver_fields,
+    oplog_lock,
     payload_hash,
     record_op,
 )
@@ -173,22 +174,7 @@ def nocfo_invoice(
         if not typer.confirm("Create this invoice as a DRAFT in NoCFO?", default=False):
             skipped += 1
             continue
-        # Re-read after the (possibly long) prompt: another run may have created
-        # this draft meanwhile. Single-user CLI, so a re-check right before the
-        # POST is the guard; no cross-process lock.
-        prior = _blocking_or_exit(creds.business).get(draft.marker)
-        if prior and not force_new:
-            typer.echo(_skip_reason(prior))
-            skipped += 1
-            continue
-
         body_hash = payload_hash(body)
-        # Retrying an unfinished attempt with the same body reuses its key, so
-        # NoCFO replays the first draft (within 24 h) instead of creating another.
-        if prior and prior.status == "pending" and prior.payload_hash == body_hash and prior.idempotency_key:
-            key = prior.idempotency_key
-        else:
-            key = str(uuid.uuid4())
 
         def op(status: str, invoice_id: str = "") -> NocfoOpRow:
             return NocfoOpRow(
@@ -197,8 +183,22 @@ def nocfo_invoice(
                 total_hours=draft.total_hours, payload_hash=body_hash, idempotency_key=key,
             )
 
+        # Re-read and claim under a cross-process lock shared with `gittan serve`:
+        # another run (CLI or bridge) may have started or created this draft meanwhile.
         try:
-            record_op(op("pending"))  # durable before the POST, so a lost response still blocks a repeat
+            with oplog_lock():
+                prior = _blocking_or_exit(creds.business).get(draft.marker)
+                if prior and not force_new:
+                    typer.echo(_skip_reason(prior))
+                    skipped += 1
+                    continue
+                # Retrying an unfinished attempt with the same body reuses its key, so
+                # NoCFO replays the first draft (within 24 h) instead of creating another.
+                if prior and prior.status == "pending" and prior.payload_hash == body_hash and prior.idempotency_key:
+                    key = prior.idempotency_key
+                else:
+                    key = str(uuid.uuid4())
+                record_op(op("pending"))  # durable before the POST, so a lost response still blocks a repeat
         except OSError as exc:
             raise typer.BadParameter(f"Could not write the local NoCFO op-log ({exc}); nothing was sent.")
         try:
@@ -206,7 +206,14 @@ def nocfo_invoice(
         except NocfoHttpError as exc:
             failed += 1
             if exc.definitely_not_created:
-                record_op(op("rejected"))
+                try:
+                    with oplog_lock():
+                        record_op(op("rejected"))
+                except OSError as op_exc:
+                    typer.echo(
+                        f"Warning: could not record rejection in the local op-log ({op_exc}); "
+                        "the attempt stays marked pending until resolved."
+                    )
                 typer.echo(_rejection_message(exc))
             else:
                 typer.echo(f"Failed with an unknown outcome: {exc}. A draft may exist in NoCFO; "
@@ -221,7 +228,8 @@ def nocfo_invoice(
         created += 1
         typer.echo(f"Created NoCFO draft invoice id={invoice_id} (status {response.get('status', 'DRAFT')}).")
         try:
-            record_op(op("created", invoice_id))
+            with oplog_lock():
+                record_op(op("created", invoice_id))
         except OSError as exc:
             typer.echo(f"Warning: could not record draft {invoice_id} in the local op-log ({exc}); "
                        "it stays marked pending, so this period is still protected from a repeat.")

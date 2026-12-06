@@ -6,6 +6,9 @@ This bridge listens on 127.0.0.1 only and answers the same ``/__gittan/*``
 requests the web view's dev server used to answer, by running the same
 prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``).
 ``/__gittan/report`` returns ``gittan report`` as JSON for the week view.
+``/__gittan/reported`` reads and persists confirmed hours in the same store as
+``gittan reported review``. ``/__gittan/nocfo-invoice`` previews and creates
+NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
 ``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``).
 
@@ -30,6 +33,8 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
+from core.bridge_nocfo import parse_nocfo_request, run_nocfo_invoice
+from core.bridge_reported import BadRequest, reported_set, reported_show
 from core.config import load_projects_config_payload
 from core.customer_files import load_customers
 
@@ -39,10 +44,6 @@ MAX_ITEMS = 50
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
-
-
-class BadRequest(ValueError):
-    """The request body is not one this bridge accepts."""
 
 
 # --- request parsing: the same contracts as briox-buddy's dev bridges ---------
@@ -375,6 +376,34 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             return 200, summarize(body, config.data_dir)
         except SummarizeError as exc:
             return 400, {"ok": False, "error": str(exc)}
+    if route == "reported":
+        action = body.get("action")
+        if action == "show":
+            try:
+                return 200, reported_show(body, config.data_dir)
+            except BadRequest as exc:
+                return 400, {"error": str(exc)}
+        if action == "set":
+            try:
+                with config.lock:
+                    payload, changed = reported_set(body, config.data_dir)
+            except BadRequest as exc:
+                return 400, {"error": str(exc)}
+            except OSError as exc:
+                return 200, {"ok": False, "data": None, "output": f"Could not save reported time: {exc}"}
+            if changed:
+                clear_report_cache()
+            return 200, payload
+        return 400, {"error": "action must be show or set"}
+    if route == "nocfo-invoice":
+        try:
+            req = parse_nocfo_request(body)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
+        if req.dry_run:
+            return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
+        with config.lock:
+            return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:
         return 404, {"error": "unknown route"}

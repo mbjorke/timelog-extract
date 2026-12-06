@@ -23,6 +23,8 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 | `/__gittan/report` | `{}` or `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` | `gittan report` as JSON (last 90 days when the dates are omitted). The week view uses this when no export file is present. |
 | `/__gittan/projects` | `{"action": "show"}` / `{"action": "set", ...}` | `gittan projects-show` / `projects-set` |
 | `/__gittan/customers` | `{"action": "show"}` / `{"action": "set", ...}` | `gittan customers-show` / `customers-set` |
+| `/__gittan/reported` | `{"action": "show", "from"?, "to"?}` / `{"action": "set", "items": [...], "dryRun"?}` | read/write confirmed hours in `~/.gittan/reported/YYYY-MM.jsonl` (same store as `gittan reported review`) |
+| `/__gittan/nocfo-invoice` | `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "dryRun": true/false, "checkReceiver"?: true}` | preview or create NoCFO sales-invoice **DRAFT**s from confirmed hours (never accepts or sends; credentials come only from `NOCFO_API_TOKEN` + `NOCFO_BUSINESS` in the `gittan serve` environment) |
 | `/__gittan/summarize` | `{"range": "...", "rows": [...], "language": "sv"}` | your AI command, see below |
 
 ## Week summary with your own AI

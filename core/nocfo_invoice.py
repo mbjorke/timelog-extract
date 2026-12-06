@@ -22,12 +22,21 @@ import hashlib
 import json
 import logging
 import os
+import threading
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
 
 _LOGGER = logging.getLogger(__name__)
+_OPLOG_THREAD_LOCKS: Dict[str, threading.Lock] = {}
+_OPLOG_THREAD_LOCKS_GUARD = threading.Lock()
 
 OPLOG_FILENAME = "nocfo_oplog.jsonl"
 UNCATEGORIZED = "Uncategorized"
@@ -194,6 +203,41 @@ def oplog_path(home: Optional[Path] = None) -> Path:
     return gittan_data_dir(home) / OPLOG_FILENAME
 
 
+def _resolve_oplog_path(home: Optional[Path] = None, data_dir: Optional[Path] = None) -> Path:
+    if data_dir is not None:
+        return Path(data_dir) / OPLOG_FILENAME
+    return oplog_path(home)
+
+
+def placeholder_products(drafts: Iterable[DraftInvoice]) -> Dict[int, Dict[str, Any]]:
+    """Offline stand-ins for the product fields a real run reads from NoCFO."""
+    ids = {pid for d in drafts for pid in d.product_ids}
+    return {
+        pid: {key: f"<from NoCFO product {pid}>" for key in (*PRODUCT_ROW_FIELDS, "vat_exclusive_amount")}
+        for pid in ids
+    }
+
+
+def missing_receiver_message(contact_id: int, fields: List[str]) -> str:
+    listed = ", ".join(fields)
+    return (
+        f"Not created: NoCFO contact {contact_id} is missing {listed}. "
+        "Fix them on the contact in NoCFO, then run this again. Nothing was sent."
+    )
+
+
+def skip_reason(prior: "NocfoOpRow") -> str:
+    if prior.status == "pending":
+        return (
+            f"Skipped: an earlier attempt on {prior.created_at} did not finish, so a draft may "
+            "exist in NoCFO. Check NoCFO, then use --force-new if there is none."
+        )
+    return (
+        f"Skipped: draft {prior.invoice_id} already created for this contact and period "
+        f"on {prior.created_at}. Use --force-new to create another."
+    )
+
+
 def payload_hash(payload: Dict[str, Any]) -> str:
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
@@ -220,8 +264,8 @@ class NocfoOpRow:
             self.created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def load_ops(home: Optional[Path] = None) -> List[NocfoOpRow]:
-    path = oplog_path(home)
+def load_ops(home: Optional[Path] = None, *, data_dir: Optional[Path] = None) -> List[NocfoOpRow]:
+    path = _resolve_oplog_path(home, data_dir)
     if not path.is_file():
         return []
     rows: List[NocfoOpRow] = []
@@ -246,7 +290,12 @@ def load_ops(home: Optional[Path] = None) -> List[NocfoOpRow]:
 OP_STATUSES = {"pending", "created", "rejected"}
 
 
-def blocking_markers(business: str, home: Optional[Path] = None) -> Dict[str, NocfoOpRow]:
+def blocking_markers(
+    business: str,
+    home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
+) -> Dict[str, NocfoOpRow]:
     """Op per marker that blocks a new POST.
 
     Every ``pending`` row is one POST attempt. A ``created`` row settles every
@@ -259,7 +308,7 @@ def blocking_markers(business: str, home: Optional[Path] = None) -> Dict[str, No
     """
     last_created: Dict[str, NocfoOpRow] = {}
     unsettled: Dict[str, List[NocfoOpRow]] = {}
-    for row in load_ops(home):
+    for row in load_ops(home, data_dir=data_dir):
         if row.business != business:
             continue
         open_attempts = unsettled.setdefault(row.marker, [])
@@ -288,9 +337,41 @@ def blocking_markers(business: str, home: Optional[Path] = None) -> Dict[str, No
     return blocking
 
 
-def record_op(row: NocfoOpRow, home: Optional[Path] = None) -> Path:
+def _thread_lock_for(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _OPLOG_THREAD_LOCKS_GUARD:
+        lock = _OPLOG_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _OPLOG_THREAD_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def oplog_lock(home: Optional[Path] = None, *, data_dir: Optional[Path] = None) -> Iterator[None]:
+    """Cross-process and cross-thread lock guarding op-log check-and-claim."""
+    lock_path = _resolve_oplog_path(home, data_dir).with_suffix(".lock")
+    tlock = _thread_lock_for(lock_path)
+    with tlock:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def record_op(
+    row: NocfoOpRow,
+    home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
+) -> Path:
     """Append one op row and flush it to disk before returning."""
-    path = oplog_path(home)
+    path = _resolve_oplog_path(home, data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(asdict(row), sort_keys=True) + "\n")

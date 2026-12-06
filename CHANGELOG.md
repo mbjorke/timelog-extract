@@ -7,6 +7,16 @@
   business id when the contact is a company). A 412 prints those field names
   instead of the raw response. `--dry-run` stays offline and says the receiver
   is not checked.
+- Feat: `gittan projects-show --json` and `gittan projects-set PROJECT` read and edit
+  one project's rules without prompts (customer, `--add-term`/`--remove-term`,
+  `--nocfo-contact-id`/`--nocfo-product-id`, `none` clears). Only the named fields
+  change, other keys stay as they were, a backup is written before each save, and
+  `--dry-run` writes nothing. For apps such as the Gittan web view's edit dialog.
+- Feat (GH-470): cloud sessions capture themselves. A Claude Code Stop/SessionEnd
+  hook (`scripts/hooks/claude_cloud_capture.sh`) runs `gittan capture` in a cloud
+  container and pushes the evidence to the private data repo before the container
+  is reclaimed. Opt-in (cloud session + `GITTAN_HOME` data repo + `shadow_log`), one
+  device label per session, and it never fails the session.
 - Feat: `gittan nocfo-invoice` creates NoCFO sales-invoice **drafts** from approved
   (confirmed/edited) reported time. Hours go in `product_count`; name, unit, price
   and VAT come from the NoCFO product. Dry-run is offline; a real run shows the

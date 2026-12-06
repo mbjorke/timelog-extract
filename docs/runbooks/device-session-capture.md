@@ -43,6 +43,73 @@ month file and reintroduces merge breakage. The default is the host name, which
 for a container is a random string — naming it yourself makes the ledger readable
 later.
 
+## Automatic capture in cloud sessions
+
+A cloud session's container is reclaimed when the session ends, and nobody
+remembers to run `gittan capture --export` from a phone. The hook script
+`scripts/hooks/claude_cloud_capture.sh` does it for you: after each turn it
+captures the session and pushes it to your private data repo, where your main
+device picks it up with a normal `git pull` (evidence is filed per device, so
+there is nothing to merge).
+
+It does nothing unless all of these hold, so it is safe to install broadly:
+
+- the session is a Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`);
+- `GITTAN_HOME` points at a git clone of your private data repo;
+- `"shadow_log": "on"` in that repo's config (capture runs with `--if-enabled`).
+
+Set it up once in the cloud environment:
+
+1. Make the private data repo reachable from the environment, so the session can
+   clone and push it.
+2. In the environment's setup script, install Gittan, clone the data repo, and
+   register the hook:
+
+   ```bash
+   pip install timelog-extract
+   git clone https://github.com/<you>/<private-data-repo> ~/.gittan
+   curl -fsSL https://raw.githubusercontent.com/mbjorke/timelog-extract/main/scripts/hooks/claude_cloud_capture.sh \
+     -o ~/claude_cloud_capture.sh
+   # Merge the two hooks into any existing settings instead of replacing them.
+   python3 - <<'PY'
+   import json, pathlib
+   p = pathlib.Path.home() / ".claude" / "settings.json"
+   p.parent.mkdir(parents=True, exist_ok=True)
+   s = json.loads(p.read_text()) if p.exists() else {}
+   cmd = "GITTAN_HOME=~/.gittan bash ~/claude_cloud_capture.sh"
+   for event in ("Stop", "SessionEnd"):
+       groups = s.setdefault("hooks", {}).setdefault(event, [])
+       mine = [h for g in groups for h in g.get("hooks", []) if h.get("command") == cmd]
+       if not mine:
+           mine = [{"type": "command", "command": cmd}]
+           groups.append({"hooks": mine})
+       if event == "SessionEnd":
+           # SessionEnd hooks get 1.5 s by default. Give this hook 120 s; Stop
+           # keeps its own (longer) default untouched.
+           for hook in mine:
+               hook["timeout"] = max(int(hook.get("timeout", 0)), 120)
+   # Hook timeouts raise the shared SessionEnd budget only up to 60 s; the rest
+   # comes from this variable. Raise it to 120 s, never lower a longer one.
+   env = s.setdefault("env", {})
+   budget = env.get("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS", "0")
+   env["CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS"] = str(max(int(budget) if str(budget).isdigit() else 0, 120000))
+   p.write_text(json.dumps(s, indent=2))
+   PY
+   ```
+
+Every container shares one host name, so the device label is
+`claude-cloud-<session id>` (from the hook payload) unless you set `GITTAN_DEVICE`.
+Only the `evidence/` folder is committed; a commit that failed to push is
+retried on the next run. A `Stop` run is
+skipped if the last one was under 5 minutes ago (`GITTAN_CLOUD_CAPTURE_MIN_SECONDS`);
+`SessionEnd` always runs. Its time budget is short by default, so the snippet sets
+a 120 s hook timeout and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=120000` (raising,
+never lowering, values already there); check
+once in a real cloud session that the final push completes.
+With `shadow_log` off the hook publishes nothing, not even commits an earlier run
+could not push. The hook never fails the session: a missing binary, a
+failed capture or a failed push is printed to stderr and the turn goes on.
+
 ## On your main device
 
 ```bash

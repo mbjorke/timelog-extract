@@ -8,7 +8,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 30 |
+| Commands | 32 |
 | Command groups | 2 |
 | Collectors | 22 |
 | Per-project config fields | 18 |
@@ -31,6 +31,8 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | — | `projects-anchor` | Add rules from an anchor plan (stable signals: hosts, repos, dirs by default). | (no spec) |
 | — | `projects-audit` | Count match_terms / tracked_urls hits over deduped collector events (read-only). | (no spec) |
 | — | `projects-lint` | Lint project config for overlapping terms and high-risk generic terms. | (no spec) |
+| — | `projects-set` | Edit one project's rules without prompts. Only the fields you pass change. | (no spec) |
+| — | `projects-show` | List project rules: customer, match terms and NoCFO mapping. | (no spec) |
 | — | `projects-trim` | Remove match_terms / tracked_urls entries using an explicit JSON payload. | (no spec) |
 | — | `report` | Build detailed local evidence reports for a selected timeframe. | (no spec) |
 | — | `review` | Map URL hosts to projects (default). Use --gaps for report-gap attribution, --uncategorized for legacy log-cluster cleanup. | (no spec) |

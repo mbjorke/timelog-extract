@@ -15,6 +15,33 @@ Use it as a planning *role*: the main question is "what should be built first,
 and why?" The output is ordered backlog items, Gherkin where useful, acceptance
 criteria, risks, and non-goals.
 
+## Current direction (set by Marcus, December 2026)
+
+Read this before ordering anything. It overrides older ordering in backlog
+task-prompts where the two conflict.
+
+- **North star for ordering:** the hours → approved basis → invoice path.
+  Work that makes that path demoable and real (worklog capture, the approved
+  basis, the NoCFO draft-invoice handoff, the `gittan mcp` surface) goes
+  ahead of everything else. The web demo lives in `briox-buddy`.
+- **Paying users before breadth.** Prefer items that help a few real users pay
+  for Gittan over new sources, collectors or polish.
+- **Never promise an integration the code does not have.** Concept screens are
+  labelled as concepts until the integration exists.
+- **One small feature per weekday.** Slice `now` items so each fits one PR
+  that an agent can build in a day and CodeRabbit (the "rabbits", see
+  [`rabbit-loop.md`](rabbit-loop.md)) can review. If an item can't ship in one
+  PR, split it before marking it `now`. Merging follows the ship gate in
+  [`rabbit-loop.md`](rabbit-loop.md): `SAFE` may auto-merge once converged,
+  `NEEDS_HUMAN` waits for Marcus.
+- **The test bot carries the testing.** Marcus tests by hand at most 1 hour a
+  week. Every `now` item must name the automated test that proves it (unit
+  tests here, Playwright E2E in `briox-buddy`) in its *validation* line, and
+  must reuse the existing mock data modes, fixtures, personas and scenarios
+  instead of inventing new ones. An item with no automated check is not `now`.
+- **Time budget:** about 7 hours a week of Marcus's time in total, so every item
+  states what (if anything) it needs from him.
+
 ## When to use
 
 Run this skill — usually **before** implementation — when the request involves
@@ -46,7 +73,7 @@ required*) governs the deliverable below.
 
 ## Workflow
 
-1. Read the relevant product hierarchy docs.
+1. Read *Current direction* above, then the relevant product hierarchy docs.
 2. Identify the user problem, trust/privacy constraints, and current repo policy.
 3. Split work into small backlog items.
 4. Mark each item `now`, `next`, `later`, or `do not build yet`.
@@ -188,6 +215,8 @@ existing behavior contract.
 
 ## Validation checklist
 
+- [ ] Ordering follows *Current direction* (hours → approved basis → invoice first).
+- [ ] Each `now` item fits one daily PR and names its automated test (reusing existing mock data).
 - [ ] Every item has a priority (`now` / `next` / `later` / `do not build yet`).
 - [ ] `now` items have acceptance criteria and a validation note.
 - [ ] User-visible or trust-sensitive items include a Gherkin scenario.

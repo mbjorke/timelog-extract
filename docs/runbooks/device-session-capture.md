@@ -43,6 +43,48 @@ month file and reintroduces merge breakage. The default is the host name, which
 for a container is a random string — naming it yourself makes the ledger readable
 later.
 
+## Automatic capture in cloud sessions
+
+A cloud session's container is reclaimed when the session ends, and nobody
+remembers to run `gittan capture --export` from a phone. The hook script
+`scripts/hooks/claude_cloud_capture.sh` does it for you: after each turn it
+captures the session and pushes it to your private data repo, where your main
+device picks it up with a normal `git pull` (evidence is filed per device, so
+there is nothing to merge).
+
+It does nothing unless all of these hold, so it is safe to install broadly:
+
+- the session is a Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`);
+- `GITTAN_HOME` points at a git clone of your private data repo;
+- `"shadow_log": "on"` in that repo's config (capture runs with `--if-enabled`).
+
+Set it up once in the cloud environment:
+
+1. Make the private data repo reachable from the environment, so the session can
+   clone and push it.
+2. In the environment's setup script, install Gittan, clone the data repo, and
+   register the hook:
+
+   ```bash
+   pip install timelog-extract
+   git clone https://github.com/<you>/<private-data-repo> ~/.gittan
+   curl -fsSL https://raw.githubusercontent.com/mbjorke/timelog-extract/main/scripts/hooks/claude_cloud_capture.sh \
+     -o ~/claude_cloud_capture.sh
+   mkdir -p ~/.claude
+   cat > ~/.claude/settings.json <<'JSON'
+   {"hooks": {
+     "Stop":       [{"hooks": [{"type": "command", "command": "GITTAN_HOME=~/.gittan bash ~/claude_cloud_capture.sh"}]}],
+     "SessionEnd": [{"hooks": [{"type": "command", "command": "GITTAN_HOME=~/.gittan bash ~/claude_cloud_capture.sh"}]}]
+   }}
+   JSON
+   ```
+
+Every container shares one host name, so the device label is
+`claude-cloud-<session id>` unless you set `GITTAN_DEVICE`. A `Stop` run is
+skipped if the last one was under 5 minutes ago (`GITTAN_CLOUD_CAPTURE_MIN_SECONDS`);
+`SessionEnd` always runs. The hook never fails the session: a missing binary, a
+failed capture or a failed push is printed to stderr and the turn goes on.
+
 ## On your main device
 
 ```bash

@@ -138,7 +138,7 @@ not touch it.
 - spec_status: approved
 - implementation_status: built
 - created_at: 2026-07-25
-- last_updated_at: 2026-07-26
+- last_updated_at: 2026-12-06
 - implementation.pr: https://github.com/mbjorke/timelog-extract/pull/469
 - implementation.branch: task/session-capture-and-intent
 - implementation.commits: []
@@ -165,3 +165,7 @@ not touch it.
   - 2026-07-26: PO pass — story_id was wrongly `GH-464` (collided with an
     unrelated closed issue). Correct tracker is #470; PR #469. Board Status
     → Needs manual testing until the maintainer walkthrough lands.
+  - 2026-12-06: Automatic capture in cloud sessions — Claude Code Stop/SessionEnd
+    hook `scripts/hooks/claude_cloud_capture.sh` captures with a per-session
+    device label and pushes to the private data repo; opt-in, never fails the
+    session. Tests: `tests/test_claude_cloud_capture_hook.py`.

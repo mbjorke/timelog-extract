@@ -27,6 +27,12 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 | `/__gittan/nocfo-invoice` | `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "dryRun": true/false, "checkReceiver"?: true, "attachTimesheet"?: true}` | preview or create NoCFO sales-invoice **DRAFT**s from confirmed hours and attach a generated timesheet PDF (never accepts or sends; credentials come only from the `gittan serve` environment and local `nocfo auth configure` store `~/.config/nocfo-cli/config.json` — `NOCFO_API_TOKEN` and `NOCFO_BASE_URL` each fall back independently to `api_token` and optional HTTPS `base_url` in `~/.config/nocfo-cli/config.json` when unset, so a stored `base_url` may still apply when `NOCFO_BASE_URL` is unset even if `NOCFO_API_TOKEN` is set in the environment, while `NOCFO_BUSINESS` remains required) |
 | `/__gittan/summarize` | `{"range": "...", "rows": [...], "language": "sv"}` | your AI command, see below |
 
+## Read-only status routes (GET)
+
+| Route | Query parameters | Runs |
+| --- | --- | --- |
+| `/__gittan/nocfo-invoice/status` | optional `from=YYYY-MM-DD&to=YYYY-MM-DD` (together), `ids=101,102` (positive integer invoice IDs, max 50), `offset=0` (non-negative integer), `limit=50` (`1..50`) | strictly read-only live status lookup via `GET /v1/invoicing/{business}/invoice/{id}/` for drafts recorded in the local NoCFO op-log (and/or requested `ids`). Pages up to `limit` drafts per call with `totalMatched`, `offset`, `limit`, `remaining`, `hasMore`, and `nextOffset` metadata (`summary.totalMatched` / `summary.truncated`), runs lookups with bounded concurrency and an overall wall-clock budget, and returns per-draft `state` (`ok`, `deleted` on HTTP 404, or `error`), live `invoiceStatus` (`DRAFT`, `ACCEPTED`, `PAID`, `CREDIT_LOSS`), `invoiceNumber`, `attachmentCount`, `totalAmount`, `updatedAt`, and `checkedAt`. Never mutates invoices or leaks `NOCFO_API_TOKEN` / `NOCFO_BUSINESS`. |
+
 ## Week summary with your own AI
 
 Nothing is configured by default. Pick one:

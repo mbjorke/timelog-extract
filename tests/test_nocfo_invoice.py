@@ -473,6 +473,17 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(out["attachments"], [10])
         req.assert_called_once_with(creds, "GET", "/v1/invoicing/demo-oy/invoice/55/")
 
+    def test_get_draft_invoice_forwards_custom_timeout_and_rejects_expired_budget(self):
+        creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
+        with patch.object(nocfo_client, "_request", return_value={"id": 55, "status": "DRAFT"}) as req:
+            nocfo_client.get_draft_invoice(creds, 55, timeout=3.5)
+        req.assert_called_once_with(creds, "GET", "/v1/invoicing/demo-oy/invoice/55/", timeout=3.5)
+
+        with patch.object(nocfo_client, "build_https_opener") as build_opener:
+            with self.assertRaises(TimeoutError):
+                nocfo_client.get_draft_invoice(creds, 55, timeout=0)
+        build_opener.assert_not_called()
+
     def test_attach_files_to_draft_invoice_patches_only_attachments(self):
         creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
         with patch.object(nocfo_client, "_request", return_value={"id": 55, "attachments": [10, 42]}) as req:
@@ -1079,6 +1090,36 @@ class ProfileNormalizationTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             normalize_profile({"name": "Kettu", "nocfo_contact_id": True})
+
+
+class OplogQueryTests(unittest.TestCase):
+    def test_parse_marker_and_created_draft_ops_filter_overlap_and_dedupe(self):
+        self.assertEqual(
+            ni.parse_marker("gittan:101:2026-11-23:2026-11-29"),
+            (101, "2026-11-23", "2026-11-29"),
+        )
+        self.assertIsNone(ni.parse_marker("gittan:101:2026-02-30:2026-03-01"))
+        self.assertIsNone(ni.parse_marker("other:101:2026-11-23:2026-11-29"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            rows = [
+                ni.NocfoOpRow("gittan:101:2026-11-16:2026-11-22", "demo-oy", "800", 101, "created", 2.0, "h0"),
+                ni.NocfoOpRow("gittan:101:2026-11-23:2026-11-29", "demo-oy", "", 101, "pending", 3.5, "h1"),
+                ni.NocfoOpRow("gittan:101:2026-11-23:2026-11-29", "demo-oy", "900", 101, "created", 3.5, "h1"),
+                ni.NocfoOpRow("gittan:101:2026-11-01:2026-11-30", "demo-oy", "901", 101, "created", 10.0, "h2"),
+                ni.NocfoOpRow("gittan:101:2026-11-23:2026-11-29", "demo-oy", "900", 101, "created", 3.5, "h1"),
+                ni.NocfoOpRow("gittan:202:2026-11-23:2026-11-29", "other-oy", "999", 202, "created", 1.0, "h3"),
+            ]
+            for row in rows:
+                ni.record_op(row, data_dir=data_dir)
+
+            week = ni.created_draft_ops(
+                "demo-oy", data_dir=data_dir, date_from="2026-11-23", date_to="2026-11-29"
+            )
+            self.assertEqual([r.invoice_id for r in week], ["900", "901"])
+            all_ops = ni.created_draft_ops("demo-oy", data_dir=data_dir)
+            self.assertEqual([r.invoice_id for r in all_ops], ["900", "901", "800"])
 
 
 if __name__ == "__main__":

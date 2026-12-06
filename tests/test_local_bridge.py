@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from core.local_bridge import (
     BadRequest,
     BridgeConfig,
     build_billing,
+    clear_report_cache,
     cors_origin,
     customers_args,
     host_allowed,
@@ -288,6 +290,54 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
         self.assertEqual(seen, [True])
+
+    def test_reports_do_not_capture_evidence_at_the_same_time(self):
+        arrived = []
+        release = threading.Event()
+
+        def runner(args):
+            arrived.append(1)
+            if len(arrived) == 1:
+                release.wait(2)
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        threads = [
+            threading.Thread(
+                target=self.request,
+                args=("POST", "report", {"from": f"2026-10-0{day}", "to": f"2026-10-0{day}"}),
+            )
+            for day in (1, 2)
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            deadline = time.monotonic() + 1
+            while len(arrived) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            self.assertEqual(len(arrived), 1)
+        finally:
+            release.set()
+        for thread in threads:
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(len(arrived), 2)
+
+    def test_a_save_during_a_report_is_not_cached(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args[0])
+            if args[0] == "report":
+                clear_report_cache()
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(_REPORT_CACHE, {})
+        self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
+        self.assertEqual(calls.count("report"), 2)
 
     def test_saved_project_rule_drops_the_cached_report(self):
         calls = []

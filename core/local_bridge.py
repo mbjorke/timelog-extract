@@ -9,18 +9,9 @@ prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``
 ``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``).
 
-Guards, in order:
-
-- **Loopback only.** The socket binds 127.0.0.1; a peer that is not loopback is
-  refused anyway.
-- **Host header** must name this bridge on a loopback name, so a hostile
-  page cannot reach it through DNS rebinding.
-- **Origin.** A browser request must come from a loopback page or from an
-  origin passed with ``--allow-origin``. Any other web page gets 403 and no
-  CORS headers, so the browser hides the answer from it as well.
-- **POST for reads too**, JSON body only, so no plain link or form can read data.
-- **argv, no shell**; values come after ``--`` or after their flag, and a value
-  starting with ``-`` is refused.
+Guards, in order: a loopback socket, a loopback Host header, an Origin that is
+loopback or passed with ``--allow-origin``, POST with a JSON body, and argv
+with no shell. A value starting with ``-`` is refused.
 """
 
 from __future__ import annotations
@@ -172,10 +163,8 @@ def report_args(body: dict) -> list[str]:
             raise BadRequest(f"{label} must be YYYY-MM-DD") from None
     if start > end:
         raise BadRequest("from must be on or before to")
-    return [
-        "report", "--from", start, "--to", end, "--screen-time", "off",
-        "--shadow-replay", "on", "--format", "json", "--quiet",
-    ]
+    return ["report", "--from", start, "--to", end, "--screen-time", "off",
+            "--shadow-replay", "on", "--format", "json", "--quiet"]
 
 
 def build_billing(projects_config: Path, data_dir: Optional[Path] = None) -> dict:
@@ -287,15 +276,12 @@ def normalise_origin(raw: str) -> str:
     return f"{parts.scheme}://{parts.netloc}".lower()
 
 
-# --- running the CLI -------------------------------------------------------------
-
 Runner = Callable[[list[str]], tuple[bool, str]]
 
 
 def run_gittan(args: list[str]) -> tuple[bool, str]:
     """This same Gittan, in a child process, so each request is one plain CLI run."""
     cmd = [sys.executable, "-c", "import timelog_extract; timelog_extract.main()", *args]
-    # A 90-day report reads every collector. Edits stay on the short limit.
     timeout = 180 if args[:1] == ["report"] else 60
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
@@ -319,13 +305,17 @@ class BridgeConfig:
 
 _REPORT_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
 _REPORT_CACHE_LOCK = threading.Lock()
+_REPORT_RUN_LOCK = threading.Lock()
 _REPORT_CACHE_SECONDS = 30.0
 _REPORT_CACHE_MAX = 4
+_REPORT_EPOCH = 0
 
 
 def clear_report_cache() -> None:
+    global _REPORT_EPOCH
     with _REPORT_CACHE_LOCK:
         _REPORT_CACHE.clear()
+        _REPORT_EPOCH += 1
 
 
 def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
@@ -337,13 +327,21 @@ def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
         hit = _REPORT_CACHE.get(key)
         if hit is not None:
             return True, hit[1]
-    ok, output = config.runner(args)
-    if not ok:
-        return ok, output
-    with _REPORT_CACHE_LOCK:
-        _REPORT_CACHE[key] = (time.monotonic(), output)
-        while len(_REPORT_CACHE) > _REPORT_CACHE_MAX:
-            _REPORT_CACHE.pop(min(_REPORT_CACHE, key=lambda k: _REPORT_CACHE[k][0]))
+    # Own lock: reports never overlap, and a project save is not blocked.
+    with _REPORT_RUN_LOCK:
+        with _REPORT_CACHE_LOCK:
+            epoch = _REPORT_EPOCH
+            hit = _REPORT_CACHE.get(key)
+            if hit is not None and time.monotonic() - hit[0] < _REPORT_CACHE_SECONDS:
+                return True, hit[1]
+        ok, output = config.runner(args)
+        if not ok:
+            return ok, output
+        with _REPORT_CACHE_LOCK:
+            if epoch == _REPORT_EPOCH:
+                _REPORT_CACHE[key] = (time.monotonic(), output)
+                while len(_REPORT_CACHE) > _REPORT_CACHE_MAX:
+                    _REPORT_CACHE.pop(min(_REPORT_CACHE, key=lambda k: _REPORT_CACHE[k][0]))
     return ok, output
 
 
@@ -382,7 +380,6 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return 404, {"error": "unknown route"}
     try:
         args = builders[route](body)
-        # The child edits the same projects file this bridge was started with.
         flag = "--config" if route == "projects" else "--projects-config"
         args = [args[0], flag, str(config.projects_config), *args[1:]]
     except BadRequest as exc:

@@ -3,8 +3,10 @@
 Safety invariants:
 - NoCFO credentials are read only from the bridge process environment
   (``NOCFO_API_TOKEN``, ``NOCFO_BUSINESS``, optional ``NOCFO_BASE_URL``) with
-  fallback to ``nocfo-cli``'s local auth store (``~/.config/nocfo-cli/config.json``)
-  when ``NOCFO_API_TOKEN`` is unset — never accepted in a request body and never
+  independent read-only fallback to ``nocfo-cli``'s local auth store
+  (``~/.config/nocfo-cli/config.json``) for ``api_token`` (when
+  ``NOCFO_API_TOKEN`` is unset) and optional HTTPS ``base_url`` (when
+  ``NOCFO_BASE_URL`` is unset) — never accepted in a request body and never
   included in any response.
 - Invoice creation is strictly DRAFT-only (via
   ``core.nocfo_client.create_draft_invoice``), with receiver field precheck and

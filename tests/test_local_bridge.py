@@ -15,6 +15,7 @@ from core.local_bridge import (
     BadRequest,
     BridgeConfig,
     build_billing,
+    cors_origin,
     customers_args,
     host_allowed,
     make_server,
@@ -96,6 +97,14 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(origin_allowed("https://evil.example", allowed))
         self.assertFalse(origin_allowed("http://localhost.evil.example", allowed))
         self.assertFalse(origin_allowed("null", allowed))
+
+    def test_cors_echo_is_strict(self):
+        allowed = frozenset({"https://hive.example"})
+        self.assertEqual(cors_origin("https://hive.example", allowed), "https://hive.example")
+        self.assertEqual(cors_origin("http://localhost:8080", allowed), "http://localhost:8080")
+        self.assertIsNone(cors_origin("https://evil.example", allowed))
+        self.assertIsNone(cors_origin("http://localhost:8080\r\nSet-Cookie: x=1", allowed))
+        self.assertIsNone(cors_origin(None, allowed))
 
     def test_host_header_blocks_rebinding(self):
         self.assertTrue(host_allowed("127.0.0.1:8787", 8787))

@@ -202,6 +202,21 @@ def origin_allowed(origin: Optional[str], allowed: frozenset[str]) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.hostname) and _is_loopback_host(parts.hostname or "")
 
 
+_ORIGIN_SHAPE = re.compile(r"https?://[A-Za-z0-9.-]+(?::\d{1,5})?|https?://\[::1\](?::\d{1,5})?")
+
+
+def cors_origin(origin: Optional[str], allowed: frozenset[str]) -> Optional[str]:
+    """The value to echo in Access-Control-Allow-Origin, rebuilt from a strict shape, or None.
+
+    Only an allowed origin is echoed, and only when it is a plain scheme://host[:port]
+    (no CR/LF or other characters that could split a header).
+    """
+    if not origin or not _ORIGIN_SHAPE.fullmatch(origin) or not origin_allowed(origin, allowed):
+        return None
+    parts = urlsplit(origin)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def host_allowed(host: Optional[str], port: int) -> bool:
     return host in {f"{name}:{port}" for name in LOOPBACK_NAMES}
 
@@ -285,7 +300,7 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
             sys.stderr.write(f"gittan serve: {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
 
         def _cors(self) -> None:
-            origin = self.headers.get("Origin")
+            origin = cors_origin(self.headers.get("Origin"), config.allowed_origins)
             if origin:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")

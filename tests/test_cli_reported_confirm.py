@@ -41,7 +41,9 @@ class ParseItemTests(unittest.TestCase):
         self.assertEqual(parse_confirm_item("a=b@c@2026-11-23=1"), ("a=b@c", "2026-11-23", 1.0))
 
     def test_rejects_bad_items(self):
-        for raw in ("kettu-portal", "@2026-11-23", "p@23.11.2026", "p@2026-11-23=0", "p@2026-11-23=x"):
+        for raw in ("kettu-portal", "@2026-11-23", "p@23.11.2026", "p@2026-11-23=0", "p@2026-11-23=x",
+                    "p@2026-11-23=", "p@2026-11-23=inf", "p@2026-11-23=1e309", "p@2026-11-23=nan",
+                    "p@2026-02-30", "p@2026-13-01=1"):
             with self.assertRaises(typer.BadParameter, msg=raw):
                 parse_confirm_item(raw)
 
@@ -96,6 +98,20 @@ class ConfirmCommandTests(unittest.TestCase):
             result, _ = _invoke(["--item", "Alpha@2026-06-18"], [_proposal()])
             self.assertIn("already=1", result.output)
             self.assertEqual(len(rt.query(states={"confirmed"})), 1)
+
+    def test_day_reviewed_per_issue_is_not_confirmed_again(self):
+        # `reported review --git-repo` stores per-issue records; a whole-day confirm
+        # must not add the day again (NoCFO would invoice it twice).
+        tmp, store = _temp_store()
+        with tmp, store:
+            rt.append_record(rt.ReportedTimeRecord(
+                date="2026-06-18", project="Alpha", hours=2.5, source="session",
+                state="confirmed", origin_ref=["2026-06-18T1000"], issue_key="KAN-2",
+            ))
+            result, _ = _invoke(["--item", "Alpha@2026-06-18"], [_proposal()])
+            self.assertEqual(result.exit_code, 0, msg=result.output)
+            self.assertIn("already=1", result.output)
+            self.assertEqual(len(rt.query(states={"confirmed", "edited"})), 1)
 
     def test_dry_run_writes_nothing(self):
         tmp, store = _temp_store()

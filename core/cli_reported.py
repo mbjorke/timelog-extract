@@ -9,8 +9,9 @@ Only confirmed/edited records are later pushed (Toggl/Jira) or billed.
 
 from __future__ import annotations
 
+import math
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -164,21 +165,23 @@ def parse_confirm_item(raw: str) -> tuple[str, str, Optional[float]]:
     Split from the right so a project name may itself contain ``@`` or ``=``.
     """
     head, sep, hours_text = raw.rpartition("=")
-    if sep and "@" in head and _DAY_RE.fullmatch(head.rpartition("@")[2]):
-        target = head
-    else:
-        target, hours_text = raw, ""
+    has_hours = bool(sep) and "@" in head and bool(_DAY_RE.fullmatch(head.rpartition("@")[2]))
+    target = head if has_hours else raw
     project, at, day = target.rpartition("@")
     if not at or not project.strip() or not _DAY_RE.fullmatch(day):
         raise typer.BadParameter(f"--item must look like PROJECT@YYYY-MM-DD[=HOURS], got {raw!r}")
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise typer.BadParameter(f"{day!r} in {raw!r} is not a calendar date")
     hours: Optional[float] = None
-    if hours_text:
+    if has_hours:
         try:
             hours = float(hours_text)
         except ValueError:
             raise typer.BadParameter(f"hours in {raw!r} must be a number")
-        if hours <= 0:
-            raise typer.BadParameter(f"hours in {raw!r} must be greater than 0")
+        if not math.isfinite(hours) or hours <= 0:
+            raise typer.BadParameter(f"hours in {raw!r} must be a finite number greater than 0")
     return project.strip(), day, hours
 
 
@@ -212,6 +215,13 @@ def reported_confirm(
             typer.echo(f"{day}  {project}  no observed time: not confirmed")
             continue
         observed = round(sum(p.hours for p in matches), 2)
+        if _day_already_reported(matches[0]):
+            # Whole-day confirm: any earlier confirmed/edited record for this
+            # project-day (e.g. per-issue records from `reported review --git-repo`)
+            # means the day is settled. Writing again would count the hours twice.
+            already += len(matches)
+            typer.echo(f"{day}  {project}  already reported")
+            continue
         for index, rec in enumerate(matches):
             if _already_reported(rec):
                 already += 1
@@ -246,6 +256,14 @@ def _already_reported(rec: ReportedTimeRecord) -> bool:
     """
     return any(
         current.source == rec.source and current.issue_key == rec.issue_key
+        for current in query(project=rec.project, date=rec.date, states=REPORTED_STATES)
+    )
+
+
+def _day_already_reported(rec: ReportedTimeRecord) -> bool:
+    """True if any record of this source is confirmed/edited for the project-day, whatever its issue_key."""
+    return any(
+        current.source == rec.source
         for current in query(project=rec.project, date=rec.date, states=REPORTED_STATES)
     )
 

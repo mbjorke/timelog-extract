@@ -1,14 +1,18 @@
-"""Minimal NoCFO REST client: create a sales-invoice DRAFT, nothing else.
+"""Minimal NoCFO REST client: create a sales-invoice DRAFT and attach its timesheet PDF.
 
 Gittan proposes, the user approves, NoCFO does the accounting. This client
-therefore exposes exactly one write — ``POST /v1/invoicing/{business}/invoice/``,
-which NoCFO creates in ``DRAFT`` status — plus reads used to verify the token,
-copy a product, and check the receiver contact before that write. It
-deliberately has **no** accept, send, mark-paid or delete call: a human
-accepts and sends the invoice inside NoCFO.
+exposes only draft-safe writes — ``POST /v1/invoicing/{business}/invoice/``
+(creates in ``DRAFT`` status), ``POST /v1/business/{business}/file_upload/``
+(uploads the timesheet PDF), and ``PATCH /v1/invoicing/{business}/invoice/{id}/``
+restricted strictly to ``{"attachments": [...]}`` (draft-only; NoCFO returns
+HTTP 423 if locked) — plus reads used to verify the token, copy a product, and
+check the receiver contact before that write. It deliberately has **no**
+accept, send, mark-paid or delete call: a human accepts and sends the invoice
+inside NoCFO.
 
 Endpoint shapes follow NoCFO's own open-source toolkit (``nocfo-cli`` on PyPI)
-and the request schemas in NoCFO's published OpenAPI document:
+and the request schemas in NoCFO's published OpenAPI document
+(``https://api-prd.nocfo.io/openapi``):
 base ``https://api-prd.nocfo.io``, header ``Authorization: Token <token>``, a
 personal token created at login.nocfo.io. Credentials come from the
 environment (``NOCFO_API_TOKEN``, ``NOCFO_BUSINESS``, optional
@@ -20,8 +24,9 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request
@@ -70,8 +75,33 @@ class NocfoCredentials:
     business: str  # NoCFO business slug, as used in API paths
     base_url: str = DEFAULT_BASE_URL
 
-    def __repr__(self) -> str:  # never leak the token into logs/tracebacks
-        return f"NocfoCredentials(business={self.business!r}, base_url={self.base_url!r})"
+    def __repr__(self) -> str:  # never leak the token or business slug into logs/tracebacks
+        return f"NocfoCredentials(business='***', base_url={self.base_url!r})"
+
+
+_MIN_BARE_REDACT_LEN = 4
+
+
+def redact_credentials(text: str, creds: Optional[NocfoCredentials]) -> str:
+    """Scrub ``NOCFO_API_TOKEN`` and ``NOCFO_BUSINESS`` from messages/logs."""
+    if not text or creds is None:
+        return text
+    cleaned = text
+    if creds.api_token:
+        for prefix in ("Token ", "Bearer "):
+            cleaned = cleaned.replace(f"{prefix}{creds.api_token}", f"{prefix}[REDACTED]")
+        if len(creds.api_token) >= _MIN_BARE_REDACT_LEN:
+            encoded_tok = quote(creds.api_token, safe="")
+            if encoded_tok and encoded_tok != creds.api_token:
+                cleaned = cleaned.replace(encoded_tok, "[REDACTED]")
+            cleaned = cleaned.replace(creds.api_token, "[REDACTED]")
+    if creds.business:
+        encoded = quote(creds.business, safe="")
+        for seg in dict.fromkeys(s for s in (encoded, creds.business) if s):
+            cleaned = cleaned.replace(f"/{seg}/", "/{business}/")
+            if len(seg) >= _MIN_BARE_REDACT_LEN:
+                cleaned = cleaned.replace(seg, "{business}")
+    return cleaned
 
 
 def resolve_nocfo_credentials(
@@ -92,23 +122,65 @@ def draft_invoice_path(business: str) -> str:
     return f"/v1/invoicing/{quote(business, safe='')}/invoice/"
 
 
-def _request(
+def invoice_detail_path(business: str, invoice_id: int | str) -> str:
+    return f"/v1/invoicing/{quote(business, safe='')}/invoice/{int(invoice_id)}/"
+
+
+def file_upload_path(business: str) -> str:
+    return f"/v1/business/{quote(business, safe='')}/file_upload/"
+
+
+def _sanitize_header_param(value: str) -> str:
+    return value.replace("\\", "_").replace('"', "_").replace("\r", "").replace("\n", "")
+
+
+def _encode_multipart_form_data(
+    fields: Dict[str, str],
+    files: Dict[str, Tuple[str, bytes, str]],
+) -> Tuple[bytes, str]:
+    """Encode a minimal RFC 2046 ``multipart/form-data`` request body."""
+    boundary = f"----gittan-{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    for name, value in fields.items():
+        safe_name = _sanitize_header_param(name)
+        chunks.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{safe_name}"\r\n\r\n'
+            f"{value}\r\n".encode("utf-8")
+        )
+    for field_name, (filename, content, content_type) in files.items():
+        safe_field = _sanitize_header_param(field_name)
+        safe_filename = _sanitize_header_param(filename)
+        safe_ctype = _sanitize_header_param(content_type or "application/octet-stream")
+        chunks.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{safe_field}"; filename="{safe_filename}"\r\n'
+            f"Content-Type: {safe_ctype}\r\n\r\n".encode("utf-8")
+        )
+        chunks.append(content)
+        chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _open_request(
     creds: NocfoCredentials,
     method: str,
     path: str,
-    body: Optional[Dict[str, Any]] = None,
+    data: Optional[bytes],
+    content_type: str,
     extra_headers: Optional[Dict[str, str]] = None,
 ) -> Any:
-    data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {
         "Authorization": f"Token {creds.api_token}",
         "Accept": "application/json",
-        "Content-Type": "application/json",
+        "Content-Type": content_type,
         "User-Agent": "gittan-nocfo-draft",
     }
     headers.update(extra_headers or {})
     req = Request(f"{creds.base_url}{path}", data=data, method=method, headers=headers)
     opener = build_https_opener("NoCFO")
+    safe_path = redact_credentials(path, creds)
     try:
         with opener.open(req, timeout=_TIMEOUT_SECONDS) as resp:
             raw = resp.read().decode("utf-8") or "null"
@@ -126,15 +198,38 @@ def _request(
                 parsed = None
             if isinstance(parsed, dict):
                 body = parsed
-        detail = raw[:_ERROR_DETAIL_LIMIT]
+        detail = redact_credentials(raw[:_ERROR_DETAIL_LIMIT], creds)
         raise NocfoHttpError(
-            f"NoCFO {method} {path} failed: HTTP {exc.code} {detail}".strip(),
+            f"NoCFO {method} {safe_path} failed: HTTP {exc.code} {detail}".strip(),
             exc.code,
             body=body,
         ) from None
     except URLError as exc:
-        raise RuntimeError(f"NoCFO {method} {path} failed: {exc.reason}") from None
+        reason = redact_credentials(str(exc.reason), creds)
+        raise RuntimeError(f"NoCFO {method} {safe_path} failed: {reason}") from None
     return json.loads(raw)
+
+
+def _request(
+    creds: NocfoCredentials,
+    method: str,
+    path: str,
+    body: Optional[Dict[str, Any]] = None,
+    extra_headers: Optional[Dict[str, str]] = None,
+) -> Any:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    return _open_request(creds, method, path, data, "application/json", extra_headers)
+
+
+def _request_multipart(
+    creds: NocfoCredentials,
+    path: str,
+    fields: Dict[str, str],
+    files: Dict[str, Tuple[str, bytes, str]],
+    extra_headers: Optional[Dict[str, str]] = None,
+) -> Any:
+    data, content_type = _encode_multipart_form_data(fields, files)
+    return _open_request(creds, "POST", path, data, content_type, extra_headers)
 
 
 def verify_business_access(creds: NocfoCredentials) -> Dict[str, Any]:
@@ -187,4 +282,67 @@ def create_draft_invoice(
     parsed = _request(creds, "POST", draft_invoice_path(creds.business), payload, headers)
     if not isinstance(parsed, dict) or parsed.get("id") in (None, ""):
         raise RuntimeError("NoCFO response missing invoice id")
+    return parsed
+
+
+def upload_file(
+    creds: NocfoCredentials,
+    *,
+    filename: str,
+    content: bytes,
+    content_type: str = "application/pdf",
+    idempotency_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Upload one file attachment via ``POST /v1/business/{business}/file_upload/``.
+
+    Follows NoCFO's ``FileUploadRequestRequest`` multipart schema (same format
+    as ``nocfo-cli``). Returns the stored ``AttachmentInstance`` dict including
+    its integer ``id``.
+    """
+    clean_name = filename.strip()
+    if not clean_name or len(clean_name) > 256:
+        raise ValueError("Filename must be 1..256 characters")
+    if not content:
+        raise ValueError("File content must not be empty")
+    headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+    parsed = _request_multipart(
+        creds,
+        file_upload_path(creds.business),
+        fields={"name": clean_name, "type": content_type},
+        files={"file": (clean_name, content, content_type)},
+        extra_headers=headers,
+    )
+    if not isinstance(parsed, dict) or parsed.get("id") in (None, ""):
+        raise RuntimeError("NoCFO file upload response missing file id")
+    return parsed
+
+
+def attach_files_to_draft_invoice(
+    creds: NocfoCredentials,
+    invoice_id: int | str,
+    attachment_ids: Sequence[int],
+) -> Dict[str, Any]:
+    """Link uploaded file IDs to an editable sales-invoice DRAFT.
+
+    Uses ``PATCH /v1/invoicing/{business}/invoice/{invoice_id}/``
+    (``PatchedInvoiceRequest.attachments``). Strictly patches only the
+    ``attachments`` field — never sets status, never accepts or sends.
+    """
+    deduped: list[int] = []
+    for raw_id in attachment_ids:
+        if isinstance(raw_id, bool):
+            raise ValueError("attachment_ids must be integers")
+        aid = int(raw_id)
+        if aid not in deduped:
+            deduped.append(aid)
+    if not deduped:
+        raise ValueError("attachment_ids must not be empty")
+    parsed = _request(
+        creds,
+        "PATCH",
+        invoice_detail_path(creds.business, invoice_id),
+        {"attachments": deduped},
+    )
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"NoCFO returned an unexpected response when attaching files to draft {invoice_id}")
     return parsed

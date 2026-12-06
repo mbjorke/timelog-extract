@@ -53,6 +53,7 @@ DEFAULT_PAYMENT_DAYS = 14
 class NocfoMapping:
     contact_id: int
     product_id: int
+    customer: str = ""
 
 
 @dataclass
@@ -69,6 +70,7 @@ class DraftInvoice:
     date_to: str
     invoicing_date: str
     rows: List[Tuple[DraftRow, int]] = field(default_factory=list)  # (row, product_id)
+    customer_name: str = ""
 
     @property
     def total_hours(self) -> float:
@@ -153,7 +155,8 @@ def build_mapping(projects: Iterable[Dict[str, Any]]) -> Dict[str, NocfoMapping]
             if profile.get("nocfo_contact_id") or profile.get("nocfo_product_id"):
                 _LOGGER.warning("Project %r needs both nocfo_contact_id and nocfo_product_id", name)
             continue
-        mapping[name] = NocfoMapping(contact_id=contact, product_id=product)
+        customer = str(profile.get("customer") or "").strip()
+        mapping[name] = NocfoMapping(contact_id=contact, product_id=product, customer=customer)
     return mapping
 
 
@@ -173,6 +176,7 @@ def build_drafts(
     """
     inv_date = invoicing_date or date.today().isoformat()
     drafts: Dict[int, DraftInvoice] = {}
+    customers_by_contact: Dict[int, set[str]] = {}
     unmapped: Dict[str, float] = {}
     for (project, day), hours in sorted(approved.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         if not (date_from <= day <= date_to):
@@ -191,6 +195,12 @@ def build_drafts(
             DraftInvoice(target.contact_id, date_from, date_to, inv_date),
         )
         draft.rows.append((DraftRow(project, day, hours), target.product_id))
+        if target.customer:
+            customers_by_contact.setdefault(target.contact_id, set()).add(target.customer)
+    for cid, draft in drafts.items():
+        names = customers_by_contact.get(cid, set())
+        if len(names) == 1:
+            draft.customer_name = next(iter(names))
     return [drafts[k] for k in sorted(drafts)], unmapped
 
 

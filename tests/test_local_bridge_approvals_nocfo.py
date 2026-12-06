@@ -1060,6 +1060,83 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(len(day25), 1)
         self.assertIsNone(day25[0].issue_key)
 
+    def test_reported_reapproval_handles_branch_duplicate_dismissals_without_losing_issue_links(self):
+        # Case 1: Same session dismissed on two different issue branches with the same hours -> ambiguous -> 400.
+        for issue in ("KAN-2", "KAN-3"):
+            rt.append_record(
+                rt.ReportedTimeRecord(
+                    date="2026-11-26",
+                    project="kettu-portal",
+                    hours=2.0,
+                    source="session",
+                    state="dismissed",
+                    origin_ref=["2026-11-26T0900"],
+                    issue_key=issue,
+                ),
+                data_dir=self.home,
+            )
+
+        status_amb, _, body_amb = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-26",
+                        "approved": True,
+                        "hours": 2.0,
+                        "originRef": ["2026-11-26T0900"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(status_amb, 400, body_amb)
+        self.assertIn("KAN-2", body_amb["error"])
+        self.assertIn("KAN-3", body_amb["error"])
+        self.assertEqual(rt.query(data_dir=self.home, date="2026-11-26", states=rt.REPORTED_STATES), [])
+
+        # Case 2: Duplicate branch dismissal with different hours leaves a unique matching non-overlapping set.
+        for issue, hrs, ref in (
+            ("KAN-1", 1.0, "2026-11-27T0900"),
+            ("KAN-2", 2.0, "2026-11-27T0900"),
+            ("KAN-3", 2.5, "2026-11-27T1300"),
+        ):
+            rt.append_record(
+                rt.ReportedTimeRecord(
+                    date="2026-11-27",
+                    project="kettu-portal",
+                    hours=hrs,
+                    source="session",
+                    state="dismissed",
+                    origin_ref=[ref],
+                    issue_key=issue,
+                ),
+                data_dir=self.home,
+            )
+
+        status_uniq, _, body_uniq = self.request(
+            "POST",
+            "reported",
+            {
+                "action": "set",
+                "items": [
+                    {
+                        "project": "kettu-portal",
+                        "day": "2026-11-27",
+                        "approved": True,
+                        "hours": 4.5,
+                        "originRef": ["2026-11-27T0900", "2026-11-27T1300"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(status_uniq, 200, body_uniq)
+        self.assertTrue(body_uniq["ok"])
+        active = rt.query(data_dir=self.home, date="2026-11-27", states=rt.REPORTED_STATES)
+        self.assertEqual({(r.issue_key, r.hours) for r in active}, {("KAN-2", 2.0), ("KAN-3", 2.5)})
+
 
 if __name__ == "__main__":
     unittest.main()

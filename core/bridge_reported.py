@@ -185,50 +185,118 @@ def _restored_copy(rec: ReportedTimeRecord) -> ReportedTimeRecord:
     )
 
 
+_EXACT_COVER_STEP_LIMIT = 2000
+
+
 def _matching_dismissed_issue_records(
     latest: Dict[str, ReportedTimeRecord],
     item: ReportedApprovalItem,
 ) -> List[ReportedTimeRecord]:
     """Return dismissed per-issue session records matching an approval, if any.
 
-    Matches when dismissed session records for ``(project, day)`` — including
-    at least one with an ``issue_key`` — cover the exact requested ``origin_ref``
-    set and sum to the exact requested ``hours``.
+    Finds a unique non-overlapping set of dismissed session records for
+    ``(project, day)`` — including at least one with an ``issue_key`` — that
+    covers ``item.origin_ref`` and sums to ``item.hours``. Raises ``BadRequest``
+    when multiple dismissed per-issue combinations match ambiguously so issue
+    links are neither guessed nor silently dropped.
     """
     assert item.hours is not None
     item_refs = set(item.origin_ref)
     target_cents = round(item.hours * 100)
-    dismissed_candidates = [
-        rec
-        for rec in latest.values()
-        if rec.project == item.project
-        and rec.date == item.day
-        and rec.source == "session"
-        and rec.state == "dismissed"
-        and set(rec.origin_ref).issubset(item_refs)
-    ]
+    dismissed_candidates = sorted(
+        (
+            rec
+            for rec in latest.values()
+            if rec.project == item.project
+            and rec.date == item.day
+            and rec.source == "session"
+            and rec.state == "dismissed"
+            and rec.origin_ref
+            and set(rec.origin_ref).issubset(item_refs)
+            and round(float(rec.hours) * 100) > 0
+        ),
+        key=lambda r: (r.issue_key or "", r.id),
+    )
     issue_only = [rec for rec in dismissed_candidates if rec.issue_key]
     if not issue_only:
         return []
 
-    issue_refs = {ref for rec in issue_only for ref in rec.origin_ref}
-    non_overlapping_unassigned = [
-        rec
+    cand_info = [
+        (rec, frozenset(rec.origin_ref), round(float(rec.hours) * 100))
         for rec in dismissed_candidates
-        if rec.issue_key is None and not (set(rec.origin_ref) & issue_refs)
     ]
-    candidate_groups = [issue_only]
-    if non_overlapping_unassigned:
-        unassigned_ref_total = sum(len(rec.origin_ref) for rec in non_overlapping_unassigned)
-        unassigned_ref_unique = len({ref for rec in non_overlapping_unassigned for ref in rec.origin_ref})
-        if unassigned_ref_total == unassigned_ref_unique:
-            candidate_groups.append(issue_only + non_overlapping_unassigned)
+    by_ref: Dict[str, List[int]] = {ref: [] for ref in item.origin_ref}
+    for idx, (_rec, refs, _cents) in enumerate(cand_info):
+        for ref in refs:
+            by_ref[ref].append(idx)
 
-    for group in candidate_groups:
-        union_refs = sorted({ref for rec in group for ref in rec.origin_ref})
-        group_cents = round(sum(float(rec.hours) for rec in group) * 100)
+    matches: List[List[ReportedTimeRecord]] = []
+    steps = 0
+    truncated = False
+
+    def search(
+        uncovered: frozenset[str],
+        remaining_cents: int,
+        chosen: List[ReportedTimeRecord],
+        has_issue: bool,
+    ) -> None:
+        nonlocal steps, truncated
+        if len(matches) >= 2 or truncated:
+            return
+        if not uncovered:
+            if remaining_cents == 0 and has_issue:
+                matches.append(sorted(chosen, key=lambda r: (r.issue_key or "", r.id)))
+            return
+        if remaining_cents <= 0:
+            return
+        steps += 1
+        if steps > _EXACT_COVER_STEP_LIMIT:
+            truncated = True
+            return
+        best_options: Optional[List[int]] = None
+        for ref in sorted(uncovered):
+            options = [
+                idx
+                for idx in by_ref[ref]
+                if cand_info[idx][1].issubset(uncovered) and cand_info[idx][2] <= remaining_cents
+            ]
+            if not options:
+                return
+            if best_options is None or len(options) < len(best_options):
+                best_options = options
+                if len(best_options) == 1:
+                    break
+        assert best_options is not None
+        for idx in best_options:
+            rec, refs, cents = cand_info[idx]
+            chosen.append(rec)
+            search(uncovered - refs, remaining_cents - cents, chosen, has_issue or bool(rec.issue_key))
+            chosen.pop()
+            if len(matches) >= 2 or truncated:
+                return
+
+    search(frozenset(item_refs), target_cents, [], False)
+
+    if truncated or len(matches) > 1:
+        conflict_keys = sorted({
+            rec.issue_key
+            for group in (matches or [issue_only])
+            for rec in group
+            if rec.issue_key
+        })
+        raise BadRequest(
+            f"Cannot reapprove {item.project} on {item.day} here because multiple dismissed per-issue "
+            f"approvals match ({', '.join(conflict_keys)}); restore it with `gittan reported review`."
+        )
+    if len(matches) == 1:
+        return matches[0]
+
+    # Shared-origin-ref split fallback: distinct issue keys sharing the full day's refs.
+    if len({rec.issue_key for rec in issue_only}) == len(issue_only):
+        union_refs = sorted({ref for rec in issue_only for ref in rec.origin_ref})
+        group_cents = round(sum(float(rec.hours) for rec in issue_only) * 100)
         if union_refs == item.origin_ref and group_cents == target_cents:
-            return sorted(group, key=lambda r: (r.issue_key or "", r.id))
+            return issue_only
     return []
 
 

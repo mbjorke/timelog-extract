@@ -264,6 +264,20 @@ def get_contact(creds: NocfoCredentials, contact_id: int) -> Dict[str, Any]:
     return parsed
 
 
+def get_draft_invoice(creds: NocfoCredentials, invoice_id: int | str) -> Dict[str, Any]:
+    """Read one sales invoice's live state — read-only.
+
+    ``GET /v1/invoicing/{business}/invoice/{invoice_id}/`` (NoCFO Invoice -
+    Retrieve). Used immediately before PATCHing ``attachments`` so an
+    idempotent replay of ``POST`` can never overwrite attachments added in
+    NoCFO after the original create.
+    """
+    parsed = _request(creds, "GET", invoice_detail_path(creds.business, invoice_id))
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"NoCFO returned an unexpected response for invoice {invoice_id}")
+    return parsed
+
+
 def create_draft_invoice(
     creds: NocfoCredentials,
     payload: Dict[str, Any],

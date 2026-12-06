@@ -445,6 +445,7 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
                 patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
                 patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 900, "status": "DRAFT"}) as cd, \
                 patch.object(bridge_nocfo, "upload_file", return_value={"id": 42, "name": "timesheet.pdf"}) as uf, \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 900, "status": "DRAFT", "attachments": []}) as gi, \
                 patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 900, "attachments": [42]}) as af:
             status1, _, first = self.request(
                 "POST",
@@ -468,6 +469,7 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(first["data"]["drafts"][0]["attachment"]["attachmentId"], 42)
         uf.assert_called_once()
         self.assertTrue(uf.call_args.kwargs["content"].startswith(b"%PDF-"))
+        gi.assert_called_once()
         af.assert_called_once()
         # Never sends a status field to NoCFO (drafts only)
         sent_payload = cd.call_args.args[1]
@@ -501,6 +503,7 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
                 patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
                 patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[err, {"id": 901, "status": "DRAFT"}]) as cd, \
                 patch.object(bridge_nocfo, "upload_file", return_value={"id": 43}), \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 901, "status": "DRAFT", "attachments": []}), \
                 patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 901, "attachments": [43]}):
             _, _, first = self.request(
                 "POST",
@@ -527,9 +530,10 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         with patch.dict(os.environ, {"NOCFO_API_TOKEN": "tok", "NOCFO_BUSINESS": "demo-oy"}), \
                 patch.object(bridge_nocfo, "get_product", return_value=PRODUCT_7), \
                 patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
-                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[TimeoutError("timed out"), {"id": 902}]) as cd, \
+                patch.object(bridge_nocfo, "create_draft_invoice", side_effect=[TimeoutError("timed out"), {"id": 902, "status": "DRAFT", "attachments": []}]) as cd, \
                 patch.object(bridge_nocfo, "upload_file", return_value={"id": 44}), \
-                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 902, "attachments": [44]}):
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 902, "status": "DRAFT", "attachments": [501, 502]}), \
+                patch.object(bridge_nocfo, "attach_files_to_draft_invoice", return_value={"id": 902, "attachments": [501, 502, 44]}) as af:
             _, _, first = self.request(
                 "POST",
                 "nocfo-invoice",
@@ -551,6 +555,9 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertEqual(blocked["data"]["drafts"][0]["reason"], "pending_attempt")
         self.assertTrue(retried["ok"])
         self.assertEqual(retried["data"]["drafts"][0]["invoiceId"], "902")
+        self.assertEqual(retried["data"]["drafts"][0]["attachment"]["status"], "attached")
+        # Replayed POST had stale attachments:[], but live GET preserved [501, 502].
+        self.assertEqual(af.call_args.args[2], [501, 502, 44])
         keys = [c.kwargs["idempotency_key"] for c in cd.call_args_list]
         self.assertEqual(len(keys), 2)
         self.assertEqual(keys[0], keys[1])
@@ -567,6 +574,7 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
                 patch.object(bridge_nocfo, "get_contact", return_value=CONTACT_OK), \
                 patch.object(bridge_nocfo, "create_draft_invoice", return_value={"id": 905, "status": "DRAFT"}) as cd, \
                 patch.object(bridge_nocfo, "upload_file", return_value={"id": 88}), \
+                patch.object(bridge_nocfo, "get_draft_invoice", return_value={"id": 905, "status": "DRAFT", "attachments": []}), \
                 patch.object(bridge_nocfo, "attach_files_to_draft_invoice", side_effect=err):
             status1, _, first = self.request(
                 "POST",

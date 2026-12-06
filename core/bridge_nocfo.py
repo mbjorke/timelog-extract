@@ -27,6 +27,7 @@ from core.nocfo_client import (
     attach_files_to_draft_invoice,
     create_draft_invoice,
     get_contact,
+    get_draft_invoice,
     get_product,
     redact_credentials,
     resolve_nocfo_credentials,
@@ -626,10 +627,10 @@ def _run_nocfo_create(
                 creds,
                 draft,
                 invoice_id,
-                existing_attachments=response.get("attachments") or (),
                 customer_name=contact_name,
                 idempotency_key=key,
                 upload_fn=upload_file,
+                get_invoice_fn=get_draft_invoice,
                 attach_fn=attach_files_to_draft_invoice,
             )
             entry["attachment"] = att.to_dict()

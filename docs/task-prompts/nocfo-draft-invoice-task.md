@@ -126,8 +126,9 @@ Feature: Receiver precheck for NoCFO drafts
 
 - Verified against NoCFO's production OpenAPI spec (`https://api-prd.nocfo.io/openapi`):
   1. Upload the generated timesheet PDF via `POST /v1/business/{business}/file_upload/` (`multipart/form-data`, `Idempotency-Key` supported, returns `AttachmentInstance.id`).
-  2. Link the file to the editable draft via `PATCH /v1/invoicing/{business}/invoice/{invoice_id}/` with `{"attachments": [...]}` (`PatchedInvoiceRequest.attachments`; draft-only, returns HTTP 423 if locked).
-- Draft creation always runs first and writes `created` to `nocfo_oplog.jsonl` immediately. If PDF generation, upload, or linking fails afterward, draft creation is never retried; Gittan surfaces a partial-success warning naming the created draft id (and uploaded file id when available).
+  2. Read the draft's live state immediately before linking via `GET /v1/invoicing/{business}/invoice/{invoice_id}/` (`Invoice.attachments`, `Invoice.status`). NoCFO's OpenAPI spec exposes no `ETag` / `If-Match` conditional-update header or append-only attachment endpoint, so reading live state right before `PATCH` prevents an idempotent `POST` replay from overwriting attachments added in NoCFO since creation (and fails closed if `GET` fails, `status != DRAFT`, or `attachments` has an unexpected shape).
+  3. Link the deduplicated list (`[*live_ids, file_id]`) via `PATCH /v1/invoicing/{business}/invoice/{invoice_id}/` with `{"attachments": [...]}` (`PatchedInvoiceRequest.attachments`; draft-only, returns HTTP 423 if locked) and verify every merged ID is present in the `PATCH` response.
+- Draft creation always runs first and writes `created` to `nocfo_oplog.jsonl` immediately. If PDF generation, upload, live `GET`, or `PATCH` fails afterward, draft creation is never retried; Gittan surfaces a partial-success warning naming the created draft id (and uploaded file id when available).
 - Opt out with `--no-attach-timesheet` (CLI) or `attachTimesheet: false` (`/__gittan/nocfo-invoice`).
 
 ### Later

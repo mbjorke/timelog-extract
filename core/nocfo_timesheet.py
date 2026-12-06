@@ -3,9 +3,16 @@
 Verified against NoCFO's production OpenAPI spec (``https://api-prd.nocfo.io/openapi``):
 1. Upload the PDF via ``POST /v1/business/{business}/file_upload/`` (multipart,
    returning ``AttachmentInstance.id``).
-2. Link the file to the editable draft via
-   ``PATCH /v1/invoicing/{business}/invoice/{invoice_id}/`` with
-   ``{"attachments": [...]}`` (``PatchedInvoiceRequest.attachments``).
+2. Read the live draft immediately before linking via
+   ``GET /v1/invoicing/{business}/invoice/{invoice_id}/`` (returning
+   ``Invoice.attachments`` and ``Invoice.status``). NoCFO's OpenAPI spec does
+   not expose ``ETag`` / ``If-Match`` conditional update headers or an
+   append-only attachment endpoint, so reading live state right before ``PATCH``
+   prevents an idempotent replay of ``POST`` from overwriting attachments added
+   in NoCFO since the original create.
+3. Link the merged list via ``PATCH /v1/invoicing/{business}/invoice/{invoice_id}/``
+   with ``{"attachments": [...]}`` (``PatchedInvoiceRequest.attachments``), then
+   verify the ``PATCH`` response still contains every merged ID.
 
 Because draft creation runs first and records ``created`` in ``nocfo_oplog.jsonl``
 immediately, any failure here returns a clear partial-success warning naming the
@@ -21,11 +28,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from html import escape as html_escape
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.nocfo_client import (
     NocfoCredentials,
     attach_files_to_draft_invoice,
+    get_draft_invoice,
     redact_credentials,
     upload_file,
 )
@@ -310,17 +318,26 @@ def render_timesheet_pdf_bytes(
     return buf.getvalue()
 
 
-def _extract_existing_attachment_ids(raw: Any) -> List[int]:
+def _parse_attachment_ids(invoice_payload: Any, *, context: str) -> List[int]:
+    """Strictly parse ``Invoice.attachments`` as a deduplicated list of integer IDs.
+
+    Fails closed (raises ``RuntimeError``) when ``attachments`` is missing or
+    has an unexpected shape so callers never overwrite unknown live attachments
+    with an empty or stale list.
+    """
+    if not isinstance(invoice_payload, dict) or "attachments" not in invoice_payload:
+        raise RuntimeError(f"{context} response missing 'attachments' field")
+    raw = invoice_payload["attachments"]
     if not isinstance(raw, list):
-        return []
+        raise RuntimeError(f"{context} returned non-list 'attachments' field ({type(raw).__name__})")
     ids: List[int] = []
     for item in raw:
-        if isinstance(item, bool):
-            continue
-        try:
-            ids.append(int(item))
-        except (TypeError, ValueError):
-            continue
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise RuntimeError(
+                f"{context} returned non-integer attachment id ({type(item).__name__})"
+            )
+        if item not in ids:
+            ids.append(item)
     return ids
 
 
@@ -329,13 +346,18 @@ def attach_timesheet_to_draft(
     draft: DraftInvoice,
     invoice_id: str,
     *,
-    existing_attachments: Iterable[Any] = (),
     customer_name: Optional[str] = None,
     idempotency_key: Optional[str] = None,
     upload_fn: Callable[..., Dict[str, Any]] = upload_file,
+    get_invoice_fn: Callable[[NocfoCredentials, int | str], Dict[str, Any]] = get_draft_invoice,
     attach_fn: Callable[[NocfoCredentials, int | str, Sequence[int]], Dict[str, Any]] = attach_files_to_draft_invoice,
 ) -> TimesheetAttachResult:
     """Generate, upload, and link the timesheet PDF to an already-created draft.
+
+    Reads the draft's live ``attachments`` via ``GET`` right before ``PATCH``
+    (NoCFO exposes no ``ETag`` / ``If-Match`` conditional update header) so an
+    idempotent replay of ``POST`` cannot clobber attachments added in NoCFO
+    after creation, and verifies the ``PATCH`` response retains every merged ID.
 
     Never raises: on failure returns ``status='failed'`` with a clear
     partial-success warning naming ``invoice_id`` so callers never retry draft
@@ -383,12 +405,46 @@ def attach_timesheet_to_draft(
             ),
         )
 
-    merged_ids = _extract_existing_attachment_ids(list(existing_attachments))
-    if file_id not in merged_ids:
-        merged_ids.append(file_id)
+    try:
+        live_invoice = get_invoice_fn(creds, invoice_id)
+        live_status = live_invoice.get("status") if isinstance(live_invoice, dict) else None
+        if live_status is not None and str(live_status).upper() != "DRAFT":
+            raise RuntimeError(
+                f"NoCFO invoice {invoice_id} is no longer in DRAFT status ({live_status})"
+            )
+        live_ids = _parse_attachment_ids(live_invoice, context=f"NoCFO GET draft {invoice_id}")
+    except Exception as exc:  # noqa: BLE001
+        err = redact_credentials(str(exc), creds)
+        return TimesheetAttachResult(
+            spec=spec,
+            status="failed",
+            attachment_id=file_id,
+            error=err,
+            warning=(
+                f"Warning: draft invoice {invoice_id} was created and {spec.filename} was uploaded "
+                f"(file id={file_id}), but reading the live draft's existing attachments failed: {err}. "
+                f"Skipped PATCH to avoid overwriting existing attachments; open draft {invoice_id} in "
+                f"NoCFO to attach file {file_id} manually; do not re-create the draft."
+            ),
+        )
+
+    if file_id in live_ids:
+        return TimesheetAttachResult(
+            spec=spec,
+            status="attached",
+            attachment_id=file_id,
+        )
+
+    merged_ids = [*live_ids, file_id]
 
     try:
-        attach_fn(creds, invoice_id, merged_ids)
+        patched = attach_fn(creds, invoice_id, merged_ids)
+        returned_ids = _parse_attachment_ids(patched, context=f"NoCFO PATCH draft {invoice_id}")
+        missing_ids = [aid for aid in merged_ids if aid not in returned_ids]
+        if missing_ids:
+            raise RuntimeError(
+                f"PATCH response missing expected attachment id(s): {', '.join(str(i) for i in missing_ids)}"
+            )
     except Exception as exc:  # noqa: BLE001
         err = redact_credentials(str(exc), creds)
         return TimesheetAttachResult(
@@ -399,8 +455,8 @@ def attach_timesheet_to_draft(
             warning=(
                 f"Warning: draft invoice {invoice_id} was created and {spec.filename} was uploaded "
                 f"(file id={file_id}), but linking it to draft {invoice_id} failed: {err}. "
-                f"Open draft {invoice_id} in NoCFO to attach file {file_id} manually; "
-                "do not re-create the draft."
+                f"Open draft {invoice_id} in NoCFO to verify attachments and attach file {file_id} "
+                "manually; do not re-create the draft."
             ),
         )
 

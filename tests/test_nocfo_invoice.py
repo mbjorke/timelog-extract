@@ -221,6 +221,13 @@ class ClientTests(unittest.TestCase):
         self.assertIn(b'name="name"\r\n\r\nbad"name\r\n.pdf', body)
         self.assertIn(b'filename="report.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\x00body', body)
 
+    def test_get_draft_invoice_reads_invoice_detail(self):
+        creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
+        with patch.object(nocfo_client, "_request", return_value={"id": 55, "status": "DRAFT", "attachments": [10]}) as req:
+            out = nocfo_client.get_draft_invoice(creds, 55)
+        self.assertEqual(out["attachments"], [10])
+        req.assert_called_once_with(creds, "GET", "/v1/invoicing/demo-oy/invoice/55/")
+
     def test_attach_files_to_draft_invoice_patches_only_attachments(self):
         creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
         with patch.object(nocfo_client, "_request", return_value={"id": 55, "attachments": [10, 42]}) as req:
@@ -410,6 +417,7 @@ class CliTests(unittest.TestCase):
             patch.dict(os.environ, {"NOCFO_API_TOKEN": "t", "NOCFO_BUSINESS": "demo-oy"}),
             patch.object(cli_mod, "get_product", return_value=PRODUCT),
             patch.object(cli_mod, "get_contact", return_value=CONTACT),
+            patch.object(cli_mod, "get_draft_invoice", return_value={"id": 900, "status": "DRAFT", "attachments": []}),
             patch.object(cli_mod, "upload_file", return_value={"id": 42, "name": "timesheet.pdf"}),
             patch.object(cli_mod, "attach_files_to_draft_invoice", return_value={"id": 900, "attachments": [42]}),
         ]
@@ -657,8 +665,10 @@ class CliTests(unittest.TestCase):
         self.assertIn("already created", result.output)
 
     def test_confirmed_run_uploads_and_links_timesheet_pdf(self):
-        with patch.object(cli_mod, "create_draft_invoice", return_value={"id": 910, "status": "DRAFT", "attachments": [11]}) as create, \
+        # POST replay returns stale empty attachments while live GET has [11] added in NoCFO.
+        with patch.object(cli_mod, "create_draft_invoice", return_value={"id": 910, "status": "DRAFT", "attachments": []}) as create, \
                 patch.object(cli_mod, "upload_file", return_value={"id": 42, "name": "timesheet.pdf"}) as upload, \
+                patch.object(cli_mod, "get_draft_invoice", return_value={"id": 910, "status": "DRAFT", "attachments": [11]}) as get_inv, \
                 patch.object(cli_mod, "attach_files_to_draft_invoice", return_value={"id": 910, "attachments": [11, 42]}) as attach:
             result = self._run(input="y\n")
         self.assertEqual(result.exit_code, 0, msg=result.output)
@@ -667,10 +677,77 @@ class CliTests(unittest.TestCase):
         self.assertTrue(upload.call_args.kwargs["content"].startswith(b"%PDF-"))
         self.assertEqual(upload.call_args.kwargs["filename"], "timesheet-2026-W47-kettu-logistics.pdf")
         self.assertTrue(upload.call_args.kwargs["idempotency_key"].endswith(":timesheet"))
+        get_inv.assert_called_once()
+        self.assertEqual(get_inv.call_args.args[1], "910")
         attach.assert_called_once()
         self.assertEqual(attach.call_args.args[1], "910")
         self.assertEqual(attach.call_args.args[2], [11, 42])
         self.assertIn("Attached timesheet PDF timesheet-2026-W47-kettu-logistics.pdf (file id=42) to draft 910", result.output)
+
+    def test_force_new_replay_preserves_newer_live_attachments_added_in_nocfo(self):
+        # First attempt times out; user attaches [501, 502] manually in NoCFO before --force-new.
+        # NoCFO replays the original POST response (attachments: []), so live GET must win.
+        replayed_post = {"id": 914, "status": "DRAFT", "attachments": []}
+        live_draft = {"id": 914, "status": "DRAFT", "attachments": [501, 502]}
+        with patch.object(cli_mod, "create_draft_invoice", side_effect=[TimeoutError("timeout"), replayed_post]), \
+                patch.object(cli_mod, "upload_file", return_value={"id": 42}), \
+                patch.object(cli_mod, "get_draft_invoice", return_value=live_draft) as get_inv, \
+                patch.object(cli_mod, "attach_files_to_draft_invoice", return_value={"id": 914, "attachments": [501, 502, 42]}) as attach:
+            self._run(input="y\n")
+            retry = self._run("--force-new", input="y\n")
+        self.assertEqual(retry.exit_code, 0, msg=retry.output)
+        get_inv.assert_called_once()
+        attach.assert_called_once()
+        self.assertEqual(attach.call_args.args[2], [501, 502, 42])
+        self.assertIn("Attached timesheet PDF", retry.output)
+
+    def test_live_get_already_containing_file_skips_redundant_patch(self):
+        with patch.object(cli_mod, "create_draft_invoice", return_value={"id": 915, "status": "DRAFT", "attachments": []}), \
+                patch.object(cli_mod, "upload_file", return_value={"id": 42}), \
+                patch.object(cli_mod, "get_draft_invoice", return_value={"id": 915, "status": "DRAFT", "attachments": [501, 42]}), \
+                patch.object(cli_mod, "attach_files_to_draft_invoice") as attach:
+            result = self._run(input="y\n")
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        attach.assert_not_called()
+        self.assertIn("Attached timesheet PDF", result.output)
+
+    def test_live_get_failure_or_unexpected_shape_fails_closed_without_patch(self):
+        secret_tok = "tok-secret-get-fail-999"
+        secret_biz = "biz-secret-get-fail-888"
+        bad_get_cases = (
+            nocfo_client.NocfoHttpError(f"GET /v1/invoicing/{secret_biz}/invoice/916/ failed with {secret_tok}", 502),
+            {"id": 916, "status": "DRAFT"},  # missing attachments key
+            {"id": 916, "status": "DRAFT", "attachments": "unexpected"},  # non-list
+            {"id": 916, "status": "DRAFT", "attachments": [True]},  # bool element
+            {"id": 916, "status": "ACCEPTED", "attachments": [501]},  # no longer DRAFT
+        )
+        for idx, case in enumerate(bad_get_cases):
+            ni.oplog_path().unlink(missing_ok=True)
+            get_kwargs = {"side_effect": case} if isinstance(case, Exception) else {"return_value": case}
+            with patch.dict(os.environ, {"NOCFO_API_TOKEN": secret_tok, "NOCFO_BUSINESS": secret_biz}), \
+                    patch.object(cli_mod, "create_draft_invoice", return_value={"id": 916 + idx, "status": "DRAFT"}), \
+                    patch.object(cli_mod, "upload_file", return_value={"id": 78}), \
+                    patch.object(cli_mod, "get_draft_invoice", **get_kwargs), \
+                    patch.object(cli_mod, "attach_files_to_draft_invoice") as attach:
+                result = self._run(input="y\n")
+            self.assertEqual(result.exit_code, 0, msg=result.output)
+            attach.assert_not_called()
+            self.assertIn(f"draft invoice {916 + idx} was created", result.output)
+            self.assertIn("file id=78", result.output)
+            self.assertIn("Skipped PATCH", result.output)
+            self.assertNotIn(secret_tok, result.output)
+            self.assertNotIn(secret_biz, result.output)
+
+    def test_patch_response_missing_merged_attachment_ids_warns_partial_success(self):
+        with patch.object(cli_mod, "create_draft_invoice", return_value={"id": 925, "status": "DRAFT"}), \
+                patch.object(cli_mod, "upload_file", return_value={"id": 42}), \
+                patch.object(cli_mod, "get_draft_invoice", return_value={"id": 925, "status": "DRAFT", "attachments": [501]}), \
+                patch.object(cli_mod, "attach_files_to_draft_invoice", return_value={"id": 925, "attachments": [42]}):
+            result = self._run(input="y\n")
+        self.assertEqual(result.exit_code, 0, msg=result.output)
+        self.assertIn("draft invoice 925 was created", result.output)
+        self.assertIn("missing expected attachment id(s): 501", result.output)
+        self.assertIn("attachment_failed=1", result.output)
 
     def test_no_attach_timesheet_flag_skips_upload_and_link(self):
         with patch.object(cli_mod, "create_draft_invoice", return_value={"id": 911, "status": "DRAFT"}), \

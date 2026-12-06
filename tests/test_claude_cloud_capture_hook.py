@@ -31,6 +31,7 @@ _FAKE_GITTAN = textwrap.dedent(
     #!/usr/bin/env bash
     echo "$@" >> "$FAKE_GITTAN_LOG"
     [ "${FAKE_GITTAN_FAIL:-0}" = "1" ] && { echo "boom" >&2; exit 3; }
+    [ "${FAKE_GITTAN_DISABLED:-0}" = "1" ] && exit 0
     device=""
     while [ $# -gt 0 ]; do
       [ "$1" = "--device" ] && device="$2"
@@ -73,7 +74,7 @@ class CloudCaptureHookTests(unittest.TestCase):
     def tearDown(self):
         self._stack.close()
 
-    def _run(self, event="Stop", **env):
+    def _run(self, event="Stop", session_id="x", **env):
         base = {
             **os.environ,
             **_GIT_IDENTITY,
@@ -84,10 +85,11 @@ class CloudCaptureHookTests(unittest.TestCase):
             "FAKE_GITTAN_LOG": str(self.calls),
         }
         base.pop("GITTAN_DEVICE", None)
+        base.pop("CLAUDE_CODE_SESSION_ID", None)
         base.update(env)
         return subprocess.run(
             ["bash", str(SCRIPT)], capture_output=True, text=True, env=base,
-            input='{"hook_event_name": "%s", "session_id": "x"}' % event,
+            input='{"hook_event_name": "%s", "session_id": "%s"}' % (event, session_id),
         )
 
     def _remote_files(self):
@@ -148,6 +150,27 @@ class CloudCaptureHookTests(unittest.TestCase):
         self.assertIn("failed", result.stderr)
         log = _git(self.data, "log", "--oneline", "-1").stdout
         self.assertIn("capture: claude-cloud-ABCdefGHIjkl", log)
+
+    def test_session_id_comes_from_the_payload_when_not_exported(self):
+        self._run(CLAUDE_CODE_REMOTE_SESSION_ID="", session_id="abc-123-payload")
+        self.assertIn("evidence/2026-12.claude-cloud-123-payload.jsonl", self._remote_files())
+
+    def test_disabled_capture_pushes_nothing_not_even_config_edits(self):
+        (self.data / "config.json").write_text('{"shadow_log": "off"}\n', encoding="utf-8")
+        result = self._run(FAKE_GITTAN_DISABLED="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._remote_files(), ["README.md"])
+        self.assertEqual(_git(self.data, "log", "--oneline").stdout.count("\n"), 1)
+
+    def test_a_commit_that_failed_to_push_is_retried_next_run(self):
+        good = _git(self.data, "remote", "get-url", "origin").stdout.strip()
+        _git(self.data, "remote", "set-url", "origin", str(self.data / "nowhere.git"))
+        self._run()
+        self.assertEqual(self._remote_files(), ["README.md"])
+        _git(self.data, "remote", "set-url", "origin", good)
+        result = self._run(event="SessionEnd", FAKE_GITTAN_DISABLED="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("evidence/2026-12.claude-cloud-ABCdefGHIjkl.jsonl", self._remote_files())
 
     def test_missing_gittan_is_reported(self):
         result = self._run(GITTAN_BIN="/nonexistent/gittan")

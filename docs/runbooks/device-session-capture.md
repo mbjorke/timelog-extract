@@ -70,17 +70,25 @@ Set it up once in the cloud environment:
    git clone https://github.com/<you>/<private-data-repo> ~/.gittan
    curl -fsSL https://raw.githubusercontent.com/mbjorke/timelog-extract/main/scripts/hooks/claude_cloud_capture.sh \
      -o ~/claude_cloud_capture.sh
-   mkdir -p ~/.claude
-   cat > ~/.claude/settings.json <<'JSON'
-   {"hooks": {
-     "Stop":       [{"hooks": [{"type": "command", "command": "GITTAN_HOME=~/.gittan bash ~/claude_cloud_capture.sh"}]}],
-     "SessionEnd": [{"hooks": [{"type": "command", "command": "GITTAN_HOME=~/.gittan bash ~/claude_cloud_capture.sh"}]}]
-   }}
-   JSON
+   # Merge the two hooks into any existing settings instead of replacing them.
+   python3 - <<'PY'
+   import json, pathlib
+   p = pathlib.Path.home() / ".claude" / "settings.json"
+   p.parent.mkdir(parents=True, exist_ok=True)
+   s = json.loads(p.read_text()) if p.exists() else {}
+   cmd = "GITTAN_HOME=~/.gittan bash ~/claude_cloud_capture.sh"
+   for event in ("Stop", "SessionEnd"):
+       groups = s.setdefault("hooks", {}).setdefault(event, [])
+       if not any(h.get("command") == cmd for g in groups for h in g.get("hooks", [])):
+           groups.append({"hooks": [{"type": "command", "command": cmd}]})
+   p.write_text(json.dumps(s, indent=2))
+   PY
    ```
 
 Every container shares one host name, so the device label is
-`claude-cloud-<session id>` unless you set `GITTAN_DEVICE`. A `Stop` run is
+`claude-cloud-<session id>` (from the hook payload) unless you set `GITTAN_DEVICE`.
+Only the `evidence/` folder is committed; a commit that failed to push is
+retried on the next run. A `Stop` run is
 skipped if the last one was under 5 minutes ago (`GITTAN_CLOUD_CAPTURE_MIN_SECONDS`);
 `SessionEnd` always runs. The hook never fails the session: a missing binary, a
 failed capture or a failed push is printed to stderr and the turn goes on.

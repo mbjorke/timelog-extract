@@ -52,9 +52,11 @@ if [ "$event" = "Stop" ] && [ -f "$stamp" ]; then
 fi
 date +%s > "$stamp" 2>/dev/null || true
 
-session="${CLAUDE_CODE_REMOTE_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-unknown}}"
+# Hook setups don't always export the session id, but the payload always has it.
+payload_session="$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+session="${CLAUDE_CODE_REMOTE_SESSION_ID:-${payload_session:-${CLAUDE_CODE_SESSION_ID:-unknown}}}"
 session="$(printf '%s' "$session" | tr -cd 'A-Za-z0-9_-')"
-session="${session: -12}"
+session="$(printf '%s' "${session: -12}" | sed 's/^[-_]*//')"
 device="${GITTAN_DEVICE:-claude-cloud-${session:-unknown}}"
 
 GITTAN_CMD="${GITTAN_BIN:-$(command -v gittan 2>/dev/null || true)}"
@@ -70,12 +72,22 @@ if ! out="$(GITTAN_HOME="$DATA_DIR" "$GITTAN_CMD" capture --if-enabled --device 
 fi
 
 cd "$DATA_DIR" || exit 0
-[ -n "$(git status --porcelain 2>/dev/null)" ] || exit 0
 
-git add -A 2>/dev/null || { log "git add failed"; exit 0; }
-if ! out="$(git commit -q -m "capture: $device ($(date '+%Y-%m-%d %H:%M'))" 2>&1)"; then
-  log "commit failed"; printf '%s\n' "$out" >&2; exit 0
+# Only the evidence store is ours to commit. Anything else in the data repo
+# (config, including the edit that turns shadow_log off) is left alone, and a
+# disabled capture writes no evidence, so it commits nothing.
+if [ -n "$(git status --porcelain -- evidence 2>/dev/null)" ]; then
+  git add -A -- evidence 2>/dev/null || { log "git add failed"; exit 0; }
+  if ! out="$(git commit -q -m "capture: $device ($(date '+%Y-%m-%d %H:%M'))" -- evidence 2>&1)"; then
+    log "commit failed"; printf '%s\n' "$out" >&2; exit 0
+  fi
 fi
+
+# Push whenever this clone is ahead — including commits a previous run made but
+# failed to push. Returning early on a clean tree would strand them, and they
+# vanish with the container.
+ahead="$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 1)"
+[ "$ahead" = "0" ] && exit 0
 
 # Other sessions push to the same repo; their files differ, so a rebase is clean.
 if ! out="$(git pull --rebase -q 2>&1)"; then

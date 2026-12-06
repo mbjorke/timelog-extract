@@ -17,4 +17,6 @@ ordered backlog items + Gherkin where useful, **not** code.
 - Output backlog items in the shape defined in the canonical doc; mark each
   `now` / `next` / `later` / `do not build yet`.
 
+**Read *Current direction* in the canonical doc first.**
+
 Policy (branches, safety, tests, PR language): **`AGENTS.md`**.

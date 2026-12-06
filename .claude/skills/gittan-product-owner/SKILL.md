@@ -22,4 +22,6 @@ median age across all open issues was 41 days, and 49 of 80 closed issues closed
 the same day they were opened. See the *Issue lifecycle* section of the
 canonical doc.
 
+**Read *Current direction* in the canonical doc first.**
+
 Policy (branches, safety, tests, PR language): **`AGENTS.md`**.

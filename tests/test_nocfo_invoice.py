@@ -9,8 +9,10 @@ import json
 import os
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 from typer.testing import CliRunner
 
@@ -146,6 +148,34 @@ class ClientTests(unittest.TestCase):
             out = nocfo_client.get_contact(creds, 101)
         self.assertEqual(out["id"], 101)
         req.assert_called_once_with(creds, "GET", "/v1/business/demo-oy/contacts/101/")
+
+    def test_long_rejection_keeps_field_keys_past_the_message_cut(self):
+        marker = "LATE_FIELD_MARKER"
+        raw = json.dumps({
+            "message": "A" * 480,
+            "field_errors": {
+                "receiver.invoicing_street": [marker],
+                "receiver.contact_business_id": [marker],
+            },
+        })
+        self.assertGreater(raw.find(marker), nocfo_client._ERROR_DETAIL_LIMIT)
+        http_error = HTTPError(
+            "https://api-prd.nocfo.io/v1/invoicing/demo-oy/invoice/",
+            412, "Precondition Failed", None, BytesIO(raw.encode("utf-8")),
+        )
+        opener = MagicMock()
+        opener.open.side_effect = http_error
+        creds = nocfo_client.NocfoCredentials("t0k", "demo-oy")
+        with patch.object(nocfo_client, "build_https_opener", return_value=opener):
+            with self.assertRaises(nocfo_client.NocfoHttpError) as caught:
+                nocfo_client._request(creds, "POST", "/v1/invoicing/demo-oy/invoice/", {"receiver": 1})
+        err = caught.exception
+        self.assertEqual(err.status, 412)
+        self.assertEqual(
+            err.field_error_keys(),
+            ["receiver.invoicing_street", "receiver.contact_business_id"],
+        )
+        self.assertNotIn(marker, str(err))
 
     def test_field_error_keys_follow_the_response_object(self):
         err = nocfo_client.NocfoHttpError("HTTP 412", 412, body={

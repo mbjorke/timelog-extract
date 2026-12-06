@@ -33,6 +33,9 @@ ENV_TOKEN = "NOCFO_API_TOKEN"
 ENV_BUSINESS = "NOCFO_BUSINESS"
 ENV_BASE_URL = "NOCFO_BASE_URL"
 _TIMEOUT_SECONDS = 20
+# Shown in the exception text only. The body is parsed in full first, so a long
+# 412 still yields every field_errors key.
+_ERROR_DETAIL_LIMIT = 500
 
 
 class NocfoHttpError(RuntimeError):
@@ -110,19 +113,20 @@ def _request(
         with opener.open(req, timeout=_TIMEOUT_SECONDS) as resp:
             raw = resp.read().decode("utf-8") or "null"
     except HTTPError as exc:
-        detail = ""
+        raw = ""
         try:
-            detail = exc.read().decode("utf-8")[:500]
+            raw = exc.read().decode("utf-8")
         except Exception:  # noqa: BLE001 - best-effort error detail
             pass
         body = None
-        if detail:
+        if raw:
             try:
-                parsed = json.loads(detail)
+                parsed = json.loads(raw)
             except json.JSONDecodeError:
                 parsed = None
             if isinstance(parsed, dict):
                 body = parsed
+        detail = raw[:_ERROR_DETAIL_LIMIT]
         raise NocfoHttpError(
             f"NoCFO {method} {path} failed: HTTP {exc.code} {detail}".strip(),
             exc.code,

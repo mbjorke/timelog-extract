@@ -162,20 +162,20 @@ def report_args(body: dict) -> list[str]:
     end = body.get("to")
     if start is None and end is None:
         today = date.today()
-        start = (today - timedelta(days=90)).isoformat()
-        end = today.isoformat()
+        start, end = (today - timedelta(days=90)).isoformat(), today.isoformat()
     for label, value in (("from", start), ("to", end)):
         if not isinstance(value, str) or not DAY.fullmatch(value):
             raise BadRequest(f"{label} must be YYYY-MM-DD")
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            raise BadRequest(f"{label} must be YYYY-MM-DD") from None
     if start > end:
         raise BadRequest("from must be on or before to")
     return [
         "report", "--from", start, "--to", end, "--screen-time", "off",
         "--shadow-replay", "on", "--format", "json", "--quiet",
     ]
-
-
-# --- billing: what briox-buddy's dev/build-billing.mjs wrote to billing.json ---
 
 
 def build_billing(projects_config: Path, data_dir: Optional[Path] = None) -> dict:
@@ -313,8 +313,7 @@ class BridgeConfig:
     allowed_origins: frozenset[str] = field(default_factory=frozenset)
     runner: Runner = run_gittan
     data_dir: Optional[Path] = None
-    # Requests run in parallel threads; each edit command reads a whole file and
-    # replaces it, so commands run one at a time to never lose a save.
+    # Edits replace a whole file, so they run one at a time.
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -361,7 +360,6 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             args = report_args(body)
         except BadRequest as exc:
             return 400, {"error": str(exc)}
-        # Same projects file this bridge was started with, so the hours match billing.
         args = [args[0], "--projects-config", str(config.projects_config), *args[1:]]
         ok, output = _cached_report(config, args)
         data = None

@@ -98,7 +98,12 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(default[0], "report")
         self.assertRegex(default[2], r"\d{4}-\d{2}-\d{2}")
         self.assertLessEqual(default[2], default[4])
-        for bad in ({"from": "yesterday"}, {"from": "2026-12-06", "to": "2026-12-01"}, {"to": 1}):
+        for bad in (
+            {"from": "yesterday"},
+            {"from": "2026-12-06", "to": "2026-12-01"},
+            {"to": 1},
+            {"from": "2026-02-30", "to": "2026-03-01"},
+        ):
             with self.assertRaises(BadRequest, msg=bad):
                 report_args(bad)
 
@@ -311,8 +316,12 @@ class ServerTests(unittest.TestCase):
     def test_report_rejects_a_bad_date_without_running(self):
         calls = []
         self.config.runner = lambda args: calls.append(args) or (True, "{}")
-        status, _, _ = self.request("POST", "report", {"from": "yesterday", "to": "2026-12-06"})
-        self.assertEqual(status, 400)
+        for body in (
+            {"from": "yesterday", "to": "2026-12-06"},
+            {"from": "2026-02-30", "to": "2026-03-01"},
+        ):
+            status, _, _ = self.request("POST", "report", body)
+            self.assertEqual(status, 400, body)
         self.assertEqual(calls, [])
 
     def test_report_returns_sessions_from_the_worklog(self):

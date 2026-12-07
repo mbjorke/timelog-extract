@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -246,6 +247,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+@unittest.skipUnless(shutil.which("lsof") and shutil.which("ps"), "take-over needs lsof and ps; without them it refuses (TakeOverTests)")
 class RealTakeOverTest(unittest.TestCase):
     """Two real `gittan serve` processes: the second replaces the first."""
 

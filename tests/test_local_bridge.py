@@ -311,11 +311,21 @@ class ServerTests(unittest.TestCase):
         from contextlib import redirect_stderr
 
         release = threading.Event()
+        answered = threading.Event()
+        finished = threading.Event()
 
         def runner(args):
             release.wait(5)
+            answered.set()  # the handler goes on to write the answer to a closed socket
             return True, '{"version": "4"}'
 
+        original = self.server.shutdown_request
+
+        def shutdown_request(request):
+            original(request)
+            finished.set()  # the request is fully handled (after any error report)
+
+        self.server.shutdown_request = shutdown_request
         self.config.runner = runner
         raw = json.dumps({"from": "2026-12-01", "to": "2026-12-06"}).encode()
         err = io.StringIO()
@@ -328,7 +338,8 @@ class ServerTests(unittest.TestCase):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
             sock.close()  # the browser reloads: connection reset
             release.set()
-            time.sleep(0.5)
+            self.assertTrue(finished.wait(10), "the server never finished the request")
+        self.assertTrue(answered.is_set())
         self.assertNotIn("Traceback", err.getvalue())
 
     def test_report_does_not_hold_the_edit_lock(self):

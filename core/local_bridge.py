@@ -12,7 +12,9 @@ NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
 ``GET /__gittan/nocfo-invoice/status`` reads live NoCFO invoice status for
 recorded or requested draft IDs (strictly read-only).
 ``/__gittan/summarize`` runs the person's own configured AI command
-(``core/summarize.py``).
+(``core/summarize.py``). ``GET /__gittan/health`` answers in a browser, and
+every other GET path is the web view, when one is installed
+(``core/serve_ui.py``), or a short status page.
 
 Guards, in order: a loopback socket, a loopback Host header, an Origin that is
 loopback or passed with ``--allow-origin``, POST with a JSON body, and argv
@@ -303,6 +305,8 @@ class BridgeConfig:
     allowed_origins: frozenset[str] = field(default_factory=frozenset)
     runner: Runner = run_gittan
     data_dir: Optional[Path] = None
+    # A built web view (gittan-hive) to hand out at /, see core/serve_ui.py.
+    ui_dir: Optional[Path] = None
     # Edits replace a whole file, so they run one at a time.
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -349,12 +353,19 @@ def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
     return ok, output
 
 
+def health_payload() -> dict:
+    """Who answers on this port. ``pid`` lets a newer ``gittan serve`` take over the port."""
+    import os
+
+    from core.cli_options import package_version
+
+    return {"ok": True, "gittan": package_version(), "pid": os.getpid()}
+
+
 def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
     """(status, JSON answer) for one request. Pure apart from the runner and file reads."""
     if route == "health":
-        from core.cli_options import package_version
-
-        return 200, {"ok": True, "gittan": package_version()}
+        return 200, health_payload()
     if route == "billing":
         return 200, {"ok": True, "data": build_billing(config.projects_config, config.data_dir)}
     if route == "report":
@@ -434,6 +445,8 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
 
 def handle_get(route: str, query: str, config: BridgeConfig) -> tuple[int, dict]:
     """(status, JSON answer) for read-only GET bridge routes."""
+    if route == "health":
+        return 200, health_payload()
     if route == "nocfo-invoice/status":
         try:
             req = parse_nocfo_status_query(query)
@@ -465,6 +478,34 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 self._cors()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_page(self, path: str) -> None:
+            """The web view from ``config.ui_dir``, or the status page at ``/``."""
+            from core.cli_options import package_version
+            from core.serve_ui import content_type, status_page, ui_file, ui_ready
+
+            status, kind, cache = 200, "text/html; charset=utf-8", "no-store"
+            if ui_ready(config.ui_dir):
+                found = ui_file(config.ui_dir, path)
+                if found is None:
+                    self._send(404, {"error": "not found"}, cors=False)
+                    return
+                raw = found.read_bytes()
+                kind = content_type(found)
+                if "/assets/" in path:
+                    cache = "public, max-age=31536000, immutable"
+            elif path in ("/", "/index.html"):
+                raw = status_page(str(package_version())).encode("utf-8")
+            else:
+                self._send(404, {"error": "not found"}, cors=False)
+                return
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", cache)
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -502,8 +543,12 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:  # noqa: N802
             if not self._guard():
                 return
+            path = urlsplit(self.path).path
+            if not path.startswith(ROUTE_PREFIX) and path != "/__gittan":
+                self._send_page(path)
+                return
             route = self._route()
-            if route == "nocfo-invoice/status":
+            if route in ("health", "nocfo-invoice/status"):
                 status, payload = handle_get(route, urlsplit(self.path).query, config)
                 self._send(status, payload)
                 return

@@ -445,13 +445,15 @@ def replay_into_events(
         )
         for ev in live_events
     }
+    # The data repo is the folder holding evidence/; ".gittan" also covers other devices' default.
+    data_repo_names = frozenset(n for n in {".gittan", base.parent.name} if n)
     window_from = dt_from.astimezone(timezone.utc)
     window_to = dt_to.astimezone(timezone.utc)
     restored: List[Dict[str, Any]] = []
     for _month, rec in read_records(ev_dir):
         raw_source = rec.get("source", "")
         canon_source = canonical_source_name(raw_source)
-        if _is_gittan_data_commit(canon_source, rec):
+        if _is_gittan_data_commit(canon_source, rec, data_repo_names):
             continue
         stored_fp = rec.get("fingerprint")
         canon_fp = compute_evidence_fingerprint(
@@ -485,20 +487,21 @@ def replay_into_events(
     return list(live_events) + restored, len(restored)
 
 
-_GITTAN_DATA_REPO = re.compile(r"^\[\.gittan[:\]]")
-
-
-def _is_gittan_data_commit(canon_source: str, rec: Dict[str, Any]) -> bool:
-    """A commit in Gittan's own data repo (``~/.gittan``): evidence syncing itself, not work.
+def _is_gittan_data_commit(canon_source: str, rec: Dict[str, Any], repo_names: frozenset[str]) -> bool:
+    """A commit in Gittan's own data repo (``~/.gittan`` or ``$GITTAN_HOME``): evidence syncing itself, not work.
 
     The commit hook skips that repo now, but older hooks and other devices
     recorded its autocommits, dozens a day at all hours. Replaying them filled
     the week with 0.1 h "internal" blocks and glued real sessions together.
+    The hook writes ``[<repo dir name>:<branch>] subject`` and the dir name as project.
     """
     if canon_source != GIT_COMMITS_SOURCE:
         return False
     detail = str(rec.get("detail") or "")
-    return bool(_GITTAN_DATA_REPO.match(detail)) or str(rec.get("project_at_capture") or "") == ".gittan"
+    project = str(rec.get("project_at_capture") or "")
+    return any(
+        project == name or detail.startswith(f"[{name}:") or detail.startswith(f"[{name}]") for name in repo_names
+    )
 
 
 def maybe_replay(

@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 from core.local_bridge import BridgeConfig, make_server
-from core.serve_ui import install_graceful_stop, probe, take_over, ui_file, ui_ready, verified_pid
+from core.serve_ui import probe, take_over, ui_file, ui_ready, verified_pid
 
 
 def _ui(tmp: str) -> Path:

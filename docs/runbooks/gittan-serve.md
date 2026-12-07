@@ -10,6 +10,37 @@ gittan serve                                   # http://127.0.0.1:8787
 gittan serve --allow-origin https://hive.example.com   # a hosted web view
 ```
 
+## Open the web view at one address
+
+`gittan serve` can hand out the web view itself, so http://127.0.0.1:8787 is
+the whole app and the page and the bridge share an origin (no `--allow-origin`).
+
+1. In your gittan-hive (briox-buddy) folder, once and after each update:
+   `npm run hive:install`. It builds the app and installs it in
+   `~/.gittan/hive` (or `$GITTAN_HOME/hive`). The build holds no personal data.
+2. Run `gittan serve` and open http://127.0.0.1:8787.
+
+`--ui DIR` serves another built copy instead; a `DIR` without `index.html` is
+refused at start. Without a built copy, `/` is a short status page that says
+how to install it. The folder is checked on each request, so installing it
+while `gittan serve` runs works on reload. Only regular, non-hidden files inside
+the folder are served (symlinks are resolved and checked); app paths get
+`index.html`, missing files under `/assets/` are 404.
+
+## Running it twice
+
+If the port is already taken by an earlier `gittan serve` (another terminal, an
+older version), a new run replaces it: it confirms the listener with `lsof`
+and `ps`, sends it SIGTERM, and listens in its place. A current `gittan serve`
+then stops taking requests and lets a save or NoCFO draft in flight finish
+(up to 120 s) before it exits. A port held by any other program is left alone,
+and the message suggests `--port`. Without `lsof`, nothing is stopped and the
+message says to restart the earlier one by hand.
+
+`GET /__gittan/health` answers in a browser too: `{"ok": true, "gittan": "<version>", "pid": <pid>}`.
+
+## Origins
+
 Pages on this machine (`http://localhost:*`, `http://127.0.0.1:*`) may always
 call the bridge. A hosted web view must be named with `--allow-origin` (or
 `GITTAN_SERVE_ORIGINS=https://a,https://b`); every other page gets 403.
@@ -18,7 +49,7 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 
 | Route | Body | Runs |
 | --- | --- | --- |
-| `/__gittan/health` | `{}` | version check |
+| `/__gittan/health` | `{}` (GET works too) | version and pid |
 | `/__gittan/billing` | `{}` | customers + project-to-customer map (`billing.json` shape) |
 | `/__gittan/report` | `{}` or `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` | `gittan report` as JSON (last 90 days when the dates are omitted). The week view uses this when no export file is present. |
 | `/__gittan/projects` | `{"action": "show"}` / `{"action": "set", ...}` | `gittan projects-show` / `projects-set` |

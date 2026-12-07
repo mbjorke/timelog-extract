@@ -15,7 +15,7 @@ import typer
 from core.cli_app import app
 from core.config import default_projects_config_option
 from core.local_bridge import BridgeConfig, make_server, normalise_origin
-from core.serve_ui import default_ui_dir, install_graceful_stop, take_over, ui_ready
+from core.serve_ui import default_ui_dir, serve_until_stopped, take_over, ui_ready
 
 DEFAULT_PORT = 8787
 
@@ -66,7 +66,6 @@ def serve(
         except OSError as exc:
             typer.echo(f"Could not listen on 127.0.0.1:{port}: {exc}", err=True)
             raise typer.Exit(code=1) from exc
-    install_graceful_stop(server, config.lock)
     url = f"http://127.0.0.1:{config.port}"
     if ui_ready(config.ui_dir):
         typer.echo(f"Gittan is running. Open {url} in your browser (this machine only).")
@@ -74,9 +73,4 @@ def serve(
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
     typer.echo("Ctrl-C to stop.")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    serve_until_stopped(server, config.lock)

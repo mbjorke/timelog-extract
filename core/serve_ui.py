@@ -170,13 +170,14 @@ def verified_pid(
     """The pid of the Gittan bridge listening on ``port``, only when it can be confirmed.
 
     The listener's pid comes from the system (lsof), never from the health
-    answer alone; when the health answer names a pid, it must be the same one.
+    answer; when the health answer names a pid, it must be the same one.
+    Without lsof nothing is stopped, and the person is told to restart by hand.
     The process must also look like ``gittan serve``.
     """
     listener = pid_fn(port)
-    if listener is None and isinstance(claimed, int) and not isinstance(claimed, bool):
-        listener = claimed  # no lsof: fall back to the claim, still checked below
-    elif listener is not None and claimed is not None and claimed != listener:
+    if listener is None:
+        return None  # no system answer (no lsof): never act on the claim alone
+    if claimed is not None and claimed != listener:
         return None
     if not isinstance(listener, int) or listener <= 1 or listener == os.getpid():
         return None
@@ -197,7 +198,7 @@ def take_over(
 
     The earlier one gets SIGTERM; a current ``gittan serve`` then stops taking
     requests and finishes any save or NoCFO draft in flight before it exits
-    (see ``install_graceful_stop``), so this waits for it.
+    (see ``serve_until_stopped``), so this waits for it.
     """
     found = probe_fn(port)
     if found is None:
@@ -227,25 +228,26 @@ def take_over(
     return False, f"The earlier Gittan (process {pid}) did not stop in time. Try again in a moment."
 
 
-def install_graceful_stop(server, lock, *, grace_seconds: float = 120.0) -> None:
-    """On SIGTERM: stop taking requests, let a save or NoCFO draft in flight finish, then exit.
+def serve_until_stopped(server, lock, *, grace_seconds: float = 120.0) -> None:
+    """Serve until Ctrl-C or SIGTERM, then let a save or NoCFO draft in flight finish.
 
-    Writes (project and customer edits, confirmed hours, NoCFO drafts) all run
-    under ``lock``, so holding it means none is half done.
+    SIGTERM (how a newer ``gittan serve`` takes over the port) stops the
+    server taking requests. Writes (project and customer edits, confirmed
+    hours, NoCFO drafts) all run under ``lock``, so the main thread then waits
+    for it, up to ``grace_seconds``, and keeps it until the process exits: a
+    request worker is a daemon thread, and nothing may be half written when the
+    interpreter stops it.
     """
     import threading
 
     def stop(_signum, _frame):
-        def run():
-            server.shutdown()  # serve_forever returns; no new requests
-            got = lock.acquire(timeout=grace_seconds)
-            try:
-                server.server_close()
-            finally:
-                if got:
-                    lock.release()
-                os._exit(0)
-
-        threading.Thread(target=run, daemon=True).start()
+        threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        lock.acquire(timeout=grace_seconds)
+        server.server_close()

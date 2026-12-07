@@ -113,6 +113,7 @@ class TakeOverTests(unittest.TestCase):
         # A fake health answer cannot steer the signal: bad pids, a pid that is
         # not the listener, or a listener that is not gittan serve.
         cases = [
+            dict(claimed=4242, listener=None, command=GITTAN),
             dict(claimed=-1, listener=None, command=GITTAN),
             dict(claimed=0, listener=None, command=GITTAN),
             dict(claimed=1, listener=None, command=GITTAN),
@@ -138,28 +139,48 @@ class TakeOverTests(unittest.TestCase):
 
 
 class GracefulStopTests(unittest.TestCase):
-    def test_sigterm_waits_for_a_write_in_flight(self):
-        code = (
-            "import os, signal, sys, threading, time\n"
-            "from core.serve_ui import install_graceful_stop\n"
-            "class S:\n"
-            "    def shutdown(self): print('shutdown', flush=True)\n"
-            "    def server_close(self): print('closed', flush=True)\n"
-            "lock = threading.Lock(); lock.acquire()\n"
-            "install_graceful_stop(S(), lock)\n"
-            "def finish():\n"
-            "    time.sleep(0.8); print('write done', flush=True); lock.release()\n"
-            "threading.Thread(target=finish).start()\n"
-            "print('ready', flush=True)\n"
-            "time.sleep(30)\n"
-        )
-        proc = subprocess.Popen([sys.executable, "-c", code], cwd=str(Path(__file__).resolve().parents[1]),
-                                stdout=subprocess.PIPE, text=True)
-        self.assertEqual(proc.stdout.readline().strip(), "ready")
-        proc.send_signal(signal.SIGTERM)
-        out, _ = proc.communicate(timeout=15)
-        self.assertEqual(out.split(), ["shutdown", "write", "done", "closed"])
-        self.assertEqual(proc.returncode, 0)
+    """A real bridge process gets SIGTERM while a save runs; the save still completes."""
+
+    def test_sigterm_lets_a_write_in_flight_finish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "written"
+            code = (
+                "import json, sys, threading, time, urllib.request\n"
+                "from pathlib import Path\n"
+                "from core.local_bridge import BridgeConfig, make_server\n"
+                "from core.serve_ui import serve_until_stopped\n"
+                "marker = Path(sys.argv[1])\n"
+                "def runner(args):\n"
+                "    print('writing', flush=True)\n"
+                "    time.sleep(1.5)\n"
+                "    marker.write_text('done')\n"
+                "    return True, json.dumps({'changed': True})\n"
+                "cfg = BridgeConfig(port=0, projects_config=marker.parent / 'p.json', runner=runner)\n"
+                "srv = make_server(cfg)\n"
+                "def post():\n"
+                "    req = urllib.request.Request(f'http://127.0.0.1:{cfg.port}/__gittan/projects',\n"
+                "        data=json.dumps({'action': 'set', 'project': 'p', 'addTerms': ['x']}).encode(),\n"
+                "        headers={'Content-Type': 'application/json'}, method='POST')\n"
+                "    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))\n"
+                "    try:\n"
+                "        opener.open(req, timeout=10).read()\n"
+                "    except OSError:\n"
+                "        pass\n"
+                "threading.Thread(target=post, daemon=True).start()\n"
+                "serve_until_stopped(srv, cfg.lock)\n"
+                "print('exited', flush=True)\n"
+            )
+            proc = subprocess.Popen(
+                [sys.executable, "-c", code, str(marker)],
+                cwd=str(Path(__file__).resolve().parents[1]),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            )
+            self.assertEqual(proc.stdout.readline().strip(), "writing")
+            proc.send_signal(signal.SIGTERM)
+            out, _ = proc.communicate(timeout=20)
+            self.assertEqual(marker.read_text(), "done")
+            self.assertIn("exited", out)
+            self.assertEqual(proc.returncode, 0)
 
 
 class BrowserTests(unittest.TestCase):

@@ -195,7 +195,12 @@ class HiveInstaller:
     def _install(self, source: Path, gittan_home: Path, npm: str) -> None:
         lock = _InstallLock(gittan_home)
         # An earlier gittan serve may still be finishing its build: wait for it instead of starting a second one.
-        if not lock.acquire(INSTALL_TIMEOUT):
+        try:
+            got = lock.acquire(INSTALL_TIMEOUT)
+        except OSError as exc:
+            self._finish("failed", f"Could not prepare {gittan_home} for the web view: {exc}")
+            return
+        if not got:
             self._finish("failed", "Another build of the web view is still running. Restart gittan serve in a moment.")
             return
         try:

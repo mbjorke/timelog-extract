@@ -138,6 +138,14 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(installer.state, "done")
         self.assertEqual(calls, [])
 
+    def test_a_lock_that_cannot_be_made_fails_the_setup(self):
+        installer = HiveInstaller(lambda *a: (True, ""))
+        with mock.patch.object(_InstallLock, "acquire", side_effect=PermissionError("read-only")):
+            installer.start(self.clone, self.ui_dir.parent, "npm")
+            installer.wait(5)
+        self.assertEqual(installer.state, "failed")
+        self.assertIn("read-only", installer.detail)
+
     @unittest.skipUnless(os.name == "posix", "process groups")
     def test_stop_ends_the_running_build(self):
         installer = HiveInstaller()

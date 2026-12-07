@@ -298,6 +298,34 @@ class TestEvidenceReplay(unittest.TestCase):
         self.assertEqual(matching[0]["source"], "Devin Desktop")
         self.assertFalse(matching[0].get("replayed"))
 
+    def test_gittan_data_repo_commits_are_not_replayed(self):
+        capture_events(
+            [
+                _ev("git-commit", "2026-03-11T02:12:00+00:00", "[.gittan:main] evidence sync"),
+                _ev("git-commit", "2026-03-11T02:13:00+00:00", "[.gittan] autocommit"),
+                _ev("git-commit", "2026-03-11T09:00:00+00:00", "[timelog-extract:main] fix serve"),
+            ],
+            base_dir=self.base,
+            captured_at="2026-03-11T10:00:00+00:00",
+        )
+        events, _ = replay_into_events([], self.win_from, self.win_to, base_dir=self.base)
+        details = {e["detail"] for e in events}
+        self.assertIn("[timelog-extract:main] fix serve", details)
+        self.assertFalse(any(d.startswith("[.gittan") for d in details))
+
+    def test_commits_from_a_custom_data_dir_are_not_replayed(self):
+        base = Path(self._tmp.name) / "gittan-data" / "evidence"
+        capture_events(
+            [
+                _ev("git-commit", "2026-03-11T02:12:00+00:00", "[gittan-data:main] evidence sync", project="gittan-data"),
+                _ev("git-commit", "2026-03-11T09:00:00+00:00", "[timelog-extract:main] fix serve"),
+            ],
+            base_dir=base,
+            captured_at="2026-03-11T10:00:00+00:00",
+        )
+        events, _ = replay_into_events([], self.win_from, self.win_to, base_dir=base)
+        self.assertEqual([e["detail"] for e in events], ["[timelog-extract:main] fix serve"])
+
     def test_window_filter_excludes_out_of_range(self):
         events, restored = replay_into_events(
             [], datetime(2026, 4, 1, tzinfo=timezone.utc), datetime(2026, 4, 30, tzinfo=timezone.utc), base_dir=self.base

@@ -15,10 +15,19 @@ gittan serve --allow-origin https://hive.example.com   # a hosted web view
 `gittan serve` can hand out the web view itself, so http://127.0.0.1:8787 is
 the whole app and the page and the bridge share an origin (no `--allow-origin`).
 
-1. In your gittan-hive (briox-buddy) folder, once and after each update:
-   `npm run hive:install`. It builds the app and installs it in
-   `~/.gittan/hive` (or `$GITTAN_HOME/hive`). The build holds no personal data.
-2. Run `gittan serve` and open http://127.0.0.1:8787.
+Run `gittan serve` and open http://127.0.0.1:8787. The first time, when
+`~/.gittan/hive` has no built web view, `gittan serve` finds your gittan-hive
+(briox-buddy) clone and builds it there in the background (`npm install`, then
+`npm run hive:install`); the page says so and opens the app when it is ready.
+It looks, in order, at `--hive-src DIR` (remembered in `~/.gittan/serve.json`),
+`GITTAN_HIVE_SRC`, `hive_source` in `~/.gittan/serve.json`, and `gittan-hive`
+or `briox-buddy` under the usual code folders in your home directory
+(`~/Workspace/Project`, `~/Projects`, `~/code`, `~/src`, ...). A folder counts only if
+its `package.json` has a `hive:install` script. Node.js (npm) must be installed.
+
+To update the web view later, run `npm run hive:install` in your clone and
+reload the page. It installs into `~/.gittan/hive` (or `$GITTAN_HOME/hive`).
+The build holds no personal data.
 
 `--ui DIR` serves another built copy instead; a `DIR` without `index.html` is
 refused at start. Without a built copy, `/` is a short status page that says

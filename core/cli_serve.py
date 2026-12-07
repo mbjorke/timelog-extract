@@ -35,6 +35,10 @@ def serve(
         Optional[str],
         typer.Option("--ui", help="A built Gittan web view (folder with index.html) to serve at /. Default: ~/.gittan/hive."),
     ] = None,
+    hive_src: Annotated[
+        Optional[str],
+        typer.Option("--hive-src", help="Your gittan-hive (briox-buddy) clone. Used to build the web view when none is installed; remembered."),
+    ] = None,
 ):
     """Serve ~/.gittan to the Gittan web view on 127.0.0.1 only. Ctrl-C stops it."""
     if not 0 < port < 65536:
@@ -67,10 +71,20 @@ def serve(
             typer.echo(f"Could not listen on 127.0.0.1:{port}: {exc}", err=True)
             raise typer.Exit(code=1) from exc
     url = f"http://127.0.0.1:{config.port}"
-    if ui_ready(config.ui_dir):
+    if not ui and not ui_ready(config.ui_dir):
+        from core.hive_install import auto_install
+
+        typer.echo(auto_install(config.ui_dir, explicit_source=Path(hive_src).expanduser() if hive_src else None))
+        typer.echo(f"Open {url} in your browser (this machine only).")
+    elif ui_ready(config.ui_dir):
         typer.echo(f"Gittan is running. Open {url} in your browser (this machine only).")
     else:
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
     typer.echo("Ctrl-C to stop.")
-    serve_until_stopped(server, config.lock)
+    try:
+        serve_until_stopped(server, config.lock)
+    finally:
+        from core.hive_install import INSTALLER
+
+        INSTALLER.stop()  # a newer gittan serve builds it again; two builds in one clone would collide

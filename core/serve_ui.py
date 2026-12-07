@@ -90,20 +90,35 @@ def content_type(path: Path) -> str:
 
 STATUS_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Gittan serve</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">{refresh}
 <style>body{{font:16px/1.5 system-ui,sans-serif;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#1e293b}}
-code{{background:#f1f5f9;padding:.1rem .3rem;border-radius:4px}}</style></head>
-<body><h1>Gittan serve is running</h1>
-<p>Version {version}, on this computer only. Your data stays in <code>~/.gittan</code>.</p>
-<p>The web view is not installed here yet. In your gittan-hive folder, run
-<code>npm run hive:install</code> once, then reload this page.</p>
+code,pre{{background:#f1f5f9;padding:.1rem .3rem;border-radius:4px}}pre{{padding:.6rem;white-space:pre-wrap}}</style></head>
+<body><h1>{title}</h1>
+<p>Gittan {version}, on this computer only. Your data stays in <code>~/.gittan</code>.</p>
+{body}
 <p>Keep the terminal with <code>gittan serve</code> open while you work. Ctrl-C there stops it.</p>
 </body></html>
 """
 
 
-def status_page(version: str) -> str:
-    return STATUS_PAGE.format(version=escape(version))
+def status_page(version: str, installer=None) -> str:
+    """The page at / until the web view is installed; follows a background install."""
+    state = getattr(installer, "state", "idle")
+    source = escape(str(getattr(installer, "source", "") or ""))
+    refresh, title = "", "Gittan serve is running"
+    if state in ("installing", "done"):
+        refresh = '\n<meta http-equiv="refresh" content="4">'
+        title = "Setting up the Gittan web view"
+        body = (f"<p>Building it from <code>{source}</code>. This takes a minute or two the first time; "
+                "this page opens the app by itself when it is ready.</p>")
+    elif state == "failed":
+        detail = escape(getattr(installer, "detail", ""))
+        body = (f"<p>Building the web view from <code>{source}</code> did not work:</p><pre>{detail}</pre>"
+                f"<p>Fix it there, then run <code>npm run hive:install</code> in that folder and reload this page.</p>")
+    else:
+        body = ("<p>The web view is not installed yet. Start <code>gittan serve --hive-src &lt;your gittan-hive folder&gt;</code> "
+                "once, or run <code>npm run hive:install</code> in that folder, then reload this page.</p>")
+    return STATUS_PAGE.format(version=escape(version), refresh=refresh, title=title, body=body)
 
 
 # --- taking over the port ------------------------------------------------------

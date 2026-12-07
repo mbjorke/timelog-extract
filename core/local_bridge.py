@@ -499,7 +499,9 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 if not app_page and path.startswith("/assets/"):
                     cache = "public, max-age=31536000, immutable"
             elif path in ("/", "/index.html"):
-                raw = status_page(str(package_version())).encode("utf-8")
+                from core.hive_install import INSTALLER
+
+                raw = status_page(str(package_version()), INSTALLER).encode("utf-8")
             else:
                 self._send(404, {"error": "not found"}, cors=False)
                 return

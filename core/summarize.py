@@ -59,6 +59,31 @@ PROMPTS = {
     ),
 }
 
+# ``"purpose": "invoice"``: the text a consultant puts on the invoice draft for
+# the customer to read. Customer-facing, so no review notes or internal detail.
+INVOICE_PROMPTS = {
+    "sv": (
+        "Du skriver fakturatext till en kund åt en konsult som fakturerar timmar. Kunden läser texten på fakturan. "
+        "Skriv på svenska, sakligt och kort, utan hype, emojis eller utropstecken. Använd bara uppgifterna nedan; "
+        "hitta aldrig på timmar eller arbete. Använd decimalkomma (1,5 h). Skriv inga belopp eller timpriser.\n"
+        "Format:\n"
+        "1. En rubrikrad: 'Konsultarbete <period>'.\n"
+        "2. 2–6 punkter i formen '- Projekt (N h): vad som gjordes', i ett språk kunden förstår, störst först.\n"
+        "3. Inga interna detaljer: inga filnamn, commit-id, verktygsnamn eller anteckningar om granskning.\n"
+        "Högst 100 ord."
+    ),
+    "en": (
+        "You write invoice text for a customer on behalf of a consultant who bills hours. The customer reads it on "
+        "the invoice. Plain English, short, no hype or emojis. Use only the data below; never invent hours or work. "
+        "Do not write amounts or rates.\n"
+        "Format:\n"
+        "1. A heading line: 'Consulting work <period>'.\n"
+        "2. 2-6 bullets '- Project (N h): what was done', in words the customer understands, largest first.\n"
+        "3. No internal detail: no file names, commit ids, tool names or review notes.\n"
+        "At most 100 words."
+    ),
+}
+
 
 class SummarizeError(ValueError):
     """Bad request or no usable summarize command."""
@@ -101,6 +126,10 @@ def build_prompt(body: dict) -> str:
     language = body.get("language", "sv")
     if not isinstance(language, str) or language not in PROMPTS:
         raise SummarizeError("language must be sv or en")
+    purpose = body.get("purpose", "week")
+    if purpose not in ("week", "invoice"):
+        raise SummarizeError("purpose must be week or invoice")
+    prompts = INVOICE_PROMPTS if purpose == "invoice" else PROMPTS
     lines = []
     total = 0.0
     for row in rows:
@@ -116,7 +145,7 @@ def build_prompt(body: dict) -> str:
         )
     period = _cell(body.get("range") or "", 80) or "this week"
     return (
-        f"{PROMPTS[language]}\n\nPeriod: {period}\nTotal: {total:.2f} h\n\n"
+        f"{prompts[language]}\n\nPeriod: {period}\nTotal: {total:.2f} h\n\n"
         "Time entries (date | project | hours | tag | title):\n" + "\n".join(lines) + "\n"
     )
 

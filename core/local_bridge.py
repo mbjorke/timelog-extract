@@ -314,9 +314,15 @@ class BridgeConfig:
 _REPORT_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
 _REPORT_CACHE_LOCK = threading.Lock()
 _REPORT_RUN_LOCK = threading.Lock()
+# A report this young is answered as is.
 _REPORT_CACHE_SECONDS = 30.0
+# Older, up to this age, it is still answered at once while a fresh one is built
+# in the background: a 90-day report can take a minute, and the page should not
+# wait for it on every load. Saves clear the cache, so edits never show stale.
+_REPORT_STALE_SECONDS = 15 * 60.0
 _REPORT_CACHE_MAX = 4
 _REPORT_EPOCH = 0
+_REPORT_REFRESHING: set[tuple[str, ...]] = set()
 
 
 def clear_report_cache() -> None:
@@ -326,21 +332,13 @@ def clear_report_cache() -> None:
         _REPORT_EPOCH += 1
 
 
-def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
-    key = tuple(args)
-    now = time.monotonic()
-    with _REPORT_CACHE_LOCK:
-        for stale in [k for k, (at, _) in _REPORT_CACHE.items() if now - at >= _REPORT_CACHE_SECONDS]:
-            del _REPORT_CACHE[stale]
-        hit = _REPORT_CACHE.get(key)
-        if hit is not None:
-            return True, hit[1]
+def _run_report(config: BridgeConfig, args: list[str], key: tuple[str, ...], *, force: bool) -> tuple[bool, str]:
     # Own lock: reports never overlap, and a project save is not blocked.
     with _REPORT_RUN_LOCK:
         with _REPORT_CACHE_LOCK:
             epoch = _REPORT_EPOCH
             hit = _REPORT_CACHE.get(key)
-            if hit is not None and time.monotonic() - hit[0] < _REPORT_CACHE_SECONDS:
+            if not force and hit is not None and time.monotonic() - hit[0] < _REPORT_CACHE_SECONDS:
                 return True, hit[1]
         ok, output = config.runner(args)
         if not ok:
@@ -351,6 +349,32 @@ def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
                 while len(_REPORT_CACHE) > _REPORT_CACHE_MAX:
                     _REPORT_CACHE.pop(min(_REPORT_CACHE, key=lambda k: _REPORT_CACHE[k][0]))
     return ok, output
+
+
+def _refresh_in_background(config: BridgeConfig, args: list[str], key: tuple[str, ...]) -> None:
+    def work() -> None:
+        try:
+            _run_report(config, args, key, force=True)
+        finally:
+            with _REPORT_CACHE_LOCK:
+                _REPORT_REFRESHING.discard(key)
+
+    threading.Thread(target=work, daemon=True, name="gittan-report-refresh").start()
+
+
+def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
+    key = tuple(args)
+    now = time.monotonic()
+    with _REPORT_CACHE_LOCK:
+        for old in [k for k, (at, _) in _REPORT_CACHE.items() if now - at >= _REPORT_STALE_SECONDS]:
+            del _REPORT_CACHE[old]
+        hit = _REPORT_CACHE.get(key)
+        if hit is not None:
+            if now - hit[0] >= _REPORT_CACHE_SECONDS and key not in _REPORT_REFRESHING:
+                _REPORT_REFRESHING.add(key)
+                _refresh_in_background(config, args, key)
+            return True, hit[1]
+    return _run_report(config, args, key, force=False)
 
 
 def health_payload() -> dict:
@@ -460,6 +484,14 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "gittan-serve"
         sys_version = ""
+
+        def handle(self) -> None:
+            # A page that reloads or navigates away drops its open requests. That is
+            # normal, not an error worth a traceback in the terminal.
+            try:
+                super().handle()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
 
         def log_message(self, fmt: str, *args) -> None:  # one line per request, no bodies or query strings
             safe_path = urlsplit(self.path).path

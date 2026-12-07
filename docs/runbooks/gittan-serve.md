@@ -60,12 +60,12 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 | --- | --- | --- |
 | `/__gittan/health` | `{}` (GET works too) | version and pid |
 | `/__gittan/billing` | `{}` | customers + project-to-customer map (`billing.json` shape) |
-| `/__gittan/report` | `{}` or `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` | `gittan report` as JSON (last 90 days when the dates are omitted). The week view uses this when no export file is present. |
+| `/__gittan/report` | `{}` or `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` | `gittan report` as JSON (last 90 days when the dates are omitted). The week view uses this when no export file is present. A report up to 30 s old is answered as is; one up to 15 min old is answered at once while a fresh one is built in the background. Saving projects or reported hours clears it. |
 | `/__gittan/projects` | `{"action": "show"}` / `{"action": "set", ...}` | `gittan projects-show` / `projects-set` |
 | `/__gittan/customers` | `{"action": "show"}` / `{"action": "set", ...}` | `gittan customers-show` / `customers-set` |
 | `/__gittan/reported` | `{"action": "show"}` or `{"action": "show", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}` (provide both `from` and `to`, or neither) / `{"action": "set", "items": [...], "dryRun"?}` | read/write confirmed hours in `~/.gittan/reported/YYYY-MM.jsonl` by default (or `$GITTAN_HOME/reported/YYYY-MM.jsonl` when `GITTAN_HOME` is set; same store as `gittan reported review`) |
 | `/__gittan/nocfo-invoice` | `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "dryRun": true/false, "checkReceiver"?: true, "attachTimesheet"?: true}` | preview or create NoCFO sales-invoice **DRAFT**s from confirmed hours and attach a generated timesheet PDF (never accepts or sends; credentials come only from the `gittan serve` environment and local `nocfo auth configure` store `~/.config/nocfo-cli/config.json` — `NOCFO_API_TOKEN` and `NOCFO_BASE_URL` each fall back independently to `api_token` and optional HTTPS `base_url` in `~/.config/nocfo-cli/config.json` when unset, so a stored `base_url` may still apply when `NOCFO_BASE_URL` is unset even if `NOCFO_API_TOKEN` is set in the environment, while `NOCFO_BUSINESS` remains required) |
-| `/__gittan/summarize` | `{"range": "...", "rows": [...], "language": "sv"}` | your AI command, see below |
+| `/__gittan/summarize` | `{"range": "...", "rows": [...], "language": "sv", "purpose"?: "week" \| "invoice"}` | your AI command, see below. `invoice` writes customer-facing invoice text (no amounts, no review notes). |
 
 ## Read-only status routes (GET)
 

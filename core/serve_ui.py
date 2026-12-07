@@ -158,7 +158,7 @@ def process_command(pid: int) -> str:
 
 
 def _is_gittan_serve(command: str) -> bool:
-    return "serve" in command and ("gittan" in command or "timelog_extract" in command)
+    return "serve" in command and any(name in command for name in ("gittan", "timelog_extract", "timelog-extract"))
 
 
 def verified_pid(

@@ -104,7 +104,7 @@ class TakeOverTests(unittest.TestCase):
             8787,
             probe_fn=lambda p: {"ok": True, "gittan": "0.5.0"} if state["alive"] else None,
             pid_fn=lambda p: 777,
-            command_fn=lambda pid: "/opt/homebrew/bin/python3 /Users/x/.local/bin/gittan serve",
+            command_fn=lambda pid: "/opt/homebrew/bin/python3 /Users/x/.local/bin/timelog-extract serve",
             kill_fn=lambda pid, sig: state.update(alive=False),
         )
         self.assertTrue(ok)

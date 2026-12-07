@@ -489,13 +489,14 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
 
             status, kind, cache = 200, "text/html; charset=utf-8", "no-store"
             if ui_ready(config.ui_dir):
-                found = ui_file(config.ui_dir, path)
-                if found is None:
+                hit = ui_file(config.ui_dir, path)
+                if hit is None:
                     self._send(404, {"error": "not found"}, cors=False)
                     return
+                found, app_page = hit
                 raw = found.read_bytes()
                 kind = content_type(found)
-                if "/assets/" in path:
+                if not app_page and path.startswith("/assets/"):
                     cache = "public, max-age=31536000, immutable"
             elif path in ("/", "/index.html"):
                 raw = status_page(str(package_version())).encode("utf-8")

@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 from core.local_bridge import BridgeConfig, make_server
-from core.serve_ui import probe, take_over, ui_file, ui_ready
+from core.serve_ui import install_graceful_stop, probe, take_over, ui_file, ui_ready, verified_pid
 
 
 def _ui(tmp: str) -> Path:
@@ -37,12 +37,17 @@ class UiFileTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def file(self, path):
+        hit = ui_file(self.ui, path)
+        return None if hit is None else (hit[0].name, hit[1])
+
     def test_app_pages_get_index_and_assets_are_files(self):
         self.assertTrue(ui_ready(self.ui))
-        self.assertEqual(ui_file(self.ui, "/").name, "index.html")
-        self.assertEqual(ui_file(self.ui, "/demo/week").name, "index.html")
-        self.assertEqual(ui_file(self.ui, "/assets/index-abc.js").name, "index-abc.js")
-        self.assertIsNone(ui_file(self.ui, "/assets/missing.js"))
+        self.assertEqual(self.file("/"), ("index.html", True))
+        self.assertEqual(self.file("/demo/week"), ("index.html", True))
+        self.assertEqual(self.file("/assets/index-abc.js"), ("index-abc.js", False))
+        self.assertIsNone(self.file("/assets/missing.js"))
+        self.assertIsNone(self.file("/assets/logo"))  # never the app under assets/
 
     def test_nothing_outside_the_folder_or_hidden(self):
         for path in ("/../outside.txt", "/%2e%2e/outside.txt", "/assets/../../outside.txt", "/.env", "/a\\..\\b"):
@@ -50,6 +55,21 @@ class UiFileTests(unittest.TestCase):
         link = self.ui / "link.txt"
         link.symlink_to(Path(self.tmp.name) / "outside.txt")
         self.assertIsNone(ui_file(self.ui, "/link.txt"))
+
+    def test_linked_index_files_do_not_escape(self):
+        outside = Path(self.tmp.name) / "outside.html"
+        outside.write_text("secret", encoding="utf-8")
+        (self.ui / "docs").mkdir()
+        (self.ui / "docs" / "index.html").symlink_to(outside)
+        hit = ui_file(self.ui, "/docs")
+        self.assertTrue(hit is None or hit[0] == (self.ui / "index.html").resolve())
+        (self.ui / "index.html").unlink()
+        (self.ui / "index.html").symlink_to(outside)
+        self.assertIsNone(ui_file(self.ui, "/"))
+        self.assertIsNone(ui_file(self.ui, "/demo/week"))
+
+
+GITTAN = "/usr/bin/python3 -c import timelog_extract; timelog_extract.main() serve"
 
 
 class TakeOverTests(unittest.TestCase):
@@ -60,7 +80,7 @@ class TakeOverTests(unittest.TestCase):
         self.assertIn("another program", msg)
         self.assertEqual(killed, [])
 
-    def test_stops_an_earlier_gittan_by_its_pid(self):
+    def test_stops_an_earlier_gittan_confirmed_by_the_system(self):
         state = {"alive": True}
         killed = []
 
@@ -71,7 +91,8 @@ class TakeOverTests(unittest.TestCase):
         ok, msg = take_over(
             8787,
             probe_fn=lambda p: {"ok": True, "gittan": "0.5.0", "pid": 4242} if state["alive"] else None,
-            pid_fn=lambda p: None,
+            pid_fn=lambda p: 4242,
+            command_fn=lambda pid: GITTAN,
             kill_fn=kill,
         )
         self.assertTrue(ok, msg)
@@ -83,14 +104,62 @@ class TakeOverTests(unittest.TestCase):
             8787,
             probe_fn=lambda p: {"ok": True, "gittan": "0.5.0"} if state["alive"] else None,
             pid_fn=lambda p: 777,
+            command_fn=lambda pid: "/opt/homebrew/bin/python3 /Users/x/.local/bin/gittan serve",
             kill_fn=lambda pid, sig: state.update(alive=False),
         )
         self.assertTrue(ok)
 
-    def test_unknown_pid_says_it_is_already_running(self):
-        ok, msg = take_over(8787, probe_fn=lambda p: {"ok": True, "gittan": "0.5.0"}, pid_fn=lambda p: None)
-        self.assertFalse(ok)
-        self.assertIn("already running", msg)
+    def test_never_signals_a_pid_it_cannot_confirm(self):
+        # A fake health answer cannot steer the signal: bad pids, a pid that is
+        # not the listener, or a listener that is not gittan serve.
+        cases = [
+            dict(claimed=-1, listener=None, command=GITTAN),
+            dict(claimed=0, listener=None, command=GITTAN),
+            dict(claimed=1, listener=None, command=GITTAN),
+            dict(claimed=True, listener=None, command=GITTAN),
+            dict(claimed=555, listener=4242, command=GITTAN),
+            dict(claimed=None, listener=4242, command="/usr/sbin/nginx"),
+            dict(claimed=os.getpid(), listener=None, command=GITTAN),
+        ]
+        for case in cases:
+            pid = verified_pid(8787, case["claimed"], lambda p, c=case: c["listener"], lambda p, c=case: c["command"])
+            self.assertIsNone(pid, case)
+            killed = []
+            ok, msg = take_over(
+                8787,
+                probe_fn=lambda p, c=case: {"ok": True, "gittan": "fake", "pid": c["claimed"]},
+                pid_fn=lambda p, c=case: c["listener"],
+                command_fn=lambda p, c=case: c["command"],
+                kill_fn=lambda *a: killed.append(a),
+            )
+            self.assertFalse(ok)
+            self.assertIn("already running", msg)
+            self.assertEqual(killed, [], case)
+
+
+class GracefulStopTests(unittest.TestCase):
+    def test_sigterm_waits_for_a_write_in_flight(self):
+        code = (
+            "import os, signal, sys, threading, time\n"
+            "from core.serve_ui import install_graceful_stop\n"
+            "class S:\n"
+            "    def shutdown(self): print('shutdown', flush=True)\n"
+            "    def server_close(self): print('closed', flush=True)\n"
+            "lock = threading.Lock(); lock.acquire()\n"
+            "install_graceful_stop(S(), lock)\n"
+            "def finish():\n"
+            "    time.sleep(0.8); print('write done', flush=True); lock.release()\n"
+            "threading.Thread(target=finish).start()\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        proc = subprocess.Popen([sys.executable, "-c", code], cwd=str(Path(__file__).resolve().parents[1]),
+                                stdout=subprocess.PIPE, text=True)
+        self.assertEqual(proc.stdout.readline().strip(), "ready")
+        proc.send_signal(signal.SIGTERM)
+        out, _ = proc.communicate(timeout=15)
+        self.assertEqual(out.split(), ["shutdown", "write", "done", "closed"])
+        self.assertEqual(proc.returncode, 0)
 
 
 class BrowserTests(unittest.TestCase):
@@ -131,6 +200,12 @@ class BrowserTests(unittest.TestCase):
         self.assertIn(b"npm run hive:install", data)
         self.assertEqual(self.get("/demo/week")[0], 404)
 
+    def test_web_view_installed_later_needs_no_restart(self):
+        self.config.ui_dir = Path(self.tmp.name) / "hive"
+        self.assertIn(b"npm run hive:install", self.get("/")[2])
+        _ui(self.tmp.name)
+        self.assertEqual(self.get("/")[2], b"<!doctype html><title>hive</title>")
+
     def test_serves_the_web_view(self):
         self.config.ui_dir = _ui(self.tmp.name)
         status, kind, data = self.get("/demo/week")
@@ -141,6 +216,7 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("javascript", kind)
         self.assertEqual(self.get("/.env")[0], 404)
         self.assertEqual(self.get("/gittan-report.json")[0], 404)  # the app reads this as "no export"
+        self.assertEqual(self.get("/assets/logo")[0], 404)
 
 
 def _free_port() -> int:

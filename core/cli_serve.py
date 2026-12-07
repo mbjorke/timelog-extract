@@ -15,7 +15,7 @@ import typer
 from core.cli_app import app
 from core.config import default_projects_config_option
 from core.local_bridge import BridgeConfig, make_server, normalise_origin
-from core.serve_ui import default_ui_dir, take_over, ui_ready
+from core.serve_ui import default_ui_dir, install_graceful_stop, take_over, ui_ready
 
 DEFAULT_PORT = 8787
 
@@ -51,13 +51,13 @@ def serve(
         port=port,
         projects_config=Path(projects_config).expanduser(),
         allowed_origins=origins,
-        ui_dir=ui_dir if ui_ready(ui_dir) else None,
+        ui_dir=ui_dir,  # checked per request, so installing the web view later needs no restart
     )
     try:
         server = make_server(config)
     except OSError:
         # Most often an earlier gittan serve (another terminal, an older version): replace it.
-        stopped, message = take_over(port)
+        stopped, message = take_over(port, say=typer.echo)
         typer.echo(message, err=not stopped)
         if not stopped:
             raise typer.Exit(code=0 if "already running" in message else 1)
@@ -66,8 +66,9 @@ def serve(
         except OSError as exc:
             typer.echo(f"Could not listen on 127.0.0.1:{port}: {exc}", err=True)
             raise typer.Exit(code=1) from exc
+    install_graceful_stop(server, config.lock)
     url = f"http://127.0.0.1:{config.port}"
-    if config.ui_dir:
+    if ui_ready(config.ui_dir):
         typer.echo(f"Gittan is running. Open {url} in your browser (this machine only).")
     else:
         typer.echo(f"Gittan bridge on {url} (this machine only).")

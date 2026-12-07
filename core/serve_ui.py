@@ -38,12 +38,23 @@ def ui_ready(ui_dir: Optional[Path]) -> bool:
     return bool(ui_dir) and (ui_dir / "index.html").is_file()
 
 
-def ui_file(ui_dir: Path, url_path: str) -> Optional[Path]:
-    """The file for a GET path inside ``ui_dir``, or None.
+def _inside(root: Path, path: Path) -> Optional[Path]:
+    """``path`` resolved, if it is a regular, non-hidden file under ``root``; else None."""
+    real = path.resolve()
+    if root not in real.parents or not real.is_file():
+        return None
+    if any(part.startswith(".") for part in real.relative_to(root).parts):
+        return None
+    return real
 
-    A path that names no file and has no extension is a page of the single-page
-    app, so it gets ``index.html``. Nothing outside ``ui_dir`` is ever served,
-    symlinks included.
+
+def ui_file(ui_dir: Path, url_path: str) -> Optional[tuple[Path, bool]]:
+    """(file, is_app_page) for a GET path inside ``ui_dir``, or None.
+
+    A path that names no file, has no extension and is not under ``assets/`` is
+    a page of the single-page app, so it gets ``index.html`` (``is_app_page``).
+    Every file handed out, index files included, is resolved and checked to be
+    inside ``ui_dir``: nothing outside it is served, symlinks included.
     """
     root = ui_dir.resolve()
     rel = unquote(url_path).lstrip("/")
@@ -52,17 +63,21 @@ def ui_file(ui_dir: Path, url_path: str) -> Optional[Path]:
     parts = [p for p in rel.split("/") if p not in ("", ".")]
     if any(p == ".." or p.startswith(".") for p in parts):
         return None
-    candidate = (root.joinpath(*parts) if parts else root).resolve()
-    if candidate != root and root not in candidate.parents:
+    target = root.joinpath(*parts) if parts else root
+    real_target = target.resolve()
+    if real_target != root and root not in real_target.parents:
         return None
-    if candidate.is_file():
-        return candidate
-    if candidate.is_dir() and (candidate / "index.html").is_file():
-        return candidate / "index.html"
-    if parts and "." in parts[-1]:
+    if real_target.is_file():
+        found = _inside(root, real_target)
+        return (found, False) if found else None
+    if real_target.is_dir():
+        found = _inside(root, real_target / "index.html")
+        if found:
+            return found, True
+    if (parts and "." in parts[-1]) or (parts and parts[0] == "assets"):
         return None  # a missing asset is a 404, not the app
-    index = root / "index.html"
-    return index if index.is_file() else None
+    found = _inside(root, root / "index.html")
+    return (found, True) if found else None
 
 
 def content_type(path: Path) -> str:
@@ -130,28 +145,73 @@ def listening_pid(port: int) -> Optional[int]:
     return pids.pop() if len(pids) == 1 else None
 
 
+def process_command(pid: int) -> str:
+    """The command line of ``pid`` (``ps``, macOS and Linux), or ''."""
+    ps = shutil.which("ps")
+    if not ps:
+        return ""
+    try:
+        done = subprocess.run([ps, "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip()
+
+
+def _is_gittan_serve(command: str) -> bool:
+    return "serve" in command and ("gittan" in command or "timelog_extract" in command)
+
+
+def verified_pid(
+    port: int,
+    claimed: object,
+    pid_fn: Callable[[int], Optional[int]] = listening_pid,
+    command_fn: Callable[[int], str] = process_command,
+) -> Optional[int]:
+    """The pid of the Gittan bridge listening on ``port``, only when it can be confirmed.
+
+    The listener's pid comes from the system (lsof), never from the health
+    answer alone; when the health answer names a pid, it must be the same one.
+    The process must also look like ``gittan serve``.
+    """
+    listener = pid_fn(port)
+    if listener is None and isinstance(claimed, int) and not isinstance(claimed, bool):
+        listener = claimed  # no lsof: fall back to the claim, still checked below
+    elif listener is not None and claimed is not None and claimed != listener:
+        return None
+    if not isinstance(listener, int) or listener <= 1 or listener == os.getpid():
+        return None
+    return listener if _is_gittan_serve(command_fn(listener)) else None
+
+
 def take_over(
     port: int,
     *,
     probe_fn: Callable[[int], Optional[dict]] = probe,
     pid_fn: Callable[[int], Optional[int]] = listening_pid,
+    command_fn: Callable[[int], str] = process_command,
     kill_fn: Callable[[int, int], None] = os.kill,
-    wait_seconds: float = 5.0,
+    wait_seconds: float = 150.0,
+    say: Callable[[str], None] = lambda _msg: None,
 ) -> tuple[bool, str]:
-    """Stop an earlier ``gittan serve`` on ``port``. (stopped, message for the person)."""
+    """Stop an earlier ``gittan serve`` on ``port``. (stopped, message for the person).
+
+    The earlier one gets SIGTERM; a current ``gittan serve`` then stops taking
+    requests and finishes any save or NoCFO draft in flight before it exits
+    (see ``install_graceful_stop``), so this waits for it.
+    """
     found = probe_fn(port)
     if found is None:
         return False, (
             f"Port {port} is used by another program, not Gittan. "
             f"Start Gittan on another port: gittan serve --port {port + 1}"
         )
-    pid = found.get("pid") if isinstance(found.get("pid"), int) else None
-    pid = pid or pid_fn(port)
-    if not pid or pid == os.getpid():
+    pid = verified_pid(port, found.get("pid"), pid_fn, command_fn)
+    if pid is None:
         return False, (
             f"Gittan {found['gittan']} is already running on http://127.0.0.1:{port} and the web view can use it. "
             "To restart it, press Ctrl-C in its terminal and run gittan serve again."
         )
+    say(f"Stopping the earlier Gittan {found['gittan']} (process {pid}) once it has finished any save...")
     try:
         kill_fn(pid, signal.SIGTERM)
     except OSError:
@@ -162,6 +222,30 @@ def take_over(
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         if probe_fn(port) is None:
-            return True, f"Stopped the earlier Gittan {found['gittan']} (process {pid}) and took over port {port}."
+            return True, f"Took over port {port} from the earlier Gittan (process {pid})."
         time.sleep(0.2)
     return False, f"The earlier Gittan (process {pid}) did not stop in time. Try again in a moment."
+
+
+def install_graceful_stop(server, lock, *, grace_seconds: float = 120.0) -> None:
+    """On SIGTERM: stop taking requests, let a save or NoCFO draft in flight finish, then exit.
+
+    Writes (project and customer edits, confirmed hours, NoCFO drafts) all run
+    under ``lock``, so holding it means none is half done.
+    """
+    import threading
+
+    def stop(_signum, _frame):
+        def run():
+            server.shutdown()  # serve_forever returns; no new requests
+            got = lock.acquire(timeout=grace_seconds)
+            try:
+                server.server_close()
+            finally:
+                if got:
+                    lock.release()
+                os._exit(0)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)

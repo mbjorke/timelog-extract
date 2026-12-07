@@ -260,6 +260,7 @@ class ServerTests(unittest.TestCase):
         path = str(self.home / "timelog_projects.json")
         self.assertEqual(calls[0][:3], ["report", "--projects-config", path])
         self.assertIn("--screen-time", calls[0])
+        self.assertNotIn("--shadow-replay", calls[0])  # same hours as `gittan report` in the terminal
         self.request("POST", "report", {"from": "2026-12-01", "to": "2026-12-06"})
         self.assertEqual(len(calls), 1)
 

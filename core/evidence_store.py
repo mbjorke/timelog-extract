@@ -36,7 +36,7 @@ from core.evidence_record import (
     compute_evidence_fingerprint,
     evidence_record_from_event,
 )
-from core.sources import canonical_source_name
+from core.sources import GIT_COMMITS_SOURCE, canonical_source_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -451,6 +451,8 @@ def replay_into_events(
     for _month, rec in read_records(ev_dir):
         raw_source = rec.get("source", "")
         canon_source = canonical_source_name(raw_source)
+        if _is_gittan_data_commit(canon_source, rec):
+            continue
         stored_fp = rec.get("fingerprint")
         canon_fp = compute_evidence_fingerprint(
             canon_source, rec.get("observed_at"), rec.get("detail")
@@ -481,6 +483,22 @@ def replay_into_events(
             }
         )
     return list(live_events) + restored, len(restored)
+
+
+_GITTAN_DATA_REPO = re.compile(r"^\[\.gittan[:\]]")
+
+
+def _is_gittan_data_commit(canon_source: str, rec: Dict[str, Any]) -> bool:
+    """A commit in Gittan's own data repo (``~/.gittan``): evidence syncing itself, not work.
+
+    The commit hook skips that repo now, but older hooks and other devices
+    recorded its autocommits, dozens a day at all hours. Replaying them filled
+    the week with 0.1 h "internal" blocks and glued real sessions together.
+    """
+    if canon_source != GIT_COMMITS_SOURCE:
+        return False
+    detail = str(rec.get("detail") or "")
+    return bool(_GITTAN_DATA_REPO.match(detail)) or str(rec.get("project_at_capture") or "") == ".gittan"
 
 
 def maybe_replay(

@@ -169,8 +169,9 @@ def report_args(body: dict) -> list[str]:
             raise BadRequest(f"{label} must be YYYY-MM-DD") from None
     if start > end:
         raise BadRequest("from must be on or before to")
-    return ["report", "--from", start, "--to", end, "--screen-time", "off",
-            "--shadow-replay", "on", "--format", "json", "--quiet"]
+    # The same hours as `gittan report` in the terminal: no shadow replay, which
+    # adds stored evidence (cloud-agent commits) that the CLI leaves out by default.
+    return ["report", "--from", start, "--to", end, "--screen-time", "off", "--format", "json", "--quiet"]
 
 
 def build_billing(projects_config: Path, data_dir: Optional[Path] = None) -> dict:

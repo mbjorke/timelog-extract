@@ -32,6 +32,15 @@ class PromptTests(unittest.TestCase):
         self.assertIn("golv, inte ett tak", prompt)
         self.assertIn("floor, not a ceiling", build_prompt({"rows": ROWS, "language": "en"}))
 
+    def test_invoice_text_is_for_the_customer(self):
+        prompt = build_prompt({"range": "v48", "rows": ROWS, "purpose": "invoice"})
+        self.assertIn("fakturatext", prompt)
+        self.assertIn("Skriv inga belopp", prompt)
+        self.assertNotIn("Att granska", prompt)
+        self.assertIn("Consulting work", build_prompt({"rows": ROWS, "language": "en", "purpose": "invoice"}))
+        with self.assertRaises(SummarizeError):
+            build_prompt({"rows": ROWS, "purpose": "poem"})
+
     def test_bad_bodies(self):
         for body in ({}, {"rows": []}, {"rows": [{"hours": 99}]}, {"rows": [{"hours": True}]}, {"rows": ROWS, "language": "fi"}, {"rows": ROWS, "language": ["sv"]}):
             with self.assertRaises(SummarizeError, msg=body):

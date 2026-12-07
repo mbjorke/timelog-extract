@@ -276,6 +276,61 @@ class ServerTests(unittest.TestCase):
         self.assertLessEqual(len(_REPORT_CACHE), _REPORT_CACHE_MAX)
         self.assertEqual(len(calls), 5)
 
+    def test_an_older_report_answers_at_once_and_refreshes_in_the_background(self):
+        import time
+
+        release = threading.Event()
+        calls = []
+
+        def runner(args):
+            calls.append(1)
+            if len(calls) > 1:
+                release.wait(5)  # the refresh is slow
+            return True, '{"version": "%d"}' % len(calls)
+
+        self.config.runner = runner
+        body = {"from": "2026-12-01", "to": "2026-12-06"}
+        self.assertEqual(self.request("POST", "report", body)[2]["data"]["version"], "1")
+        key = next(iter(_REPORT_CACHE))
+        _REPORT_CACHE[key] = (time.monotonic() - 120, _REPORT_CACHE[key][1])  # two minutes old
+        started = time.monotonic()
+        status, _, answer = self.request("POST", "report", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["data"]["version"], "1")  # the older one, without waiting
+        self.assertLess(time.monotonic() - started, 2)
+        release.set()
+        deadline = time.monotonic() + 5
+        while _REPORT_CACHE[key][1] != '{"version": "2"}' and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.request("POST", "report", body)[2]["data"]["version"], "2")
+        self.assertEqual(len(calls), 2)
+
+    def test_a_page_that_hangs_up_leaves_no_traceback(self):
+        import io
+        import socket
+        from contextlib import redirect_stderr
+
+        release = threading.Event()
+
+        def runner(args):
+            release.wait(5)
+            return True, '{"version": "4"}'
+
+        self.config.runner = runner
+        raw = json.dumps({"from": "2026-12-01", "to": "2026-12-06"}).encode()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            sock = socket.create_connection(("127.0.0.1", self.config.port))
+            sock.sendall(
+                f"POST /__gittan/report HTTP/1.1\r\nHost: 127.0.0.1:{self.config.port}\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(raw)}\r\n\r\n".encode() + raw
+            )
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+            sock.close()  # the browser reloads: connection reset
+            release.set()
+            time.sleep(0.5)
+        self.assertNotIn("Traceback", err.getvalue())
+
     def test_report_does_not_hold_the_edit_lock(self):
         seen = []
 

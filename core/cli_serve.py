@@ -82,4 +82,9 @@ def serve(
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
     typer.echo("Ctrl-C to stop.")
-    serve_until_stopped(server, config.lock)
+    try:
+        serve_until_stopped(server, config.lock)
+    finally:
+        from core.hive_install import INSTALLER
+
+        INSTALLER.stop()  # a newer gittan serve builds it again; two builds in one clone would collide

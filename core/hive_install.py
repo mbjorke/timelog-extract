@@ -21,8 +21,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -32,6 +34,7 @@ CODE_FOLDERS = (
     "code", "Code", "src", "dev", "Developer", "git", "repos", "GitHub", "Documents/GitHub", "",
 )
 SETTINGS_NAME = "serve.json"
+LOCK_NAME = ".hive-install.lock"
 INSTALL_TIMEOUT = 15 * 60
 
 
@@ -58,7 +61,7 @@ def _read_settings(gittan_home: Path) -> dict:
 
 def remember_hive_source(source: Path, gittan_home: Path) -> None:
     settings = _read_settings(gittan_home)
-    settings["hive_source"] = str(source)
+    settings["hive_source"] = str(source.expanduser().resolve())
     gittan_home.mkdir(parents=True, exist_ok=True)
     _settings_path(gittan_home).write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
@@ -83,25 +86,57 @@ def find_hive_source(gittan_home: Path, home: Optional[Path] = None, env: Option
 Runner = Callable[[list[str], Path, dict], tuple[bool, str]]
 
 
-def _run(cmd: list[str], cwd: Path, env: dict) -> tuple[bool, str]:
-    try:
-        done = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True,
-                              timeout=INSTALL_TIMEOUT, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return False, str(exc)
-    return done.returncode == 0, f"{done.stdout}\n{done.stderr}".strip()
+class _InstallLock:
+    """A lock file shared by every ``gittan serve`` on this machine.
+
+    A restarted server must not start a second build in the same clone while
+    the first one's npm is still running. The lock's descriptor is handed to
+    npm too, so it stays held for as long as any of the build runs, even if
+    the server that started it is gone.
+    """
+
+    def __init__(self, gittan_home: Path):
+        self.path = gittan_home / LOCK_NAME
+        self.fd: Optional[int] = None
+
+    def acquire(self, timeout: float) -> bool:
+        try:
+            import fcntl
+        except ImportError:  # Windows: no shared lock, one server at a time is the norm there
+            return True
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.fd = fd
+                return True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    os.close(fd)
+                    return False
+                time.sleep(0.5)
+
+    def release(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 class HiveInstaller:
     """One background install at a time; its state feeds the status page."""
 
-    def __init__(self, runner: Runner = _run):
-        self.runner = runner
+    def __init__(self, runner: Optional[Runner] = None):
+        self.runner = runner or self._run
         self.state = "idle"  # idle | installing | done | failed
         self.source: Optional[Path] = None
         self.detail = ""
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
+        self._proc: Optional[subprocess.Popen] = None
+        self._pass_fds: tuple[int, ...] = ()
+        self._stopping = False
 
     def start(self, source: Path, gittan_home: Path, npm: str) -> bool:
         with self._lock:
@@ -116,19 +151,74 @@ class HiveInstaller:
         if self._thread:
             self._thread.join(timeout)
 
-    def _install(self, source: Path, gittan_home: Path, npm: str) -> None:
-        env = {**os.environ, "GITTAN_HOME": str(gittan_home)}
-        # npm install is quick when nothing changed, and a pulled clone may need new packages.
-        steps = [[npm, "install", "--no-audit", "--no-fund"], [npm, "run", "hive:install"]]
-        for cmd in steps:
-            ok, output = self.runner(cmd, source, env)
-            if not ok:
-                with self._lock:
-                    self.state = "failed"
-                    self.detail = f"{' '.join(cmd[1:])} failed:\n" + output[-1500:]
-                return
+    def stop(self) -> None:
+        """Stop a build in progress, npm and everything it started (called when serve exits)."""
         with self._lock:
-            self.state = "done"
+            self._stopping = True
+            proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except (AttributeError, OSError):
+            proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (AttributeError, OSError):
+                proc.kill()
+
+    def _run(self, cmd: list[str], cwd: Path, env: dict) -> tuple[bool, str]:
+        with self._lock:
+            if self._stopping:
+                return False, "gittan serve stopped"
+            try:
+                # Own process group, so stop() reaches vite and whatever else npm starts.
+                proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, pass_fds=self._pass_fds,
+                                        start_new_session=os.name == "posix")
+            except OSError as exc:
+                return False, str(exc)
+            self._proc = proc
+        try:
+            output, _ = proc.communicate(timeout=INSTALL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            self.stop()
+            return False, f"took longer than {INSTALL_TIMEOUT // 60} minutes"
+        finally:
+            with self._lock:
+                self._proc = None
+        return proc.returncode == 0, output or ""
+
+    def _install(self, source: Path, gittan_home: Path, npm: str) -> None:
+        lock = _InstallLock(gittan_home)
+        # An earlier gittan serve may still be finishing its build: wait for it instead of starting a second one.
+        if not lock.acquire(INSTALL_TIMEOUT):
+            self._finish("failed", "Another build of the web view is still running. Restart gittan serve in a moment.")
+            return
+        try:
+            self._pass_fds = (lock.fd,) if lock.fd is not None else ()
+            if (gittan_home / "hive" / "index.html").is_file():
+                self._finish("done")  # the earlier build finished it while we waited
+                return
+            env = {**os.environ, "GITTAN_HOME": str(gittan_home)}
+            # npm install is quick when nothing changed, and a pulled clone may need new packages.
+            steps = [[npm, "install", "--no-audit", "--no-fund"], [npm, "run", "hive:install"]]
+            for cmd in steps:
+                ok, output = self.runner(cmd, source, env)
+                if not ok:
+                    self._finish("failed", f"{' '.join(cmd[1:])} failed:\n" + output[-1500:])
+                    return
+            self._finish("done")
+        finally:
+            self._pass_fds = ()
+            lock.release()
+
+    def _finish(self, state: str, detail: str = "") -> None:
+        with self._lock:
+            self.state, self.detail = state, detail
 
 
 INSTALLER = HiveInstaller()

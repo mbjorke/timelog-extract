@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from core.hive_install import (
     HiveInstaller,
+    _InstallLock,
     auto_install,
     find_hive_source,
     is_hive_source,
@@ -98,11 +103,59 @@ class InstallTests(unittest.TestCase):
 
     def test_says_what_is_missing(self):
         installer = HiveInstaller(lambda *a: (True, ""))
-        msg = auto_install(self.root / "empty" / "hive", installer=installer, npm="npm")
+        # Not the developer's own clones: discovery finds nothing here.
+        with mock.patch("core.hive_install.find_hive_source", return_value=None):
+            msg = auto_install(self.root / "empty" / "hive", installer=installer, npm="npm")
         self.assertIn("not installed", msg)
         self.assertEqual(installer.state, "idle")
         msg = auto_install(self.ui_dir, explicit_source=self.clone, installer=installer, npm="")
         self.assertIn("npm is not installed", msg)
+
+    def test_remembers_the_clone_as_an_absolute_path(self):
+        cwd = os.getcwd()
+        os.chdir(self.clone.parent)
+        try:
+            remember_hive_source(Path(self.clone.name), self.ui_dir.parent)
+        finally:
+            os.chdir(cwd)
+        saved = json.loads((self.ui_dir.parent / "serve.json").read_text(encoding="utf-8"))["hive_source"]
+        self.assertEqual(Path(saved), self.clone.resolve())
+
+    @unittest.skipUnless(os.name == "posix", "the shared build lock uses flock")
+    def test_waits_for_a_build_that_is_still_running(self):
+        held = _InstallLock(self.ui_dir.parent)
+        self.assertTrue(held.acquire(1))
+        calls = []
+        installer = HiveInstaller(lambda cmd, cwd, env: (calls.append(cmd) or True, ""))
+        installer.start(self.clone, self.ui_dir.parent, "npm")
+        time.sleep(0.8)
+        self.assertEqual(calls, [], "a second build must not start while the first holds the lock")
+        # the earlier build finishes the web view, then lets go
+        self.ui_dir.mkdir(parents=True)
+        (self.ui_dir / "index.html").write_text("<html></html>", encoding="utf-8")
+        held.release()
+        installer.wait(5)
+        self.assertEqual(installer.state, "done")
+        self.assertEqual(calls, [])
+
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    def test_stop_ends_the_running_build(self):
+        installer = HiveInstaller()
+        slow = [sys.executable, "-c", "import time; time.sleep(60)"]
+        installer.runner = lambda cmd, cwd, env: HiveInstaller._run(installer, slow, cwd, env)
+        installer.start(self.clone, self.ui_dir.parent, "npm")
+        for _ in range(50):
+            if installer._proc is not None:
+                break
+            time.sleep(0.1)
+        proc = installer._proc
+        self.assertIsNotNone(proc)
+        started = time.monotonic()
+        installer.stop()
+        installer.wait(10)
+        self.assertIsNotNone(proc.poll())
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(installer.state, "failed")
 
 
 if __name__ == "__main__":

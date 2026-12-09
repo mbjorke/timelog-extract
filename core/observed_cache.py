@@ -432,12 +432,17 @@ def write_observed_summary(report: "ReportPayload", home: Optional[Path] = None)
     return written
 
 
-def observed_hours_by_project_day(home: Optional[Path] = None) -> Dict[Tuple[str, str], float]:
+def observed_hours_by_project_day(
+    home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
+) -> Dict[Tuple[str, str], float]:
     """Observed hours per ``(project, day)`` from the cache (empty if none).
 
     Values are a keep-max high-water mark across report runs; garbled lines are
-    skipped, never raised."""
-    base = observed_base_dir(home)
+    skipped, never raised. ``data_dir`` is a Gittan data dir itself (as
+    ``gittan serve`` holds it), not a user home."""
+    base = Path(data_dir) / "observed" if data_dir is not None else observed_base_dir(home)
     if not base.is_dir():
         return {}
     latest: Dict[Tuple[str, str], float] = {}
@@ -463,6 +468,8 @@ def observed_hours_by_project_day(home: Optional[Path] = None) -> Dict[Tuple[str
 
 def observed_lifetime_hours(
     home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
 ) -> Tuple[Dict[str, float], Optional[Tuple[str, str]]]:
     """Per-project **ceiling** on hours, and the day window it covers.
 
@@ -482,7 +489,7 @@ def observed_lifetime_hours(
 
     Returns ``({}, None)`` when the cache is empty.
     """
-    per_day = observed_hours_by_project_day(home)
+    per_day = observed_hours_by_project_day(home, data_dir=data_dir)
     if not per_day:
         return {}, None
     totals: Dict[str, float] = {}

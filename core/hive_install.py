@@ -12,8 +12,10 @@ Where to look, first match wins:
 3. ``hive_source`` in ``~/.gittan/serve.json``,
 4. ``gittan-hive`` or ``briox-buddy`` under the usual code folders in ``~``.
 
-Nothing is downloaded by Gittan itself; npm installs the clone's own
-dependencies, as ``npm install`` would by hand. The build holds no personal data.
+With no clone (a pilot user), it downloads the prebuilt release instead and
+checks its sha256 (``core/hive_release.py``). With a clone, nothing is
+downloaded by Gittan itself; npm installs the clone's own dependencies, as
+``npm install`` would by hand. Neither holds personal data.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import signal
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -124,13 +127,26 @@ class _InstallLock:
             self.fd = None
 
 
+@contextmanager
+def install_lock(gittan_home: Path, timeout: float = INSTALL_TIMEOUT):
+    """Hold the machine-wide web view install lock (build or download), or raise TimeoutError."""
+    lock = _InstallLock(gittan_home)
+    if not lock.acquire(timeout):
+        raise TimeoutError("Another install of the web view is still running.")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 class HiveInstaller:
     """One background install at a time; its state feeds the status page."""
 
     def __init__(self, runner: Optional[Runner] = None):
         self.runner = runner or self._run
         self.state = "idle"  # idle | installing | done | failed
-        self.source: Optional[Path] = None
+        self.kind = "build"  # build (from a clone) | download (a release)
+        self.source: Optional[Path | str] = None
         self.detail = ""
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
@@ -142,10 +158,43 @@ class HiveInstaller:
         with self._lock:
             if self.state == "installing":
                 return False
-            self.state, self.source, self.detail = "installing", source, ""
+            self.state, self.kind, self.source, self.detail = "installing", "build", source, ""
         self._thread = threading.Thread(target=self._install, args=(source, gittan_home, npm), daemon=True)
         self._thread.start()
         return True
+
+    def start_download(self, ui_dir: Path, location: str, fetcher=None) -> bool:
+        """Download the prebuilt release in the background (no clone, no npm)."""
+        with self._lock:
+            if self.state == "installing":
+                return False
+            self.state, self.kind, self.source, self.detail = "installing", "download", location, ""
+        self._thread = threading.Thread(target=self._download, args=(ui_dir, location, fetcher), daemon=True)
+        self._thread.start()
+        return True
+
+    def _download(self, ui_dir: Path, location: str, fetcher) -> None:
+        from core.hive_release import HiveReleaseError, fetch, install_release
+
+        lock = _InstallLock(ui_dir.parent)
+        try:
+            got = lock.acquire(INSTALL_TIMEOUT)
+        except OSError as exc:
+            self._finish("failed", f"Could not prepare {ui_dir.parent} for the web view: {exc}")
+            return
+        if not got:
+            self._finish("failed", "Another install of the web view is still running. Restart gittan serve in a moment.")
+            return
+        try:
+            if (ui_dir / "index.html").is_file():
+                self._finish("done")
+                return
+            manifest = install_release(ui_dir, location=location, fetcher=fetcher or fetch)
+            self._finish("done", f"version {manifest.version}")
+        except HiveReleaseError as exc:
+            self._finish("failed", str(exc))
+        finally:
+            lock.release()
 
     def wait(self, timeout: Optional[float] = None) -> None:
         if self._thread:
@@ -235,8 +284,17 @@ def auto_install(ui_dir: Path, *, explicit_source: Optional[Path] = None,
     gittan_home = ui_dir.parent
     source = explicit_source if explicit_source and is_hive_source(explicit_source) else find_hive_source(gittan_home)
     if source is None:
-        return ("The web view is not installed. Clone gittan-hive (briox-buddy) into ~/Workspace/Project, "
-                "or start with gittan serve --hive-src <folder>.")
+        from core.hive_release import HiveReleaseError, downloads_allowed, manifest_location
+
+        if not downloads_allowed():
+            return ("The web view is not installed. Run gittan hive-install, or start with "
+                    "gittan serve --hive-src <your gittan-hive clone>.")
+        try:
+            location = manifest_location(gittan_home)
+        except HiveReleaseError as exc:
+            return f"The web view is not installed: {exc}"
+        installer.start_download(ui_dir, location)
+        return "Downloading the Gittan web view (first run, a few seconds). The page shows it when ready."
     if explicit_source:
         remember_hive_source(source, gittan_home)
     npm = shutil.which("npm") if npm is None else npm

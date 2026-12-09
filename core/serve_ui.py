@@ -106,18 +106,25 @@ def status_page(version: str, installer=None) -> str:
     state = getattr(installer, "state", "idle")
     source = escape(str(getattr(installer, "source", "") or ""))
     refresh, title = "", "Gittan serve is running"
+    download = getattr(installer, "kind", "build") == "download"
     if state in ("installing", "done"):
         refresh = '\n<meta http-equiv="refresh" content="4">'
         title = "Setting up the Gittan web view"
-        body = (f"<p>Building it from <code>{source}</code>. This takes a minute or two the first time; "
+        body = ("<p>Downloading it and checking its checksum. This takes a few seconds; "
+                "this page opens the app by itself when it is ready.</p>" if download else
+                f"<p>Building it from <code>{source}</code>. This takes a minute or two the first time; "
                 "this page opens the app by itself when it is ready.</p>")
+    elif state == "failed" and download:
+        detail = escape(getattr(installer, "detail", ""))
+        body = (f"<p>Downloading the web view did not work:</p><pre>{detail}</pre>"
+                "<p>Check the internet connection, then run <code>gittan hive-install</code> and reload this page.</p>")
     elif state == "failed":
         detail = escape(getattr(installer, "detail", ""))
         body = (f"<p>Building the web view from <code>{source}</code> did not work:</p><pre>{detail}</pre>"
                 f"<p>Fix it there, then run <code>npm run hive:install</code> in that folder and reload this page.</p>")
     else:
-        body = ("<p>The web view is not installed yet. Start <code>gittan serve --hive-src &lt;your gittan-hive folder&gt;</code> "
-                "once, or run <code>npm run hive:install</code> in that folder, then reload this page.</p>")
+        body = ("<p>The web view is not installed yet. Run <code>gittan hive-install</code>, "
+                "or start <code>gittan serve --hive-src &lt;your gittan-hive folder&gt;</code> once, then reload this page.</p>")
     return STATUS_PAGE.format(version=escape(version), refresh=refresh, title=title, body=body)
 
 

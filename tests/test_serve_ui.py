@@ -219,12 +219,12 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("text/html", kind)
         self.assertIn(b"Gittan serve is running", data)
-        self.assertIn(b"npm run hive:install", data)
+        self.assertIn(b"gittan hive-install", data)
         self.assertEqual(self.get("/demo/week")[0], 404)
 
     def test_web_view_installed_later_needs_no_restart(self):
         self.config.ui_dir = Path(self.tmp.name) / "hive"
-        self.assertIn(b"npm run hive:install", self.get("/")[2])
+        self.assertIn(b"gittan hive-install", self.get("/")[2])
         _ui(self.tmp.name)
         self.assertEqual(self.get("/")[2], b"<!doctype html><title>hive</title>")
 
@@ -254,7 +254,7 @@ class RealTakeOverTest(unittest.TestCase):
     def test_second_serve_replaces_the_first(self):
         port = _free_port()
         with tempfile.TemporaryDirectory() as tmp:
-            env = {**os.environ, "GITTAN_HOME": tmp, "HOME": tmp}
+            env = {**os.environ, "GITTAN_HOME": tmp, "HOME": tmp, "GITTAN_HIVE_DOWNLOAD": "0"}
             cmd = [sys.executable, "-c", "import timelog_extract; timelog_extract.main()", "serve", "--port", str(port)]
             first = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:

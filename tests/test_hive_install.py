@@ -104,7 +104,8 @@ class InstallTests(unittest.TestCase):
     def test_says_what_is_missing(self):
         installer = HiveInstaller(lambda *a: (True, ""))
         # Not the developer's own clones: discovery finds nothing here.
-        with mock.patch("core.hive_install.find_hive_source", return_value=None):
+        with mock.patch("core.hive_install.find_hive_source", return_value=None), \
+                mock.patch.dict(os.environ, {"GITTAN_HIVE_DOWNLOAD": "0"}):
             msg = auto_install(self.root / "empty" / "hive", installer=installer, npm="npm")
         self.assertIn("not installed", msg)
         self.assertEqual(installer.state, "idle")

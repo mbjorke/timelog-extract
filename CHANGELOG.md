@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feat: `gittan onboard` (and `/__gittan/onboard` on `gittan serve`) sets up the
+  first customer and project without prompts, so a new user can start from the
+  web view instead of `gittan setup`. Without `--customer` it reports what is set
+  up and which local GitHub clones could become a project. Backups before each save.
 - Feat: `gittan doctor --json` prints the health checks as one JSON object
   (`{name, status, detail, fix}` per check, `counts`, `next_steps`) with a
   plain fix for what a person can fix themselves (e.g. Full Disk Access for

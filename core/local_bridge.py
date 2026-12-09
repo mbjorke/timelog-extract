@@ -16,9 +16,11 @@ project, in the same log as ``gittan intent`` (``core/bridge_intent.py``).
 ``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``). ``/__gittan/unmapped`` lists URL hosts and new
 repos no project claims (``gittan review --json``) and links them to a project
-(``gittan review-apply``, ``core/bridge_unmapped.py``). ``GET /__gittan/doctor``
-returns ``gittan doctor --json`` for the health card (``core/bridge_doctor.py``).
-``GET /__gittan/health`` answers in a browser, and
+(``gittan review-apply``, ``core/bridge_unmapped.py``). ``/__gittan/onboard``
+is the web view's first-run guide: what is set up, and the first customer +
+project (``gittan onboard``, ``core/bridge_onboard.py``).
+``GET /__gittan/doctor`` returns ``gittan doctor --json`` for the health card
+(``core/bridge_doctor.py``). ``GET /__gittan/health`` answers in a browser, and
 every other GET path is the web view, when one is installed
 (``core/serve_ui.py``), or a short status page.
 
@@ -460,6 +462,20 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             projects_config=str(config.projects_config),
             lock=config.lock,
             on_saved=lambda: clear_report_cache(config),
+        )
+    if route == "onboard":
+        from core.bridge_onboard import handle_onboard
+
+        def _after_onboard() -> None:
+            clear_report_cache(config)
+            clear_unmapped_cache()
+
+        return handle_onboard(
+            body,
+            runner=config.runner,
+            projects_config=str(config.projects_config),
+            lock=config.lock,
+            on_saved=_after_onboard,
         )
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:

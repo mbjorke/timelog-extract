@@ -8,7 +8,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 37 |
+| Commands | 38 |
 | Command groups | 2 |
 | Collectors | 22 |
 | Per-project config fields | 18 |
@@ -29,6 +29,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | — | `jira-sync` | Sync TIMELOG-derived hours to Jira worklogs. | (no spec) |
 | — | `map` | Map git remotes and new GitHub repos to projects — nothing saved without approval. | [map-customer-first-flow](../task-prompts/map-customer-first-flow.md) · `not built` |
 | — | `nocfo-invoice` | Create NoCFO sales-invoice DRAFTS from approved (confirmed) hours. Never accepts or sends. | [nocfo-draft-invoice-task](../task-prompts/nocfo-draft-invoice-task.md) · built |
+| — | `onboard` | First customer and project without prompts; without --customer, show what is set up. | (no spec) |
 | — | `projects` | Manage project profiles interactively. | (no spec) |
 | — | `projects-anchor` | Add rules from an anchor plan (stable signals: hosts, repos, dirs by default). | (no spec) |
 | — | `projects-audit` | Count match_terms / tracked_urls hits over deduped collector events (read-only). | (no spec) |

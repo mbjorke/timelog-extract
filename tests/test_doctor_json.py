@@ -47,6 +47,19 @@ class FixHintTests(unittest.TestCase):
         self.assertIsNone(fix_for("Chrome", "ok", "Full Disk Access required"))
         self.assertIsNone(fix_for("Zed", "na", "Not installed"))
 
+    def test_quiet_source_is_not_an_access_problem(self):
+        detail = "Liveness: last event 2026-11-01 — active 3 of the last 30 days — previously active source has gone quiet"
+        self.assertIsNone(fix_for("Chrome", "warn", detail))
+        self.assertIsNone(fix_for("Calendar", "warn", "Something odd"))
+
+    def test_shadowed_install_gets_reinstall_advice(self):
+        detail = "This process: /a/gittan Plain gittan resolves to /b/gittan (older/other install shadows this one)."
+        self.assertEqual(fix_for("CLI (gittan on PATH)", "warn", detail)["key"], "cli_shadow")
+        self.assertEqual(fix_for("CLI (gittan on PATH)", "warn", "`gittan` not on PATH")["key"], "cli_path")
+
+    def test_missing_git_repo_points_to_the_config_file(self):
+        self.assertIn("timelog_projects.json", fix_for("Git commits", "fail", "git_repo path not found (x)")["text"])
+
     def test_setup_and_worklog(self):
         self.assertEqual(fix_for("Project Config", "fail", "Not found: /a/b.json")["key"], "run_setup")
         self.assertEqual(fix_for("Worklogs (Per-project)", "warn", "Per-project worklogs configured (0/2 accessible)")["key"], "worklog_missing")
@@ -82,6 +95,15 @@ class CliTests(unittest.TestCase):
         names = [c["name"] for c in payload["checks"]]
         self.assertIn("Project Config", names)
         self.assertIn("Chrome", names)
+
+    def test_doctor_json_stays_json_with_a_broken_config(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"GITTAN_HOME": tmp}):
+            Path(tmp, "timelog_projects.json").write_text("{not json", encoding="utf-8")
+            result = CliRunner().invoke(app, ["doctor", "--json", "--offline"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Could not read project config", result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertIn("checks", payload)
 
 
 class BridgeTests(unittest.TestCase):

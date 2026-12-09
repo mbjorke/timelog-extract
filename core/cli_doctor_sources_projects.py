@@ -110,6 +110,84 @@ def doctor(
 ):
     """
     Check source access and local integration health, then print a diagnostic table.
+
+    With --json, print the checks as one JSON object (see core/doctor_json.py) and nothing
+    else on stdout: anything a helper prints along the way goes to stderr instead.
+    """
+    if not json_output:
+        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        return
+    import contextlib
+    import json
+    import sys
+
+    out = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+    out.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    out.flush()
+
+
+def _doctor_checks(
+    worklog: Annotated[
+        Optional[str],
+        typer.Option(
+            "--worklog",
+            help="Path to a worklog file (overrides config; recommended: per-project paths in timelog_projects.json).",
+        ),
+    ] = None,
+    github_source: Annotated[
+        str,
+        typer.Option(
+            "--github-source",
+            help="GitHub source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    github_user: Annotated[
+        Optional[str],
+        typer.Option(
+            "--github-user",
+            help="GitHub username(s) for public events; comma-separated for multiple (doctor visibility only).",
+        ),
+    ] = None,
+    toggl_source: Annotated[
+        str,
+        typer.Option(
+            "--toggl-source",
+            help="Toggl source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    jira_sync: Annotated[
+        str,
+        typer.Option(
+            "--jira-sync",
+            help="Jira sync mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    nocfo: Annotated[
+        str,
+        typer.Option(
+            "--nocfo",
+            help="NoCFO readiness check mode: auto, on, or off (read-only).",
+        ),
+    ] = "auto",
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Skip live remote API checks (offline/no-network mode).",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Print the checks as JSON (no table, no prompts) for scripts and the Gittan web view.",
+        ),
+    ] = False,
+):
+    """
+    Check source access and local integration health, then print a diagnostic table.
     
     Parameters:
         worklog (Optional[str]): Path to a worklog file that overrides the configured/workspace worklog.
@@ -446,19 +524,15 @@ def doctor(
         worklog_path=worklog_path,
     )
     if json_output:
-        import json
-
         from core.doctor_json import doctor_payload
 
-        payload = doctor_payload(
+        return doctor_payload(
             table,
             next_steps=next_steps,
             codec_blocked=codec_blocked,
             codec_hint=CODEC_REINSTALL_HINT,
             offline=offline,
         )
-        typer.echo(json.dumps(payload, ensure_ascii=False))
-        return
     console.print(table)
     if codec_blocked:
         console.print(

@@ -37,7 +37,8 @@ FIXES: dict[str, str] = {
     "cli_path": "Run `pipx ensurepath`, open a new terminal, then run `gittan doctor` again.",
     "shadow_log": 'Add "shadow_log": "on" to timelog_projects.json so Gittan keeps its own copy of the evidence.',
     "capture_errors": "Run `gittan doctor` in a terminal to see the capture error, then reinstall Gittan's hooks with `gittan setup`.",
-    "git_repo_missing": "A project's git_repo path no longer exists. Fix it with `gittan projects-set` or in Projects.",
+    "cli_shadow": "Another, older Gittan install runs instead of this one. Reinstall with `curl -fsSL https://gittan.sh/install | bash`, then open a new terminal.",
+    "git_repo_missing": "A project's git_repo path no longer exists. Update git_repo in timelog_projects.json to the repository's current path.",
 }
 
 _PERMISSION_MARKERS = ("full disk access", "no read permission", "operation not permitted", "permission denied")
@@ -67,6 +68,9 @@ def fix_for(name: str, status: str, detail: str) -> Optional[dict[str, str]]:
         return None
     low = detail.lower()
     key: Optional[str] = None
+    if low.startswith("liveness:"):
+        # A source that has gone quiet is not an access problem; there is no fix to suggest.
+        return None
     if any(marker in low for marker in _PERMISSION_MARKERS):
         key = "full_disk_access"
     elif "locked" in low:
@@ -76,14 +80,14 @@ def fix_for(name: str, status: str, detail: str) -> Optional[dict[str, str]]:
     elif name.startswith("Worklog") and ("not found" in low or "(0/" in low):
         key = "worklog_missing"
     elif name.startswith("CLI"):
-        key = "cli_path"
+        key = "cli_shadow" if ("shadows" in low or "also on path" in low or "additional installs" in low) else "cli_path"
     elif name == "Evidence store" and "shadow log: off" in low:
         key = "shadow_log"
     elif name == "Capture errors":
         key = "capture_errors"
     elif name == "Git commits" and "not found" in low:
         key = "git_repo_missing"
-    elif name in ("Chrome", "Screen Time", "Apple Mail", "Calendar", "Safari") and "not found" not in low:
+    elif status == "fail" and name in ("Chrome", "Screen Time", "Apple Mail", "Calendar", "Safari") and "not found" not in low:
         key = "full_disk_access"
     if key is None:
         return None

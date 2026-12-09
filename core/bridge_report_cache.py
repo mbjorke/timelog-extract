@@ -153,7 +153,7 @@ def clear(data_dir: Optional[Path]) -> None:
 
 
 def _run(runner: Runner, data_dir: Optional[Path], args: list[str], key: tuple[str, ...], disk_name: str,
-         *, force: bool) -> ReportAnswer:
+         *, force: bool, record_failure: bool = False) -> ReportAnswer:
     # Own lock: reports never overlap, and a project save is not blocked.
     with RUN_LOCK:
         with CACHE_LOCK:
@@ -163,7 +163,7 @@ def _run(runner: Runner, data_dir: Optional[Path], args: list[str], key: tuple[s
                 return ReportAnswer(True, hit[1], time.monotonic() - hit[0])
         ok, output = runner(args)
         if not ok:
-            if force:
+            if record_failure:
                 with CACHE_LOCK:
                     if epoch == _EPOCH:
                         _REFRESH_FAILED[key] = output[-500:] or "gittan report failed"
@@ -182,12 +182,19 @@ def _refresh_in_background(runner: Runner, data_dir: Optional[Path], args: list[
                            disk_name: str) -> None:
     def work() -> None:
         try:
-            _run(runner, data_dir, args, key, disk_name, force=True)
+            _run(runner, data_dir, args, key, disk_name, force=True, record_failure=True)
         finally:
             with CACHE_LOCK:
                 _REFRESHING.discard(key)
 
     threading.Thread(target=work, daemon=True, name="gittan-report-refresh").start()
+
+
+def fresh_report(runner: Runner, data_dir: Optional[Path], args: list[str], *, default_range: bool) -> ReportAnswer:
+    """Bypass both memory and disk caches to collect fresh data now."""
+    key = tuple(args)
+    disk_name = disk_name_for(key, default_range)
+    return _run(runner, data_dir, args, key, disk_name, force=True, record_failure=False)
 
 
 def cached_report(runner: Runner, data_dir: Optional[Path], args: list[str], *, default_range: bool) -> ReportAnswer:

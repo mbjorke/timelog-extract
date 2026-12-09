@@ -26,6 +26,7 @@ from core import (
     cli_report_status,  # noqa: F401
     cli_reported,  # noqa: F401
     cli_review,  # noqa: F401
+    cli_review_apply,  # noqa: F401
     cli_search,  # noqa: F401
     cli_serve,  # noqa: F401
     cli_sources,  # noqa: F401

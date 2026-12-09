@@ -212,6 +212,83 @@ def _span_project_split(
     return {project: value * scale for project, value in capped.items()}
 
 
+def _merge_intervals(intervals: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    merged: list[tuple[datetime, datetime]] = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            if end > merged[-1][1]:
+                merged[-1] = (merged[-1][0], end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _interval_hours(intervals: list[tuple[datetime, datetime]]) -> float:
+    return sum((end - start).total_seconds() for start, end in intervals) / 3600
+
+
+def _allocate_with_explicit_blocks(
+    session_events: list,
+    hours: float,
+    *,
+    session_duration_hours_fn: Callable[..., float] | None,
+    min_session_minutes: int,
+    min_session_passive_minutes: int,
+    gap_minutes: int,
+) -> Dict[str, float]:
+    """Explicit time blocks (``span_end``) own the time they cover.
+
+    Each block's project keeps its covered time (overlapping blocks share the
+    overlap, so claims never exceed the covered union). Events that fall inside
+    any block get nothing extra; only events outside all blocks compete for the
+    rest of the session.
+    """
+    from core.domain import event_end_ts
+
+    by_project: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
+    all_blocks: list[tuple[datetime, datetime]] = []
+    for event in session_events:
+        if "span_end" not in event or _event_local_ts(event) is None:
+            continue
+        start = _event_local_ts(event)
+        end = event_end_ts({**event, "local_ts": start})
+        project = str(event.get("project") or "").strip() or "Uncategorized"
+        by_project[project].append((start, end))
+        all_blocks.append((start, end))
+
+    covered = _merge_intervals(all_blocks)
+    covered_hours = min(_interval_hours(covered), hours)
+    claims = {p: _interval_hours(_merge_intervals(iv)) for p, iv in by_project.items()}
+    claimed = _cap_allocation_to_session_hours(
+        {p: h for p, h in claims.items() if h > 0}, covered_hours
+    )
+
+    def _inside_block(event: dict) -> bool:
+        ts = _event_local_ts(event)
+        return ts is not None and any(start <= ts <= end for start, end in covered)
+
+    others = [e for e in session_events if "span_end" not in e and not _inside_block(e)]
+    remainder = hours - sum(claimed.values())
+    if remainder > 1e-9 and others:
+        rest = allocate_session_hours_by_project(
+            others,
+            remainder,
+            session_duration_hours_fn=session_duration_hours_fn,
+            min_session_minutes=min_session_minutes,
+            min_session_passive_minutes=min_session_passive_minutes,
+            gap_minutes=gap_minutes,
+        )
+        for project, chunk in rest.items():
+            claimed[project] = claimed.get(project, 0.0) + chunk
+    leftover = hours - sum(claimed.values())
+    if leftover > 1e-9 and claimed:
+        # Session floor (e.g. a short block plus a point event inside it) with no
+        # outside work to take it: keep project totals equal to the session.
+        scale = hours / (hours - leftover)
+        claimed = {project: value * scale for project, value in claimed.items()}
+    return claimed
+
+
 def allocate_session_hours_by_project(
     session_events: list,
     hours: float,
@@ -221,9 +298,24 @@ def allocate_session_hours_by_project(
     min_session_passive_minutes: int = 5,
     gap_minutes: int = 15,
 ) -> Dict[str, float]:
-    """Split session duration across projects; prefer high-signal spans when present."""
+    """Split session duration across projects; prefer high-signal spans when present.
+
+    Explicit time blocks (events with ``span_end``, e.g. a time-report calendar)
+    are allocated first: each block's project keeps the time it covers, and
+    only the rest of the session is split among the other events.
+    """
     if hours <= 0 or not session_events:
         return {}
+
+    if any("span_end" in e for e in session_events):
+        return _allocate_with_explicit_blocks(
+            session_events,
+            hours,
+            session_duration_hours_fn=session_duration_hours_fn,
+            min_session_minutes=min_session_minutes,
+            min_session_passive_minutes=min_session_passive_minutes,
+            gap_minutes=gap_minutes,
+        )
 
     def _remainder_split(remainder: float) -> Dict[str, float]:
         weighted = _weighted_project_split(session_events, remainder)

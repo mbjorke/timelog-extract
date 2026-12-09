@@ -8,9 +8,13 @@ assigned per calendar name (see docs/specs/scheduled-reported-time-bridge.md):
 
 Scope (P1): all-day events are excluded, recurring events are NOT expanded
 (only already-materialized instances are read), and the source is opt-in/off by
-default. The role is attached to each event's private metadata so the future
-reported-time bridge can treat time-report and meetings calendars differently;
-this collector does not itself decide how hours are counted.
+default. The role is attached to each event's private metadata.
+
+Hours: an event in a ``primary_claim`` calendar is a deliberate time entry, so
+it carries ``span_end`` and the session math counts its full duration (a
+09:00-11:00 block is two hours, merged with any overlapping work evidence, not
+added on top). A ``scheduled_context`` event stays a point in time: a meeting
+never becomes worked hours without confirmation.
 """
 
 from __future__ import annotations
@@ -241,6 +245,9 @@ def collect_calendar(
         event["calendar_role"] = role
         event["calendar_name"] = cal_title
         event["calendar_end"] = end_dt
+        if role == ROLE_PRIMARY_CLAIM and end_dt > start_dt:
+            # Time-report block: its duration counts (see core.domain.compute_sessions).
+            event["span_end"] = end_dt
         results.append(event)
 
     return results

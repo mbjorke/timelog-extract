@@ -176,7 +176,7 @@ class DiscoverSyncSourcesTests(unittest.TestCase):
                 mock.patch("collectors.conductor._find_conductor_db", return_value=None),
                 mock.patch.dict(os.environ, {"GITTAN_CALENDAR_NAMES": ""}, clear=False),
             ):
-                sources = discover_sync_sources(cfg_path, data_dir, home=fake_home)
+                sources = discover_sync_sources(cfg_path, data_dir, home=fake_home, workspace_root=root)
 
             by_id = {item["id"]: item for item in sources}
             self.assertEqual(set(by_id.keys()), {"calendar", "github", "claude-code", "timelog", "git"})
@@ -207,11 +207,101 @@ class DiscoverSyncSourcesTests(unittest.TestCase):
                 mock.patch("collectors.conductor._find_conductor_db", return_value=None),
                 mock.patch.dict(os.environ, {"GITTAN_CALENDAR_NAMES": ""}, clear=False),
             ):
-                sources = discover_sync_sources(cfg_path, home=fake_home)
+                sources = discover_sync_sources(cfg_path, home=fake_home, workspace_root=root)
 
             self.assertEqual(len(sources), 1)
             self.assertEqual(sources[0]["id"], "calendar")
             self.assertFalse(sources[0]["ready"])
+
+    def test_unreadable_chrome_folder_does_not_block_discovery_or_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            cfg_path = root / "timelog_projects.json"
+            cfg_path.write_text(json.dumps({"projects": []}), encoding="utf-8")
+
+            with (
+                mock.patch("collectors.calendar.detect_calendar_db", return_value=(None, "missing")),
+                mock.patch("collectors.github.github_source_enabled", return_value=(False, "off")),
+                mock.patch("collectors.toggl.toggl_source_enabled", return_value=(False, "off")),
+                mock.patch("collectors.jira.jira_sync_enabled", return_value=(False, "off")),
+                mock.patch(
+                    "core.nocfo_client.inspect_nocfo_credentials",
+                    return_value=mock.Mock(credentials=None),
+                ),
+                mock.patch("collectors.chrome.chrome_history_paths", side_effect=PermissionError("denied")),
+                mock.patch("collectors.mail.detect_mail_root", return_value=(None, "missing")),
+                mock.patch("collectors.zed._find_zed_db", return_value=None),
+                mock.patch("collectors.conductor._find_conductor_db", return_value=None),
+                mock.patch.dict(os.environ, {"GITTAN_CALENDAR_NAMES": ""}, clear=False),
+            ):
+                sources = discover_sync_sources(cfg_path, home=fake_home, workspace_root=root)
+
+            by_id = {item["id"]: item for item in sources}
+            self.assertIn("chrome", by_id)
+            self.assertFalse(by_id["chrome"]["ready"])
+
+    def test_cursor_detected_from_state_vscdb_or_logs_without_storage_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            state_db = fake_home / "Library" / "Application Support" / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+            state_db.parent.mkdir(parents=True)
+            state_db.write_text("", encoding="utf-8")
+            cfg_path = root / "timelog_projects.json"
+            cfg_path.write_text(json.dumps({"projects": []}), encoding="utf-8")
+
+            with (
+                mock.patch("collectors.calendar.detect_calendar_db", return_value=(None, "missing")),
+                mock.patch("collectors.github.github_source_enabled", return_value=(False, "off")),
+                mock.patch("collectors.toggl.toggl_source_enabled", return_value=(False, "off")),
+                mock.patch("collectors.jira.jira_sync_enabled", return_value=(False, "off")),
+                mock.patch(
+                    "core.nocfo_client.inspect_nocfo_credentials",
+                    return_value=mock.Mock(credentials=None),
+                ),
+                mock.patch("collectors.chrome.chrome_history_paths", return_value=[]),
+                mock.patch("collectors.mail.detect_mail_root", return_value=(None, "missing")),
+                mock.patch("collectors.zed._find_zed_db", return_value=None),
+                mock.patch("collectors.conductor._find_conductor_db", return_value=None),
+                mock.patch.dict(os.environ, {"GITTAN_CALENDAR_NAMES": ""}, clear=False),
+            ):
+                sources = discover_sync_sources(cfg_path, home=fake_home, workspace_root=root)
+
+            by_id = {item["id"]: item for item in sources}
+            self.assertIn("cursor", by_id)
+            self.assertTrue(by_id["cursor"]["ready"])
+
+    def test_default_worklog_detected_without_config_worklog_field(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            (root / "TIMELOG.md").write_text("# TIMELOG\n", encoding="utf-8")
+            cfg_path = root / "timelog_projects.json"
+            cfg_path.write_text(json.dumps({"projects": []}), encoding="utf-8")
+
+            with (
+                mock.patch("collectors.calendar.detect_calendar_db", return_value=(None, "missing")),
+                mock.patch("collectors.github.github_source_enabled", return_value=(False, "off")),
+                mock.patch("collectors.toggl.toggl_source_enabled", return_value=(False, "off")),
+                mock.patch("collectors.jira.jira_sync_enabled", return_value=(False, "off")),
+                mock.patch(
+                    "core.nocfo_client.inspect_nocfo_credentials",
+                    return_value=mock.Mock(credentials=None),
+                ),
+                mock.patch("collectors.chrome.chrome_history_paths", return_value=[]),
+                mock.patch("collectors.mail.detect_mail_root", return_value=(None, "missing")),
+                mock.patch("collectors.zed._find_zed_db", return_value=None),
+                mock.patch("collectors.conductor._find_conductor_db", return_value=None),
+                mock.patch.dict(os.environ, {"GITTAN_CALENDAR_NAMES": ""}, clear=False),
+            ):
+                sources = discover_sync_sources(cfg_path, home=fake_home, workspace_root=root)
+
+            by_id = {item["id"]: item for item in sources}
+            self.assertIn("timelog", by_id)
+            self.assertTrue(by_id["timelog"]["ready"])
 
     def test_get_sync_sources_route_and_post_405(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

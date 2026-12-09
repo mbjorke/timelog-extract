@@ -17,7 +17,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 
-from core.config import load_projects_config_payload
+from core.config import (
+    load_projects_config_payload,
+    resolve_profile_worklog_paths,
+    resolve_worklog_path,
+)
+from core.workspace_root import runtime_workspace_root
 
 ENV_CALENDAR_NAMES = "GITTAN_CALENDAR_NAMES"
 _CONTROL_RE = re.compile(r"[\0\r\n\t]")
@@ -92,20 +97,28 @@ def _readable(path: Path) -> bool:
         return False
 
 
-def _worklog_exists(payload: dict[str, Any], projects_config: Path) -> bool:
-    candidates: list[Path] = []
-    top = payload.get("worklog")
-    if isinstance(top, str) and top.strip():
-        p = Path(top.strip()).expanduser()
-        candidates.append(p if p.is_absolute() else projects_config.parent / p)
-    for profile in payload.get("projects") or []:
-        if not isinstance(profile, dict):
+def _worklog_exists(
+    payload: dict[str, Any],
+    projects_config: Path,
+    *,
+    workspace_root: Optional[Path] = None,
+) -> bool:
+    script_dir = workspace_root if workspace_root is not None else runtime_workspace_root()
+    candidates: list[Path] = [
+        resolve_worklog_path(None, projects_config, payload.get("worklog"), script_dir),
+        *resolve_profile_worklog_paths(
+            payload.get("projects"),
+            config_path=projects_config,
+            script_dir=script_dir,
+        ),
+    ]
+    for path in candidates:
+        try:
+            if path.is_file() and os.access(path, os.R_OK):
+                return True
+        except OSError:
             continue
-        raw = profile.get("worklog")
-        if isinstance(raw, str) and raw.strip():
-            p = Path(raw.strip()).expanduser()
-            candidates.append(p if p.is_absolute() else projects_config.parent / p)
-    return any(p.is_file() and os.access(p, os.R_OK) for p in candidates)
+    return False
 
 
 def _has_git_repo(payload: dict[str, Any]) -> bool:
@@ -119,18 +132,31 @@ def _has_git_repo(payload: dict[str, Any]) -> bool:
     return False
 
 
+def _cursor_readable(user_home: Path) -> bool:
+    cursor_base = user_home / "Library" / "Application Support" / "Cursor"
+    candidates = (
+        cursor_base / "User" / "globalStorage" / "state.vscdb",
+        cursor_base / "User" / "globalStorage" / "storage.json",
+        cursor_base / "User" / "workspaceStorage",
+        cursor_base / "logs",
+    )
+    return any(_readable(path) for path in candidates)
+
+
 def discover_sync_sources(
     projects_config: Path,
     data_dir: Optional[Path] = None,
     *,
     home: Optional[Path] = None,
+    workspace_root: Optional[Path] = None,
 ) -> list[dict[str, Any]]:
     """Inspect local and external systems available to sync against.
 
     Strictly read-only and offline (filesystem + env checks only). Returns one
     dict per detected/configured system: ``{id, name, kind, ready, detail}``.
     Uninstalled local apps are omitted so the count reflects real systems on
-    this machine.
+    this machine. Each optional probe guards against ``OSError`` so an
+    unreadable folder never blocks ``/__gittan/report``.
     """
     from collectors.antigravity import antigravity_base_dir
     from collectors.calendar import detect_calendar_db, parse_calendar_roles
@@ -166,38 +192,53 @@ def discover_sync_sources(
         )
 
     # 1. Calendar (local macOS Calendar DB; includes synced Google/iCloud calendars)
-    cal_db, cal_status = detect_calendar_db(user_home)
-    cal_names = resolve_calendar_names(projects_config, data_dir)
-    cal_roles = parse_calendar_roles(cal_names)
-    if cal_db is not None:
-        if cal_roles:
-            add("calendar", "Calendar", "calendar", True, cal_names)
-        else:
-            add(
-                "calendar",
-                "Calendar",
-                "calendar",
-                False,
-                "Readable; configure calendar_names to include in sync",
-            )
-    elif cal_status == "Full Disk Access required":
-        add("calendar", "Calendar", "calendar", False, cal_status)
+    try:
+        cal_db, cal_status = detect_calendar_db(user_home)
+        cal_names = resolve_calendar_names(projects_config, data_dir)
+        cal_roles = parse_calendar_roles(cal_names)
+        if cal_db is not None:
+            if cal_roles:
+                add("calendar", "Calendar", "calendar", True, cal_names)
+            else:
+                add(
+                    "calendar",
+                    "Calendar",
+                    "calendar",
+                    False,
+                    "Readable; configure calendar_names to include in sync",
+                )
+        elif cal_status == "Full Disk Access required":
+            add("calendar", "Calendar", "calendar", False, cal_status)
+    except OSError:
+        add("calendar", "Calendar", "calendar", False, "Folder unreadable")
 
     # 2. External API systems (credentials/configuration present; no network calls)
-    gh_enabled, _ = github_source_enabled(SimpleNamespace(github_source="auto", github_user=None))
-    if gh_enabled:
-        add("github", "GitHub", "external", True, "Configured")
+    try:
+        gh_enabled, _ = github_source_enabled(SimpleNamespace(github_source="auto", github_user=None))
+        if gh_enabled:
+            add("github", "GitHub", "external", True, "Configured")
+    except OSError:
+        pass
 
-    toggl_enabled, _ = toggl_source_enabled(SimpleNamespace(toggl_source="auto"))
-    if toggl_enabled:
-        add("toggl", "Toggl", "external", True, "Configured")
+    try:
+        toggl_enabled, _ = toggl_source_enabled(SimpleNamespace(toggl_source="auto"))
+        if toggl_enabled:
+            add("toggl", "Toggl", "external", True, "Configured")
+    except OSError:
+        pass
 
-    jira_enabled, _ = jira_sync_enabled(SimpleNamespace(jira_sync="auto"))
-    if jira_enabled:
-        add("jira", "Jira", "external", True, "Configured")
+    try:
+        jira_enabled, _ = jira_sync_enabled(SimpleNamespace(jira_sync="auto"))
+        if jira_enabled:
+            add("jira", "Jira", "external", True, "Configured")
+    except OSError:
+        pass
 
-    if inspect_nocfo_credentials().credentials is not None:
-        add("nocfo", "NoCFO", "external", True, "Credentials present")
+    try:
+        if inspect_nocfo_credentials().credentials is not None:
+            add("nocfo", "NoCFO", "external", True, "Credentials present")
+    except OSError:
+        pass
 
     # 3. Local activity sources (detected & readable on this machine)
     if _readable(user_home / ".claude" / "projects"):
@@ -206,17 +247,26 @@ def discover_sync_sources(
     if _readable(user_home / "Library" / "Application Support" / "Claude" / "local-agent-mode-sessions"):
         add("claude-desktop", "Claude Desktop", "local", True, "Readable")
 
-    if _readable(user_home / "Library" / "Application Support" / "Cursor" / "User" / "globalStorage" / "storage.json"):
+    if _cursor_readable(user_home):
         add("cursor", "Cursor", "local", True, "Readable")
 
-    if any(_readable(base / "logs") for base in vscode_base_dirs(user_home)):
-        add("vscode", "VS Code", "local", True, "Logs readable")
+    try:
+        if any(_readable(base / "logs") for base in vscode_base_dirs(user_home)):
+            add("vscode", "VS Code", "local", True, "Logs readable")
+    except OSError:
+        add("vscode", "VS Code", "local", False, "Folder unreadable")
 
-    if _readable(antigravity_base_dir(user_home) / "logs"):
-        add("antigravity", "Antigravity", "local", True, "Logs readable")
+    try:
+        if _readable(antigravity_base_dir(user_home) / "logs"):
+            add("antigravity", "Antigravity", "local", True, "Logs readable")
+    except OSError:
+        add("antigravity", "Antigravity", "local", False, "Folder unreadable")
 
-    if any(_readable(base / "logs") for base in windsurf_base_dirs(user_home)):
-        add("devin-desktop", "Devin Desktop", "local", True, "Logs readable")
+    try:
+        if any(_readable(base / "logs") for base in windsurf_base_dirs(user_home)):
+            add("devin-desktop", "Devin Desktop", "local", True, "Logs readable")
+    except OSError:
+        add("devin-desktop", "Devin Desktop", "local", False, "Folder unreadable")
 
     if _readable(user_home / ".codex" / "session_index.jsonl"):
         add("codex-ide", "Codex IDE", "local", True, "Readable")
@@ -224,29 +274,44 @@ def discover_sync_sources(
     if _readable(user_home / ".gemini" / "tmp"):
         add("gemini-cli", "Gemini CLI", "local", True, "Readable")
 
-    zed_db = _find_zed_db(user_home)
-    if zed_db is not None and _readable(zed_db):
-        add("zed", "Zed", "local", True, "Readable")
+    try:
+        zed_db = _find_zed_db(user_home)
+        if zed_db is not None and _readable(zed_db):
+            add("zed", "Zed", "local", True, "Readable")
+    except OSError:
+        add("zed", "Zed", "local", False, "Folder unreadable")
 
-    conductor_db = _find_conductor_db(user_home)
-    if conductor_db is not None and _readable(conductor_db):
-        add("conductor", "Conductor", "local", True, "Readable")
+    try:
+        conductor_db = _find_conductor_db(user_home)
+        if conductor_db is not None and _readable(conductor_db):
+            add("conductor", "Conductor", "local", True, "Readable")
+    except OSError:
+        add("conductor", "Conductor", "local", False, "Folder unreadable")
 
-    if chrome_history_paths(user_home):
-        add("chrome", "Chrome", "local", True, "History readable")
+    try:
+        if chrome_history_paths(user_home):
+            add("chrome", "Chrome", "local", True, "History readable")
+    except OSError:
+        add("chrome", "Chrome", "local", False, "Folder unreadable")
 
-    if (
-        lovable_desktop_history_candidates(user_home)
-        or lovable_desktop_has_storage_signals(user_home)
-        or lovable_desktop_has_cache_signals(user_home)
-    ):
-        add("lovable-desktop", "Lovable (desktop)", "local", True, "Readable")
+    try:
+        if (
+            lovable_desktop_history_candidates(user_home)
+            or lovable_desktop_has_storage_signals(user_home)
+            or lovable_desktop_has_cache_signals(user_home)
+        ):
+            add("lovable-desktop", "Lovable (desktop)", "local", True, "Readable")
+    except OSError:
+        add("lovable-desktop", "Lovable (desktop)", "local", False, "Folder unreadable")
 
-    mail_root, _ = detect_mail_root(user_home)
-    if mail_root is not None:
-        add("apple-mail", "Apple Mail", "local", True, "Readable")
+    try:
+        mail_root, _ = detect_mail_root(user_home)
+        if mail_root is not None:
+            add("apple-mail", "Apple Mail", "local", True, "Readable")
+    except OSError:
+        add("apple-mail", "Apple Mail", "local", False, "Folder unreadable")
 
-    if _worklog_exists(payload, projects_config):
+    if _worklog_exists(payload, projects_config, workspace_root=workspace_root):
         add("timelog", "TIMELOG.md", "local", True, "Readable")
 
     if _has_git_repo(payload):

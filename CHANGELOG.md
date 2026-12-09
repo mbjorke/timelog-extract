@@ -14,6 +14,15 @@
 - Packaging: Homebrew formula `packaging/homebrew/gittan.rb`, checked on macOS
   in CI, and `scripts/homebrew_formula.py` to point it at a PyPI release.
 
+- Feat: `gittan onboard` (and `/__gittan/onboard` on `gittan serve`) sets up the
+  first customer and project without prompts, so a new user can start from the
+  web view instead of `gittan setup`. Without `--customer` it reports what is set
+  up and which local GitHub clones could become a project. Backups before each save.
+- Feat: `gittan doctor --json` prints the health checks as one JSON object
+  (`{name, status, detail, fix}` per check, `counts`, `next_steps`) with a
+  plain fix for what a person can fix themselves (e.g. Full Disk Access for
+  Chrome). `GET /__gittan/doctor` on `gittan serve` returns it for the web
+  view's health card; offline by default, `?live=1` adds the API checks.
 - Feat: `/__gittan/report` on `gittan serve` returns `gittan report` as JSON
   (last 90 days, or `from`/`to`) so the web view can show hours without a
   separate export file. Same loopback guards as the other routes.

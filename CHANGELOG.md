@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `gittan doctor --json` prints the health checks as one JSON object
+  (`{name, status, detail, fix}` per check, `counts`, `next_steps`) with a
+  plain fix for what a person can fix themselves (e.g. Full Disk Access for
+  Chrome). `GET /__gittan/doctor` on `gittan serve` returns it for the web
+  view's health card; offline by default, `?live=1` adds the API checks.
 - Feat: `/__gittan/report` on `gittan serve` returns `gittan report` as JSON
   (last 90 days, or `from`/`to`) so the web view can show hours without a
   separate export file. Same loopback guards as the other routes.

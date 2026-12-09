@@ -14,7 +14,8 @@ recorded or requested draft IDs (strictly read-only).
 ``/__gittan/intent`` lists unattributed chat sessions and binds one to a
 project, in the same log as ``gittan intent`` (``core/bridge_intent.py``).
 ``/__gittan/summarize`` runs the person's own configured AI command
-(``core/summarize.py``). ``GET /__gittan/health`` answers in a browser, and
+(``core/summarize.py``). ``GET /__gittan/doctor`` returns ``gittan doctor --json``
+for the health card (``core/bridge_doctor.py``). ``GET /__gittan/health`` answers in a browser, and
 every other GET path is the web view, when one is installed
 (``core/serve_ui.py``), or a short status page.
 
@@ -51,6 +52,8 @@ from core.config import gittan_data_dir, load_projects_config_payload
 from core.customer_files import load_customers
 
 ROUTE_PREFIX = "/__gittan/"
+# Read-only routes answered on GET (see handle_get).
+GET_ROUTES = frozenset({"health", "nocfo-invoice/status", "doctor"})
 MAX_BODY = 200_000  # a week of rows for /summarize; edits are far smaller
 MAX_ITEMS = 50
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -443,8 +446,8 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
         with config.lock:
             return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
-    if route == "nocfo-invoice/status":
-        return 405, {"error": "use GET for nocfo-invoice/status"}
+    if route in ("nocfo-invoice/status", "doctor"):
+        return 405, {"error": f"use GET for {route}"}
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:
         return 404, {"error": "unknown route"}
@@ -478,6 +481,10 @@ def handle_get(route: str, query: str, config: BridgeConfig) -> tuple[int, dict]
         except BadRequest as exc:
             return 400, {"error": str(exc)}
         return 200, run_nocfo_invoice_status(req, config.projects_config, config.data_dir)
+    if route == "doctor":
+        from core.bridge_doctor import run_doctor
+
+        return run_doctor(config.runner, query)
     return 405, {"error": "use POST with a JSON body"}
 
 
@@ -584,7 +591,7 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 self._send_page(path)
                 return
             route = self._route()
-            if route in ("health", "nocfo-invoice/status"):
+            if route in GET_ROUTES:
                 status, payload = handle_get(route, urlsplit(self.path).query, config)
                 self._send(status, payload)
                 return

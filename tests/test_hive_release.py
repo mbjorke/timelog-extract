@@ -74,6 +74,22 @@ class InstallReleaseTest(unittest.TestCase):
         self.install(_release(_tar(GOOD)))
         self.assertFalse((self.ui / "stale.js").exists())
 
+    def test_old_copy_comes_back_when_the_swap_fails(self):
+        from unittest import mock
+
+        self.ui.mkdir()
+        (self.ui / "index.html").write_text("old")
+        real_rename = Path.rename
+
+        def rename(path, target):
+            if path.name == "hive.new":
+                raise OSError("disk full")
+            return real_rename(path, target)
+
+        with mock.patch.object(Path, "rename", rename), self.assertRaises(HiveReleaseError):
+            self.install(_release(_tar(GOOD)))
+        self.assertEqual((self.ui / "index.html").read_text(), "old")
+
     def test_checksum_mismatch_installs_nothing(self):
         archive = _tar(GOOD)
         with self.assertRaisesRegex(HiveReleaseError, "checksum"):

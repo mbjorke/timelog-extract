@@ -231,7 +231,13 @@ def install_release(ui_dir: Path, *, location: str, fetcher: Fetcher = fetch,
         shutil.rmtree(previous, ignore_errors=True)
         if ui_dir.exists():
             ui_dir.rename(previous)
-        staging.rename(ui_dir)
+        try:
+            staging.rename(ui_dir)
+        except BaseException:
+            # Put the working copy back, so a failed update never leaves serve without a web view.
+            if previous.exists() and not ui_dir.exists():
+                previous.rename(ui_dir)
+            raise
         shutil.rmtree(previous, ignore_errors=True)
     except OSError as exc:
         raise HiveReleaseError(f"Could not install the web view in {ui_dir}: {exc}") from exc

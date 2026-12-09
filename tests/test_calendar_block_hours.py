@@ -166,6 +166,34 @@ class BlockHoursTests(unittest.TestCase):
         self.assertAlmostEqual(totals["Acme"], 1.0)
         self.assertAlmostEqual(totals["Beta"], 0.5)
 
+    def test_event_inside_block_gets_no_later_hours(self):
+        events = [
+            _ev("Calendar", _at(9), span_end=_at(11), label="Acme"),
+            _ev("TIMELOG.md", _at(10), project="Beta"),
+            _ev("Cursor", _at(11, 5), project="Gamma"),
+            _ev("Cursor", _at(11, 18), project="Gamma"),
+            _ev("Cursor", _at(11, 30), project="Gamma"),
+        ]
+        overall, totals = _project_hours(events)
+        self.assertAlmostEqual(overall["2026-04-01"]["hours"], 2.5)
+        self.assertAlmostEqual(totals["Acme"], 2.0)
+        self.assertAlmostEqual(totals.get("Beta", 0.0), 0.0)
+        self.assertAlmostEqual(totals["Gamma"], 0.5)
+
+    def test_overlapping_blocks_do_not_swallow_later_work(self):
+        events = [
+            _ev("Calendar", _at(9), span_end=_at(11), label="Acme"),
+            _ev("Calendar", _at(10), project="Beta", span_end=_at(12), label="Beta"),
+            _ev("TIMELOG.md", _at(12, 5), project="Gamma"),
+            _ev("TIMELOG.md", _at(12, 18), project="Gamma"),
+            _ev("TIMELOG.md", _at(12, 30), project="Gamma"),
+        ]
+        overall, totals = _project_hours(events)
+        self.assertAlmostEqual(overall["2026-04-01"]["hours"], 3.5)
+        self.assertAlmostEqual(totals["Acme"] + totals["Beta"], 3.0)
+        self.assertAlmostEqual(totals["Acme"], 1.5)
+        self.assertAlmostEqual(totals["Gamma"], 0.5)
+
 
 class CollectorSpanTests(unittest.TestCase):
     def _collect(self, role):

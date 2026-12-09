@@ -39,8 +39,11 @@ from typing import Callable, Optional
 from urllib.parse import urlsplit
 
 from core import bridge_report_cache as report_cache
-from core.bridge_intent import default_collector as default_intent_collector
-from core.bridge_intent import intent_set, intent_show
+from core.bridge_intent import (
+    default_collector as default_intent_collector,
+    intent_set,
+    intent_show,
+)
 from core.bridge_nocfo import parse_nocfo_request, run_nocfo_invoice
 from core.bridge_nocfo_status import parse_nocfo_status_query, run_nocfo_invoice_status
 from core.bridge_reported import BadRequest, reported_set, reported_show

@@ -11,6 +11,8 @@ prompt-free ``gittan`` commands (``projects-show/-set``, ``customers-show/-set``
 NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
 ``GET /__gittan/nocfo-invoice/status`` reads live NoCFO invoice status for
 recorded or requested draft IDs (strictly read-only).
+``/__gittan/intent`` lists unattributed chat sessions and binds one to a
+project, in the same log as ``gittan intent`` (``core/bridge_intent.py``).
 ``/__gittan/summarize`` runs the person's own configured AI command
 (``core/summarize.py``). ``GET /__gittan/health`` answers in a browser, and
 every other GET path is the web view, when one is installed
@@ -37,6 +39,11 @@ from typing import Callable, Optional
 from urllib.parse import urlsplit
 
 from core import bridge_report_cache as report_cache
+from core.bridge_intent import (
+    default_collector as default_intent_collector,
+    intent_set,
+    intent_show,
+)
 from core.bridge_nocfo import parse_nocfo_request, run_nocfo_invoice
 from core.bridge_nocfo_status import parse_nocfo_status_query, run_nocfo_invoice_status
 from core.bridge_reported import BadRequest, reported_set, reported_show
@@ -308,6 +315,8 @@ class BridgeConfig:
     data_dir: Optional[Path] = None
     # A built web view (gittan-hive) to hand out at /, see core/serve_ui.py.
     ui_dir: Optional[Path] = None
+    # Collects this device's chat sessions for /__gittan/intent (swapped in tests).
+    intent_collector: Callable = default_intent_collector
     # Edits replace a whole file, so they run one at a time.
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -409,6 +418,21 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             if changed:
                 clear_report_cache(config)
             return 200, payload
+        return 400, {"error": "action must be show or set"}
+    if route == "intent":
+        action = body.get("action")
+        try:
+            if action == "show":
+                return 200, intent_show(body, config.projects_config, config.data_dir, config.intent_collector)
+            if action == "set":
+                with config.lock:
+                    payload = intent_set(body, config.projects_config, config.data_dir)
+                clear_report_cache(config)
+                return 200, payload
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
+        except OSError as exc:
+            return 200, {"ok": False, "data": None, "output": f"Could not save the binding: {exc}"}
         return 400, {"error": "action must be show or set"}
     if route == "nocfo-invoice":
         try:

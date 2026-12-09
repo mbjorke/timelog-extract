@@ -1,0 +1,172 @@
+"""Tests for `gittan onboard` (first-run setup without prompts) and /__gittan/onboard."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from typer.testing import CliRunner
+
+from core.bridge_onboard import apply_args, handle_onboard, status_args
+from core.cli import app
+from core.onboarding import (
+    FirstCustomer,
+    LocalRepo,
+    OnboardingError,
+    apply_first_customer,
+    customer_slug,
+    onboarding_status,
+)
+
+
+class OnboardingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.config = self.home / "timelog_projects.json"
+        self.env = patch.dict(os.environ, {"GITTAN_HOME": str(self.home)})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def repos(self):
+        return [LocalRepo(name="acme-site", slug="acme/acme-site", folder="~/Workspace/acme-site", last_used=1.0)]
+
+    def test_status_on_a_new_machine(self):
+        status = onboarding_status(self.config, self.home, repos=self.repos)
+        self.assertFalse(status["config_exists"])
+        self.assertFalse(status["ready"])
+        self.assertEqual(status["projects"], [])
+        self.assertEqual(status["repos"][0]["slug"], "acme/acme-site")
+        self.assertIsNone(status["repos"][0]["linked_to"])
+
+    def test_apply_creates_config_customer_and_project(self):
+        result = apply_first_customer(
+            FirstCustomer(customer="Åbo Konsult AB", project="Webbshop", hourly_rate_eur=95, repos=["https://github.com/acme/acme-site.git"], terms=["Acme weekly"]),
+            self.config,
+            self.home,
+        )
+        self.assertEqual(result["created"], {"customer": True, "project": True, "config": True})
+        saved = json.loads(self.config.read_text(encoding="utf-8"))
+        project = saved["projects"][0]
+        self.assertEqual((project["name"], project["customer"]), ("Webbshop", "Åbo Konsult AB"))
+        self.assertEqual(project["match_terms"], ["webbshop", "acme-site", "acme/acme-site", "acme weekly"])
+        text = (self.home / "invoice" / "customers" / "abo-konsult-ab.yaml").read_text(encoding="utf-8")
+        self.assertIn("hourly_rate_eur: 95", text)
+        self.assertIn("  - Åbo Konsult AB", text)
+        status = onboarding_status(self.config, self.home, repos=self.repos)
+        self.assertTrue(status["ready"])
+        self.assertEqual(status["repos"][0]["linked_to"], "Webbshop")
+
+    def test_running_again_changes_nothing(self):
+        req = FirstCustomer(customer="Acme", project="", hourly_rate_eur=90)
+        apply_first_customer(req, self.config, self.home)
+        again = apply_first_customer(req, self.config, self.home)
+        self.assertFalse(again["changed"])
+        self.assertEqual(list(self.home.glob("timelog_projects.backup.*")), [])
+
+    def test_existing_customer_and_project_are_reused_with_backup(self):
+        self.config.write_text(json.dumps({"projects": [{"name": "Site", "customer": "Site", "match_terms": ["site"]}], "keep": 1}), encoding="utf-8")
+        folder = self.home / "invoice" / "customers"
+        folder.mkdir(parents=True)
+        (folder / "acme.yaml").write_text("# mine\ndisplay_name: Acme Oy\ngittan_customer_keys:\n  - acme\n", encoding="utf-8")
+        result = apply_first_customer(FirstCustomer(customer="ACME", project="site", hourly_rate_eur=80), self.config, self.home)
+        self.assertEqual(result["created"], {"customer": False, "project": False, "config": False})
+        self.assertEqual(result["customer"]["slug"], "acme")
+        saved = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual(saved["keep"], 1)
+        self.assertEqual(saved["projects"][0]["customer"], "ACME")
+        self.assertEqual(len(list(self.home.glob("timelog_projects.backup.*"))), 1)
+        text = (folder / "acme.yaml").read_text(encoding="utf-8")
+        self.assertIn("# mine", text)
+        self.assertIn("hourly_rate_eur: 80", text)
+        self.assertEqual(len(list((folder / ".backup").glob("*.yaml"))), 1)
+
+    def test_dry_run_writes_nothing(self):
+        result = apply_first_customer(FirstCustomer(customer="Acme", project="", hourly_rate_eur=90), self.config, self.home, dry_run=True)
+        self.assertTrue(result["changed"])
+        self.assertFalse(self.config.exists())
+        self.assertFalse((self.home / "invoice").exists())
+
+    def test_refuses_bad_values(self):
+        for req in (
+            FirstCustomer(customer=" ", project=""),
+            FirstCustomer(customer="Acme", project="", hourly_rate_eur=-1),
+            FirstCustomer(customer="Acme", project="", repos=["../etc"]),
+            FirstCustomer(customer="Acme", project="", terms=["ab"]),
+            FirstCustomer(customer="--json", project=""),
+        ):
+            with self.assertRaises(OnboardingError):
+                apply_first_customer(req, self.config, self.home)
+        self.assertFalse(self.config.exists())
+
+    def test_slug(self):
+        self.assertEqual(customer_slug("Åbo Konsult AB"), "abo-konsult-ab")
+        self.assertEqual(customer_slug("株式会社"), "customer")
+
+    def test_cli_json(self):
+        runner = CliRunner()
+        out = runner.invoke(app, ["onboard", "--json", "--no-repos", "--config", str(self.config)])
+        self.assertEqual(out.exit_code, 0, out.output)
+        self.assertFalse(json.loads(out.output)["ready"])
+        out = runner.invoke(app, ["onboard", "--json", "--config", str(self.config), "--customer", "Acme", "--hourly-rate", "95,5"])
+        self.assertEqual(out.exit_code, 0, out.output)
+        self.assertEqual(json.loads(out.output)["customer"]["hourly_rate_eur"], 95.5)
+        out = runner.invoke(app, ["onboard", "--config", str(self.config), "--project", "x"])
+        self.assertNotEqual(out.exit_code, 0)
+
+
+class BridgeOnboardTests(unittest.TestCase):
+    def test_args(self):
+        self.assertEqual(status_args({}), ["onboard", "--json"])
+        self.assertEqual(status_args({"repos": False}), ["onboard", "--json", "--no-repos"])
+        self.assertEqual(
+            apply_args({"customer": "Acme", "project": "Site", "hourlyRate": 95, "repos": ["a/b"], "terms": ["acme"], "dryRun": True}),
+            ["onboard", "--json", "--customer", "Acme", "--project", "Site", "--hourly-rate", "95.00", "--repo", "a/b", "--term", "acme", "--dry-run"],
+        )
+
+    def test_refuses_option_injection_and_bad_bodies(self):
+        lock = threading.Lock()
+        runner = lambda args: (_ for _ in ()).throw(AssertionError("must not run"))  # noqa: E731
+        for body in (
+            {"action": "nope"},
+            {"action": "apply", "customer": "--config=/etc/x"},
+            {"action": "apply", "customer": "Acme", "repos": ["--dry-run"]},
+            {"action": "apply", "customer": "Acme", "hourlyRate": "95"},
+            {"action": "apply", "customer": "Acme", "hourlyRate": True},
+            {"action": "apply", "customer": "Acme\nx"},
+        ):
+            status, _ = handle_onboard(body, runner=runner, projects_config="/c.json", lock=lock)
+            self.assertEqual(status, 400, body)
+
+    def test_apply_clears_report_cache_only_on_real_change(self):
+        calls, saved = [], []
+
+        def runner(args):
+            calls.append(args)
+            return True, json.dumps({"changed": True})
+
+        lock = threading.Lock()
+        handle_onboard({"action": "apply", "customer": "Acme", "dryRun": True}, runner=runner, projects_config="/c.json", lock=lock, on_saved=lambda: saved.append(1))
+        self.assertEqual(saved, [])
+        status, answer = handle_onboard({"action": "apply", "customer": "Acme"}, runner=runner, projects_config="/c.json", lock=lock, on_saved=lambda: saved.append(1))
+        self.assertEqual((status, answer["ok"], saved), (200, True, [1]))
+        self.assertEqual(calls[-1][:3], ["onboard", "--config", "/c.json"])
+
+    def test_route_is_wired(self):
+        from core.local_bridge import BridgeConfig, handle
+
+        config = BridgeConfig(port=8787, projects_config=Path("/c.json"), allowed_origins=frozenset(), runner=lambda a: (True, '{"ready": false}'))
+        status, answer = handle("onboard", {"action": "status"}, config)
+        self.assertEqual((status, answer["data"]), (200, {"ready": False}))
+
+
+if __name__ == "__main__":
+    unittest.main()

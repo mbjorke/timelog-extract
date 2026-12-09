@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feat: `gittan onboard` (and `/__gittan/onboard` on `gittan serve`) sets up the
+  first customer and project without prompts, so a new user can start from the
+  web view instead of `gittan setup`. Without `--customer` it reports what is set
+  up and which local GitHub clones could become a project. Backups before each save.
 - Feat: `/__gittan/report` on `gittan serve` returns `gittan report` as JSON
   (last 90 days, or `from`/`to`) so the web view can show hours without a
   separate export file. Same loopback guards as the other routes.

@@ -12,7 +12,9 @@ NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
 ``GET /__gittan/nocfo-invoice/status`` reads live NoCFO invoice status for
 recorded or requested draft IDs (strictly read-only).
 ``/__gittan/summarize`` runs the person's own configured AI command
-(``core/summarize.py``). ``GET /__gittan/health`` answers in a browser, and
+(``core/summarize.py``). ``/__gittan/onboard`` is the web view's first-run
+guide: what is set up, and the first customer + project
+(``gittan onboard``, ``core/bridge_onboard.py``). ``GET /__gittan/health`` answers in a browser, and
 every other GET path is the web view, when one is installed
 (``core/serve_ui.py``), or a short status page.
 
@@ -421,6 +423,16 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
     if route == "nocfo-invoice/status":
         return 405, {"error": "use GET for nocfo-invoice/status"}
+    if route == "onboard":
+        from core.bridge_onboard import handle_onboard
+
+        return handle_onboard(
+            body,
+            runner=config.runner,
+            projects_config=str(config.projects_config),
+            lock=config.lock,
+            on_saved=lambda: clear_report_cache(config),
+        )
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:
         return 404, {"error": "unknown route"}

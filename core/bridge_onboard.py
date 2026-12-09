@@ -13,6 +13,7 @@ Everything stays on this machine; both files get a backup before a save.
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 from typing import Callable, Optional
@@ -44,8 +45,8 @@ def _rate(value: object) -> Optional[str]:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise BadRequest("hourlyRate must be a number")
-    if not (0 < value < 100_000):
-        raise BadRequest("hourlyRate must be above 0 and below 100000")
+    if not (math.isfinite(value) and 0 < value < 100_000 and round(value, 2) == value):
+        raise BadRequest("hourlyRate must be above 0 and below 100000, with at most 2 decimals")
     return f"{float(value):.2f}"
 
 
@@ -57,6 +58,11 @@ def apply_args(body: dict) -> list[str]:
     customer = _text(body.get("customer"), "customer")
     project = body.get("project")
     rate = _rate(body.get("hourlyRate"))
+    dry_run = False
+    if "dryRun" in body:
+        if not isinstance(body["dryRun"], bool):
+            raise BadRequest("dryRun must be a boolean")
+        dry_run = body["dryRun"]
     return [
         "onboard",
         "--json",
@@ -66,7 +72,7 @@ def apply_args(body: dict) -> list[str]:
         *(["--hourly-rate", rate] if rate else []),
         *[a for r in _texts(body.get("repos"), "repos") for a in ("--repo", r)],
         *[a for t in _texts(body.get("terms"), "terms") for a in ("--term", t)],
-        *(["--dry-run"] if body.get("dryRun") is True else []),
+        *(["--dry-run"] if dry_run else []),
     ]
 
 

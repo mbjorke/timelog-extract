@@ -19,6 +19,7 @@ from core.onboarding import (
     LocalRepo,
     OnboardingError,
     apply_first_customer,
+    clean_repo,
     customer_slug,
     onboarding_status,
 )
@@ -131,12 +132,87 @@ class OnboardingTests(unittest.TestCase):
             FirstCustomer(customer=" ", project=""),
             FirstCustomer(customer="Acme", project="", hourly_rate_eur=-1),
             FirstCustomer(customer="Acme", project="", repos=["../etc"]),
+            FirstCustomer(customer="Acme", project="", repos=["/etc/passwd"]),
+            FirstCustomer(customer="Acme", project="", repos=["acme/.."]),
+            FirstCustomer(customer="Acme", project="", repos=["-bad/repo"]),
+            FirstCustomer(customer="Acme", project="", repos=["acme/-repo"]),
+            FirstCustomer(customer="Acme", project="", repos=["acme/a/b"]),
             FirstCustomer(customer="Acme", project="", terms=["ab"]),
             FirstCustomer(customer="--json", project=""),
         ):
             with self.assertRaises(OnboardingError):
                 apply_first_customer(req, self.config, self.home)
         self.assertFalse(self.config.exists())
+
+    def test_clean_repo_accepts_generic_valid_github_names(self):
+        for raw, expected in (
+            ("acme/docs", "acme/docs"),
+            ("acme/auth", "acme/auth"),
+            ("acme/report", "acme/report"),
+            ("acme/.github", "acme/.github"),
+            ("https://github.com/acme/docs.git/", "acme/docs"),
+            ("git@github.com:acme/auth.git", "acme/auth"),
+        ):
+            self.assertEqual(clean_repo(raw), expected)
+        result = apply_first_customer(
+            FirstCustomer(customer="Acme", project="Docs", hourly_rate_eur=90, repos=["acme/docs", "acme/auth", "acme/report"]),
+            self.config,
+            self.home,
+        )
+        self.assertIn("acme/docs", result["project"]["match_terms"])
+        self.assertIn("acme/auth", result["project"]["match_terms"])
+        self.assertIn("acme/report", result["project"]["match_terms"])
+
+    def test_status_links_project_name_default_and_exact_slug_priority(self):
+        self.config.write_text(
+            json.dumps(
+                {
+                    "projects": [
+                        {"name": "project-alpha"},
+                        {"name": "project-beta", "match_terms": ["beta-term"]},
+                        {"name": "opt-out-repo", "match_terms": []},
+                        {"name": "First", "match_terms": ["api"]},
+                        {"name": "Second", "match_terms": ["otherco/api"]},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def fake_repos():
+            return [
+                LocalRepo(name="project-alpha", slug="acme/project-alpha", folder="~/code/project-alpha", last_used=5.0),
+                LocalRepo(name="project-beta", slug="acme/project-beta", folder="~/code/project-beta", last_used=4.0),
+                LocalRepo(name="opt-out-repo", slug="acme/opt-out-repo", folder="~/code/opt-out-repo", last_used=3.0),
+                LocalRepo(name="api", slug="otherco/api", folder="~/code/otherco-api", last_used=2.0),
+                LocalRepo(name="api", slug="firstco/api", folder="~/code/firstco-api", last_used=1.0),
+            ]
+
+        status = onboarding_status(self.config, self.home, repos=fake_repos)
+        linked = {r["slug"]: r["linked_to"] for r in status["repos"]}
+        self.assertEqual(linked["acme/project-alpha"], "project-alpha")
+        self.assertEqual(linked["acme/project-beta"], "project-beta")
+        self.assertIsNone(linked["acme/opt-out-repo"])
+        self.assertEqual(linked["otherco/api"], "Second")
+        self.assertEqual(linked["firstco/api"], "First")
+
+    def test_status_handles_non_list_projects_without_crashing(self):
+        for bad in ({"projects": None}, {"projects": 42}):
+            self.config.write_text(json.dumps(bad), encoding="utf-8")
+            status = onboarding_status(self.config, self.home, repos=None)
+            self.assertEqual(status["projects"], [])
+            self.assertFalse(status["ready"])
+            self.assertTrue(any("'projects' must be a list" in p for p in status["problems"]))
+
+    def test_cli_plain_text_shows_config_problems(self):
+        self.config.write_text("{not valid json", encoding="utf-8")
+        runner = CliRunner()
+        out = runner.invoke(app, ["onboard", "--no-repos", "--config", str(self.config)])
+        self.assertEqual(out.exit_code, 0, out.output)
+        self.assertIn("Projects: 0", out.output)
+        self.assertIn("Problem:", out.output)
+        self.assertIn(self.config.name, out.output)
+        self.assertNotIn("Next: gittan onboard --customer", out.output)
 
     def test_slug(self):
         self.assertEqual(customer_slug("Åbo Konsult AB"), "abo-konsult-ab")
@@ -172,10 +248,22 @@ class BridgeOnboardTests(unittest.TestCase):
             {"action": "apply", "customer": "Acme", "repos": ["--dry-run"]},
             {"action": "apply", "customer": "Acme", "hourlyRate": "95"},
             {"action": "apply", "customer": "Acme", "hourlyRate": True},
+            {"action": "apply", "customer": "Acme", "hourlyRate": 95.555},
+            {"action": "apply", "customer": "Acme", "hourlyRate": float("inf")},
+            {"action": "apply", "customer": "Acme", "hourlyRate": float("nan")},
+            {"action": "apply", "customer": "Acme", "dryRun": "true"},
+            {"action": "apply", "customer": "Acme", "dryRun": 1},
+            {"action": "apply", "customer": "Acme", "dryRun": None},
             {"action": "apply", "customer": "Acme\nx"},
         ):
             status, _ = handle_onboard(body, runner=runner, projects_config="/c.json", lock=lock)
             self.assertEqual(status, 400, body)
+
+    def test_args_accepts_explicit_false_dry_run_and_two_decimal_rate(self):
+        self.assertEqual(
+            apply_args({"customer": "Acme", "hourlyRate": 95.55, "dryRun": False}),
+            ["onboard", "--json", "--customer", "Acme", "--hourly-rate", "95.55"],
+        )
 
     def test_apply_clears_report_cache_only_on_real_change(self):
         calls, saved = [], []

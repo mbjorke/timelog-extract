@@ -58,10 +58,12 @@ def onboard(
             return
         typer.echo(f"Projects config: {status['config_path']}" + ("" if status["config_exists"] else " (not created yet)"))
         typer.echo(f"Projects: {len(status['projects'])} · customers: {len(status['customers'])} · billable: {'yes' if status['ready'] else 'no'}")
+        for problem in status["problems"]:
+            typer.echo(f"Problem: {problem}")
         free = [r for r in status["repos"] if not r["linked_to"]]
         if free:
             typer.echo("Local repos not in a project yet: " + ", ".join(r["slug"] for r in free[:10]))
-        if not status["ready"]:
+        if not status["ready"] and not status["problems"]:
             typer.echo('Next: gittan onboard --customer "Name" --hourly-rate 95 --repo owner/name')
         return
     request = FirstCustomer(

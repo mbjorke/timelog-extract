@@ -44,11 +44,13 @@ from core.customer_files import (
     read_customer_text,
     write_customer,
 )
-from core.github_slug_match import is_plausible_github_slug
 
 MAX_NAME = 120
 MAX_TERM = 120
 MAX_REPOS = 40
+# GitHub syntax only (no activity-text exclusions like docs/auth/report, which are valid repo names).
+_GH_OWNER_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$")
+_GH_REPO_RE = re.compile(r"^[a-z0-9._][a-z0-9._-]{0,99}$")
 
 
 class OnboardingError(ValueError):
@@ -77,10 +79,19 @@ def clean_repo(raw: object) -> str:
     for prefix in ("https://github.com/", "http://github.com/", "github.com/", "git@github.com:"):
         if slug.startswith(prefix):
             slug = slug[len(prefix):]
-    slug = slug.removesuffix(".git").strip("/")
-    if not slug or len(slug) > 200 or not is_plausible_github_slug(slug):
+    slug = slug.rstrip("/").removesuffix(".git").rstrip("/")
+    parts = slug.split("/")
+    if len(parts) != 2 or len(slug) > 200:
         raise OnboardingError(f"{raw!r} is not a GitHub repo such as owner/name")
-    return slug
+    owner, repo = parts
+    if (
+        not _GH_OWNER_RE.fullmatch(owner)
+        or not _GH_REPO_RE.fullmatch(repo)
+        or repo in (".", "..")
+        or ".." in repo
+    ):
+        raise OnboardingError(f"{raw!r} is not a GitHub repo such as owner/name")
+    return f"{owner}/{repo}"
 
 
 def customer_slug(name: str) -> str:
@@ -165,15 +176,30 @@ def discover_local_repos(limit: int = MAX_REPOS) -> list[LocalRepo]:
     return sorted(found.values(), key=lambda r: r.last_used, reverse=True)[:limit]
 
 
+def _profile_link_terms(profile: dict) -> set[str]:
+    terms = {_norm(t) for t in _terms(profile)}
+    pname = _norm(profile.get("name", ""))
+    # Mirror normalize_profile: project name matches unless match_terms is explicitly empty.
+    if pname and (terms or "match_terms" not in profile):
+        terms.add(pname)
+    return terms
+
+
 def _linked(slug: str, name: str, profiles: list[dict]) -> Optional[str]:
     """The project whose match terms already cover this repo, if any."""
+    wanted_slug = _norm(slug)
+    wanted_name = _norm(name)
+    bare_match: Optional[str] = None
     for profile in profiles:
         if not _enabled(profile):
             continue  # reports skip a disabled project, so it claims nothing
-        terms = {_norm(t) for t in _terms(profile)}
-        if slug in terms or _norm(name) in terms:
-            return str(profile.get("name", "")).strip()
-    return None
+        terms = _profile_link_terms(profile)
+        project_name = str(profile.get("name", "")).strip()
+        if wanted_slug in terms:
+            return project_name
+        if bare_match is None and wanted_name in terms:
+            bare_match = project_name
+    return bare_match
 
 
 def onboarding_status(
@@ -189,7 +215,11 @@ def onboarding_status(
     except (OSError, ValueError) as exc:
         payload = {"projects": []}
         problems.append(f"{config_path.name}: {exc}")
-    profiles = [p for p in payload.get("projects", []) if isinstance(p, dict) and str(p.get("name", "")).strip()]
+    raw_projects = payload.get("projects", [])
+    if not isinstance(raw_projects, list):
+        problems.append(f"{config_path.name}: 'projects' must be a list")
+        raw_projects = []
+    profiles = [p for p in raw_projects if isinstance(p, dict) and str(p.get("name", "")).strip()]
     customers, customer_problems = load_customers(data_dir)
     problems.extend(customer_problems)
 

@@ -381,6 +381,8 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             # How old these hours are, and whether newer ones are being built (ask again shortly).
             "ageSeconds": round(answer.age_seconds, 1),
             "refreshing": answer.refreshing,
+            # Older hours because building newer ones failed (the page stops waiting and says so).
+            "refreshError": answer.refresh_error[:500],
         }
     if route == "summarize":
         from core.summarize import SummarizeError, summarize

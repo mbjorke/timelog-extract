@@ -374,6 +374,31 @@ class ServerTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(self.request("POST", "report", {})[2]["data"]["version"], "2")
 
+    def test_a_failed_refresh_is_told_once_with_the_older_hours(self):
+        calls = []
+
+        def runner(args):
+            calls.append(1)
+            if len(calls) == 1:
+                return True, '{"version": "1"}'
+            return False, "collector exploded"
+
+        self.config.runner = runner
+        self.request("POST", "report", {})
+        _REPORT_CACHE.clear()  # restart: the next answer comes from disk and starts a rebuild
+        self.assertTrue(self.request("POST", "report", {})[2]["refreshing"])
+        deadline = time.monotonic() + 5
+        while len(calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.1)
+        told = self.request("POST", "report", {})[2]
+        self.assertEqual(told["data"]["version"], "1")
+        self.assertFalse(told["refreshing"])
+        self.assertIn("collector exploded", told["refreshError"])
+        again = self.request("POST", "report", {})[2]
+        self.assertEqual(again["refreshError"], "")  # told once; this ask tries again
+        self.assertTrue(again["refreshing"])
+
     def test_another_projects_config_never_shows_the_saved_hours(self):
         from core import bridge_report_cache as cache
 

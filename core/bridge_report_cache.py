@@ -39,6 +39,8 @@ CACHE_MAX = 4
 DISK_MAX_SECONDS = 7 * 24 * 3600.0
 _EPOCH = 0
 _REFRESHING: set[tuple[str, ...]] = set()
+# Why the last background build failed, per request shape; told once, then a new build is tried.
+_REFRESH_FAILED: dict[tuple[str, ...], str] = {}
 
 
 @dataclass
@@ -47,6 +49,8 @@ class ReportAnswer:
     output: str
     age_seconds: float = 0.0
     refreshing: bool = False
+    # Set when these are older hours because building newer ones failed.
+    refresh_error: str = ""
 
 
 def cache_dir(data_dir: Path) -> Path:
@@ -141,6 +145,7 @@ def clear(data_dir: Optional[Path]) -> None:
     global _EPOCH
     with CACHE_LOCK:
         REPORT_CACHE.clear()
+        _REFRESH_FAILED.clear()
         _EPOCH += 1
         if data_dir is not None:
             for path in cache_dir(data_dir).glob("report-*.json"):
@@ -158,8 +163,13 @@ def _run(runner: Runner, data_dir: Optional[Path], args: list[str], key: tuple[s
                 return ReportAnswer(True, hit[1], time.monotonic() - hit[0])
         ok, output = runner(args)
         if not ok:
+            if force:
+                with CACHE_LOCK:
+                    if epoch == _EPOCH:
+                        _REFRESH_FAILED[key] = output[-500:] or "gittan report failed"
             return ReportAnswer(ok, output)
         with CACHE_LOCK:
+            _REFRESH_FAILED.pop(key, None)
             if epoch == _EPOCH:
                 REPORT_CACHE[key] = (time.monotonic(), output)
                 while len(REPORT_CACHE) > CACHE_MAX:
@@ -198,6 +208,10 @@ def cached_report(runner: Runner, data_dir: Optional[Path], args: list[str], *, 
             else:
                 (age, output), from_disk = saved, True
         if output is not None:
+            failed = _REFRESH_FAILED.pop(key, None)
+            if failed is not None:
+                # Say once that newer hours could not be built; the next ask tries again.
+                return ReportAnswer(True, output, age, False, failed)
             # A report from disk is from before a restart (or another day): always build a new one.
             refreshing = from_disk or age >= FRESH_SECONDS
             if refreshing and key not in _REFRESHING:

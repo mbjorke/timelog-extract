@@ -252,6 +252,17 @@ class HomebrewFormulaUpdaterTest(unittest.TestCase):
         self.assertEqual(self.formula.read_text(), before)
 
 
+class OpenBrowserTest(unittest.TestCase):
+    def test_flags_win_then_terminal_and_env(self):
+        from core.cli_serve import should_open_browser
+
+        self.assertTrue(should_open_browser(True, False, {"GITTAN_SERVE_NO_OPEN": "1"}))
+        self.assertFalse(should_open_browser(False, True, {}))
+        self.assertTrue(should_open_browser(None, True, {}))
+        self.assertFalse(should_open_browser(None, False, {}))
+        self.assertFalse(should_open_browser(None, True, {"GITTAN_SERVE_NO_OPEN": "1"}))
+
+
 class BackgroundDownloadTest(unittest.TestCase):
     def test_serve_downloads_when_there_is_no_clone(self):
         with tempfile.TemporaryDirectory() as tmp:

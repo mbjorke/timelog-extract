@@ -24,6 +24,13 @@ from core.serve_ui import default_ui_dir, serve_until_stopped, take_over, ui_rea
 DEFAULT_PORT = 8787
 
 
+def should_open_browser(flag: Optional[bool], interactive: bool, env) -> bool:
+    """--open/--no-open win; otherwise open when run in a terminal, unless GITTAN_SERVE_NO_OPEN is set."""
+    if flag is not None:
+        return flag
+    return interactive and not env.get("GITTAN_SERVE_NO_OPEN")
+
+
 @app.command("serve")
 def serve(
     port: Annotated[int, typer.Option(help="Port on 127.0.0.1.")] = DEFAULT_PORT,
@@ -90,7 +97,7 @@ def serve(
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
     typer.echo("Ctrl-C to stop.")
-    if open_browser if open_browser is not None else (sys.stdout.isatty() and not os.environ.get("GITTAN_SERVE_NO_OPEN")):
+    if should_open_browser(open_browser, sys.stdout.isatty(), os.environ):
         # After the server is listening, so the first request finds it.
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     from core.local_bridge import prewarm_report

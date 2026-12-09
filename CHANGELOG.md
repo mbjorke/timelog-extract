@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-09
+
 - Feat: `gittan serve` installs the Gittan web view by itself for people
   without a gittan-hive clone: it downloads the prebuilt release
   (`gittan-hive.json` manifest + `.tar.gz`), checks size and sha256, unpacks

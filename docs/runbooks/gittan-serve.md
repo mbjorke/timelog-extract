@@ -72,6 +72,7 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 | Route | Query parameters | Runs |
 | --- | --- | --- |
 | `/__gittan/nocfo-invoice/status` | optional `from=YYYY-MM-DD&to=YYYY-MM-DD` (together), `ids=101,102` (positive integer invoice IDs, max 50), `offset=0` (non-negative integer), `limit=50` (`1..50`) | strictly read-only live status lookup via `GET /v1/invoicing/{business}/invoice/{id}/` for drafts recorded in the local NoCFO op-log (and/or requested `ids`). Pages up to `limit` drafts per call with `totalMatched`, `offset`, `limit`, `remaining`, `hasMore`, and `nextOffset` metadata (`summary.totalMatched` / `summary.truncated`), runs lookups with bounded concurrency and an overall wall-clock budget, and returns per-draft `state` (`ok`, `deleted` on HTTP 404, or `error`), live `invoiceStatus` (`DRAFT`, `ACCEPTED`, `PAID`, `CREDIT_LOSS`), `invoiceNumber`, `attachmentCount`, `totalAmount`, `updatedAt`, and `checkedAt`. Never mutates invoices or leaks `NOCFO_API_TOKEN` / `NOCFO_BUSINESS`. |
+| `/__gittan/doctor` | optional `live=1` | `gittan doctor --json` for the web view's health card: each check as `{name, status: ok\|warn\|fail\|na, detail, fix}` where `fix` is `{key, text}` (a plain next step, e.g. `full_disk_access`) or `null`, plus `counts` and `next_steps`. Offline by default (no GitHub/NoCFO calls); `live=1` adds the live API checks. Read-only. |
 
 ## Week summary with your own AI
 

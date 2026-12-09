@@ -6,8 +6,8 @@
 class Gittan < Formula
   desc "Local-first time reports from your AI, IDE, browser and mail activity"
   homepage "https://gittan.sh"
-  url "https://files.pythonhosted.org/packages/89/20/7096c19c5d953d81a38c3484c9f85cde1ae4168928be18c93123bda125d6/timelog_extract-0.5.0.tar.gz"
-  sha256 "9125284704335c4bb809b62f8eebb72b771ba2491b4802c66f04244a589d060a"
+  url "https://files.pythonhosted.org/packages/86/74/6c285e7d54bc65761aaefca1928370a5fffa258d942190f4f6140a084692/timelog_extract-0.6.0.tar.gz"
+  sha256 "caadc67331982d17e30571f55da37d7706908f309edffb4118b15236d69f76df"
   license "GPL-3.0-or-later"
 
   depends_on "python@3.13"
@@ -31,5 +31,6 @@ class Gittan < Formula
 
   test do
     assert_match version.to_s, shell_output("#{bin}/gittan -V")
+    assert_match "--no-open", shell_output("#{bin}/gittan serve --help")
   end
 end

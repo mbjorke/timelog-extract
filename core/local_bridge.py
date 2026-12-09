@@ -12,7 +12,9 @@ NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
 ``GET /__gittan/nocfo-invoice/status`` reads live NoCFO invoice status for
 recorded or requested draft IDs (strictly read-only).
 ``/__gittan/summarize`` runs the person's own configured AI command
-(``core/summarize.py``). ``GET /__gittan/health`` answers in a browser, and
+(``core/summarize.py``). ``/__gittan/unmapped`` lists URL hosts and new
+repos no project claims (``gittan review --json``) and links them to a project
+(``gittan review-apply``, ``core/bridge_unmapped.py``). ``GET /__gittan/health`` answers in a browser, and
 every other GET path is the web view, when one is installed
 (``core/serve_ui.py``), or a short status page.
 
@@ -40,6 +42,7 @@ from core import bridge_report_cache as report_cache
 from core.bridge_nocfo import parse_nocfo_request, run_nocfo_invoice
 from core.bridge_nocfo_status import parse_nocfo_status_query, run_nocfo_invoice_status
 from core.bridge_reported import BadRequest, reported_set, reported_show
+from core.bridge_unmapped import clear_cache as clear_unmapped_cache, handle_unmapped
 from core.config import gittan_data_dir, load_projects_config_payload
 from core.customer_files import load_customers
 
@@ -289,7 +292,8 @@ Runner = Callable[[list[str]], tuple[bool, str]]
 def run_gittan(args: list[str]) -> tuple[bool, str]:
     """This same Gittan, in a child process, so each request is one plain CLI run."""
     cmd = [sys.executable, "-c", "import timelog_extract; timelog_extract.main()", *args]
-    timeout = 180 if args[:1] == ["report"] else 60
+    # report and review (which runs a report) read every source; edits are quick.
+    timeout = 180 if args[:1] in (["report"], ["review"]) else 60
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
@@ -421,6 +425,14 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             return 200, run_nocfo_invoice(req, config.projects_config, config.data_dir)
     if route == "nocfo-invoice/status":
         return 405, {"error": "use GET for nocfo-invoice/status"}
+    if route == "unmapped":
+        return handle_unmapped(
+            body,
+            runner=config.runner,
+            projects_config=str(config.projects_config),
+            lock=config.lock,
+            on_saved=lambda: clear_report_cache(config),
+        )
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:
         return 404, {"error": "unknown route"}
@@ -441,6 +453,7 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
     good = ok and data is not None
     if good and args[0] == "projects-set" and "--dry-run" not in args:
         clear_report_cache(config)
+        clear_unmapped_cache()
     return 200, {"ok": good, "data": data, "output": "" if good else output}
 
 

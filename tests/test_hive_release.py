@@ -271,6 +271,28 @@ class OpenBrowserTest(unittest.TestCase):
         self.assertFalse(should_open_browser(None, True, {"GITTAN_SERVE_NO_OPEN": "1"}))
 
 
+    def test_serve_schedules_the_browser_only_when_asked(self):
+        from unittest import mock
+
+        from typer.testing import CliRunner
+
+        import core.cli_serve as cli_serve
+        from core.cli_app import app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ui = Path(tmp) / "hive"
+            ui.mkdir()
+            (ui / "index.html").write_text("<!doctype html>")
+            for flag, expected in (("--open", 1), ("--no-open", 0)):
+                with mock.patch.object(cli_serve, "make_server"), \
+                        mock.patch.object(cli_serve, "serve_until_stopped"), \
+                        mock.patch("core.local_bridge.prewarm_report"), \
+                        mock.patch.object(cli_serve.threading, "Timer") as timer:
+                    result = CliRunner().invoke(app, ["serve", "--ui", str(ui), flag])
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(timer.call_count, expected, flag)
+
+
 class BackgroundDownloadTest(unittest.TestCase):
     def test_serve_downloads_when_there_is_no_clone(self):
         with tempfile.TemporaryDirectory() as tmp:

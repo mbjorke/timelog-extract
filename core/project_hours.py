@@ -280,6 +280,12 @@ def _allocate_with_explicit_blocks(
         )
         for project, chunk in rest.items():
             claimed[project] = claimed.get(project, 0.0) + chunk
+    leftover = hours - sum(claimed.values())
+    if leftover > 1e-9 and claimed:
+        # Session floor (e.g. a short block plus a point event inside it) with no
+        # outside work to take it: keep project totals equal to the session.
+        scale = hours / (hours - leftover)
+        claimed = {project: value * scale for project, value in claimed.items()}
     return claimed
 
 

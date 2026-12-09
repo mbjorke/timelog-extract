@@ -194,6 +194,14 @@ class BlockHoursTests(unittest.TestCase):
         self.assertAlmostEqual(totals["Acme"], 1.5)
         self.assertAlmostEqual(totals["Gamma"], 0.5)
 
+    def test_session_floor_stays_with_the_block_project(self):
+        events = [
+            _ev("Calendar", _at(9), span_end=_at(9, 2), label="Acme"),
+            _ev("TIMELOG.md", _at(9, 1)),
+        ]
+        overall, totals = _project_hours(events)
+        self.assertAlmostEqual(totals["Acme"], overall["2026-04-01"]["hours"])
+
 
 class CollectorSpanTests(unittest.TestCase):
     def _collect(self, role):

@@ -230,11 +230,19 @@ class HomebrewFormulaUpdaterTest(unittest.TestCase):
         self.formula = Path(tempfile.mkdtemp()) / "gittan.rb"
         self.formula.write_text('class Gittan < Formula\n  url "old"\n  sha256 "old"\nend\n')
 
+    def _pypi(self, urls):
+        from unittest import mock
+
+        res = mock.MagicMock()
+        res.__enter__.return_value = io.BytesIO(json.dumps({"urls": urls}).encode())
+        return mock.patch("urllib.request.urlopen", return_value=res)
+
     def test_updates_url_and_sha(self):
         from unittest import mock
 
-        with mock.patch.object(self.mod, "FORMULA", self.formula), \
-                mock.patch.object(self.mod, "sdist", return_value=("https://x/t-0.6.0.tar.gz", "b" * 64)):
+        urls = [{"packagetype": "bdist_wheel", "url": "w", "digests": {"sha256": "c" * 64}},
+                {"packagetype": "sdist", "url": "https://x/t-0.6.0.tar.gz", "digests": {"sha256": "b" * 64}}]
+        with mock.patch.object(self.mod, "FORMULA", self.formula), self._pypi(urls):
             self.assertEqual(self.mod.main(["0.6.0"]), 0)
         text = self.formula.read_text()
         self.assertIn('url "https://x/t-0.6.0.tar.gz"', text)
@@ -246,8 +254,8 @@ class HomebrewFormulaUpdaterTest(unittest.TestCase):
         before = self.formula.read_text()
         with mock.patch.object(self.mod, "FORMULA", self.formula):
             self.assertEqual(self.mod.main(["latest"]), 2)
-            with mock.patch.object(self.mod, "sdist", side_effect=SystemExit("no sdist")), \
-                    self.assertRaises(SystemExit):
+            wheel_only = [{"packagetype": "bdist_wheel", "url": "w", "digests": {"sha256": "c" * 64}}]
+            with self._pypi(wheel_only), self.assertRaises(SystemExit):
                 self.mod.main(["0.6.0"])
         self.assertEqual(self.formula.read_text(), before)
 

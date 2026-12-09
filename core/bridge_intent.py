@@ -10,7 +10,7 @@ decision about one conversation, not a rule that spills onto future events.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -55,12 +55,13 @@ def _window(body: dict) -> Tuple[datetime, datetime]:
 
     start = parse_day(body["from"], "from") if body.get("from") is not None else None
     end = parse_day(body["to"], "to") if body.get("to") is not None else None
-    if start and end and start > end:
-        raise BadRequest("from must not be after to")
     local_tz = datetime.now().astimezone().tzinfo or timezone.utc
-    # No range: the last 7 days, the same span the week view opens on.
+    # No start: the 7 days ending at `to` (or today), the span the week view opens on.
     if start is None:
-        start = (datetime.now(local_tz).date() - timedelta(days=6)).isoformat()
+        anchor = date.fromisoformat(end) if end else datetime.now(local_tz).date()
+        start = (anchor - timedelta(days=6)).isoformat()
+    if end and start > end:
+        raise BadRequest("from must not be after to")
     return get_date_range(start, end, local_tz)
 
 

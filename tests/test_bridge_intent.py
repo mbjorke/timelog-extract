@@ -15,7 +15,7 @@ from core.local_bridge import BridgeConfig, handle
 
 PROJECTS = {
     "projects": [
-        {"name": "kettu-portal", "customer": "Kettu Logistics Oy", "match_terms": ["kettu"]},
+        {"name": "project-alpha", "customer": "Client A", "match_terms": ["alpha"]},
         {"name": "internal", "match_terms": ["gittan"]},
     ]
 }
@@ -43,9 +43,9 @@ class IntentBridgeTests(unittest.TestCase):
         def collector(profiles, dt_from, dt_to):
             self.seen.append((dt_from, dt_to))
             return [
-                _event("abc-1", "Offert till lager", 90),
-                _event("abc-1", "Offert till lager", 30),
-                _event("def-2", "Kettu login bug", 10, project="kettu-portal"),
+                _event("abc-1", "Draft a quote", 90),
+                _event("abc-1", "Draft a quote", 30),
+                _event("def-2", "Alpha login bug", 10, project="project-alpha"),
             ]
 
         self.config = BridgeConfig(
@@ -63,20 +63,20 @@ class IntentBridgeTests(unittest.TestCase):
         status, body = handle("intent", {"action": "show", "from": "2026-12-01", "to": "2026-12-07"}, self.config)
         self.assertEqual(status, 200)
         data = body["data"]
-        self.assertEqual(data["projects"], ["kettu-portal", "internal"])
+        self.assertEqual(data["projects"], ["project-alpha", "internal"])
         self.assertEqual([s["session"] for s in data["sessions"]], ["abc-1"])
         row = data["sessions"][0]
-        self.assertEqual(row["label"], "Offert till lager")
+        self.assertEqual(row["label"], "Draft a quote")
         self.assertEqual(row["events"], 2)
         self.assertEqual(row["spanMinutes"], 60)
         self.assertEqual((data["from"], data["to"]), ("2026-12-01", "2026-12-07"))
 
     def test_bind_then_the_session_leaves_the_queue(self):
         status, body = handle(
-            "intent", {"action": "set", "bindings": [{"session": "ABC-1", "project": "kettu-portal"}]}, self.config
+            "intent", {"action": "set", "bindings": [{"session": "ABC-1", "project": "project-alpha"}]}, self.config
         )
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["data"]["bound"], [{"session": "abc-1", "project": "kettu-portal"}])
+        self.assertEqual(body["data"]["bound"], [{"session": "abc-1", "project": "project-alpha"}])
         records = read_intents(path=self.home / "intent-capture.jsonl")
         self.assertEqual(records[0]["via"], "hive")
         _status, body = handle("intent", {"action": "show"}, self.config)
@@ -86,7 +86,7 @@ class IntentBridgeTests(unittest.TestCase):
         status, body = handle(
             "intent",
             {"action": "set", "bindings": [
-                {"session": "abc-1", "project": "kettu-portal"},
+                {"session": "abc-1", "project": "project-alpha"},
                 {"session": "x-9", "project": "phantom"},
             ]},
             self.config,
@@ -94,6 +94,13 @@ class IntentBridgeTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("phantom", body["error"])
         self.assertFalse((self.home / "intent-capture.jsonl").exists())
+
+    def test_only_a_past_to_gives_the_week_ending_there(self):
+        status, body = handle("intent", {"action": "show", "to": "2026-01-10"}, self.config)
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["data"]["from"], body["data"]["to"]), ("2026-01-04", "2026-01-10"))
+        dt_from, dt_to = self.seen[-1]
+        self.assertLess(dt_from, dt_to)
 
     def test_bad_requests(self):
         for body in (

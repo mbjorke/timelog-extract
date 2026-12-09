@@ -223,7 +223,13 @@ This spec is phase 0 (design). The build is tracked in
    not built.
 5. **Invoice + Lovable feed read the same layer**; **Calendar collector** (this
    spec's original phase 2, `scheduled_context`/meetings) feeds in parallel via
-   the `gittan-source-collector` skill — not built.
+   the `gittan-source-collector` skill — collector **built** (opt-in, macOS
+   Calendar). **Duration for `primary_claim` calendars built** (Dec 2026): an
+   event carries `span_end`, so `core.domain.compute_sessions` counts the whole
+   block as session time (merged with overlapping work evidence, never added on
+   top); `scheduled_context` events stay points in time. Not yet built: writing
+   these blocks as `reported_time` records, corroboration annotations, and
+   non-macOS input (ICS / Google Calendar API).
 
 ## Open questions
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import json
 import tarfile
@@ -129,6 +130,7 @@ class InstallReleaseTest(unittest.TestCase):
         self.assertEqual(install_release(self.ui, location=BASE + "gittan-hive.json", fetcher=_release(_tar(GOOD)),
                                          expect_version="v0.1.0").version, "0.1.0")
 
+    @unittest.skipUnless(importlib.util.find_spec("fcntl"), "the shared lock needs fcntl")
     def test_cli_waits_for_the_shared_lock(self):
         from core.hive_install import install_lock
 
@@ -165,9 +167,89 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaises(HiveReleaseError):
             manifest_location(home, version="latest; rm", env={})
 
+    def test_a_cut_off_download_is_a_release_error(self):
+        import http.client
+        from unittest import mock
+
+        res = mock.MagicMock()
+        res.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"abc", 10)
+        with mock.patch("urllib.request.urlopen", return_value=res), \
+                self.assertRaisesRegex(HiveReleaseError, "Could not download"):
+            fetch("https://example.com/gittan-hive.json", 100)
+
     def test_refuses_plain_http(self):
         with self.assertRaisesRegex(HiveReleaseError, "plain http"):
             fetch("http://example.com/gittan-hive.json", 100)
+
+
+class HiveInstallCommandTest(unittest.TestCase):
+    def setUp(self):
+        from typer.testing import CliRunner
+
+        import core.cli_hive  # noqa: F401
+        from core.cli_app import app
+
+        self.runner, self.app = CliRunner(), app
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ui = str(Path(self.tmp.name) / "hive")
+
+    def run_cli(self, *args):
+        from unittest import mock
+
+        fetcher = _release(_tar(GOOD))
+        real = install_release
+        with mock.patch("core.cli_hive.install_release",
+                        side_effect=lambda ui, **kw: real(ui, **{**kw, "fetcher": fetcher})) as spy:
+            result = self.runner.invoke(self.app, ["hive-install", "--ui", self.ui, *args])
+        return result, spy
+
+    def test_json_success_and_forwarding(self):
+        result, spy = self.run_cli("--manifest", BASE + "gittan-hive.json", "--version", "0.1.0", "--json")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(json.loads(result.output)["version"], "0.1.0")
+        self.assertEqual(spy.call_args.kwargs["location"], BASE + "gittan-hive.json")
+        self.assertEqual(spy.call_args.kwargs["expect_version"], "0.1.0")
+
+    def test_json_failure_exits_1(self):
+        result, _ = self.run_cli("--manifest", BASE + "gittan-hive.json", "--version", "0.2.0", "--json")
+        self.assertEqual(result.exit_code, 1)
+        body = json.loads(result.output)
+        self.assertFalse(body["ok"])
+        self.assertIn("0.2.0", body["error"])
+
+
+class HomebrewFormulaUpdaterTest(unittest.TestCase):
+    def setUp(self):
+        import importlib
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        self.mod = importlib.import_module("homebrew_formula")
+        self.formula = Path(tempfile.mkdtemp()) / "gittan.rb"
+        self.formula.write_text('class Gittan < Formula\n  url "old"\n  sha256 "old"\nend\n')
+
+    def test_updates_url_and_sha(self):
+        from unittest import mock
+
+        with mock.patch.object(self.mod, "FORMULA", self.formula), \
+                mock.patch.object(self.mod, "sdist", return_value=("https://x/t-0.6.0.tar.gz", "b" * 64)):
+            self.assertEqual(self.mod.main(["0.6.0"]), 0)
+        text = self.formula.read_text()
+        self.assertIn('url "https://x/t-0.6.0.tar.gz"', text)
+        self.assertIn(f'sha256 "{"b" * 64}"', text)
+
+    def test_bad_input_leaves_the_formula_alone(self):
+        from unittest import mock
+
+        before = self.formula.read_text()
+        with mock.patch.object(self.mod, "FORMULA", self.formula):
+            self.assertEqual(self.mod.main(["latest"]), 2)
+            with mock.patch.object(self.mod, "sdist", side_effect=SystemExit("no sdist")), \
+                    self.assertRaises(SystemExit):
+                self.mod.main(["0.6.0"])
+        self.assertEqual(self.formula.read_text(), before)
 
 
 class BackgroundDownloadTest(unittest.TestCase):

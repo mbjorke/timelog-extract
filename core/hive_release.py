@@ -24,6 +24,7 @@ Where releases come from, first match wins:
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -122,7 +123,7 @@ def fetch(location: str, limit: int) -> bytes:
         if exc.code == 404:
             raise HiveReleaseError(f"No web view release at {location}.") from exc
         raise HiveReleaseError(f"Download failed ({exc.code}): {location}") from exc
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # HTTPException: e.g. IncompleteRead
         raise HiveReleaseError(f"Could not download {location}: {getattr(exc, 'reason', exc)}") from exc
     if len(data) > limit:
         raise HiveReleaseError(f"{location} is larger than expected.")

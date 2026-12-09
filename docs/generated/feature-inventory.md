@@ -8,7 +8,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 36 |
+| Commands | 37 |
 | Command groups | 2 |
 | Collectors | 22 |
 | Per-project config fields | 18 |
@@ -25,6 +25,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | — | `doctor` | Check source access and local integration health, then print a diagnostic table. | (no spec) |
 | — | `evidence` | Show shadow-log health, or manage your local evidence (export / erase / prune). | (no spec) |
 | — | `evidence-check` | Quick evidence-health check for source coverage vs Screen Time. | (no spec) |
+| — | `hive-install` | Download the Gittan web view, check its sha256 and install it for gittan serve. | (no spec) |
 | — | `intent` | Ask which project each unattributed chat session belongs to. | [session-intent-binding-task](../task-prompts/session-intent-binding-task.md) · built |
 | — | `jira-sync` | Sync TIMELOG-derived hours to Jira worklogs. | (no spec) |
 | — | `map` | Map git remotes and new GitHub repos to projects — nothing saved without approval. | [map-customer-first-flow](../task-prompts/map-customer-first-flow.md) · `not built` |

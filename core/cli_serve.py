@@ -7,11 +7,15 @@ served from anywhere; the data stays on this machine.
 from __future__ import annotations
 
 import os
+import sys
+import threading
+import webbrowser
 from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
 
+import core.cli_hive  # noqa: F401  (registers `gittan hive-install`)
 from core.cli_app import app
 from core.config import default_projects_config_option
 from core.local_bridge import BridgeConfig, make_server, normalise_origin
@@ -38,6 +42,10 @@ def serve(
     hive_src: Annotated[
         Optional[str],
         typer.Option("--hive-src", help="Your gittan-hive (briox-buddy) clone. Used to build the web view when none is installed; remembered."),
+    ] = None,
+    open_browser: Annotated[
+        Optional[bool],
+        typer.Option("--open/--no-open", help="Open the web view in your browser. Default: yes when run in a terminal."),
     ] = None,
 ):
     """Serve ~/.gittan to the Gittan web view on 127.0.0.1 only. Ctrl-C stops it."""
@@ -82,6 +90,9 @@ def serve(
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
     typer.echo("Ctrl-C to stop.")
+    if open_browser if open_browser is not None else (sys.stdout.isatty() and not os.environ.get("GITTAN_SERVE_NO_OPEN")):
+        # After the server is listening, so the first request finds it.
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     from core.local_bridge import prewarm_report
 
     prewarm_report(config)  # the hours are ready (or the last ones on disk) when the browser asks

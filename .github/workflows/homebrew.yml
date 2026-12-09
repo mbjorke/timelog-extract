@@ -1,0 +1,36 @@
+# Installs packaging/homebrew/gittan.rb on a real Mac, the way a pilot user's
+# `brew install mbjorke/tap/gittan` would, and runs it.
+name: Homebrew formula
+
+on:
+  pull_request:
+    paths:
+      - "packaging/homebrew/**"
+      - ".github/workflows/homebrew.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the formula in a local tap
+        run: |
+          brew tap-new --no-git local/gittan
+          cp packaging/homebrew/gittan.rb "$(brew --repository local/gittan)/Formula/gittan.rb"
+      - name: brew install
+        run: brew install --build-from-source local/gittan/gittan
+      - name: brew test
+        run: brew test local/gittan/gittan
+      - name: Run it
+        run: |
+          gittan -V
+          gittan --help | head -20
+          brew info local/gittan/gittan

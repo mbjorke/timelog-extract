@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Feat: `gittan serve` installs the Gittan web view by itself for people
+  without a gittan-hive clone: it downloads the prebuilt release
+  (`gittan-hive.json` manifest + `.tar.gz`), checks size and sha256, unpacks
+  plain files only and swaps it into `~/.gittan/hive`. A local clone is still
+  built first when there is one. `gittan hive-install [--version X]
+  [--manifest URL|FILE]` updates or pins it; `GITTAN_HIVE_DOWNLOAD=0` turns the
+  automatic download off. The web view stays a separate program, not part of
+  this package. `gittan serve` now opens the browser when run in a terminal
+  (`--no-open` to skip).
+- Packaging: Homebrew formula `packaging/homebrew/gittan.rb`, checked on macOS
+  in CI, and `scripts/homebrew_formula.py` to point it at a PyPI release.
+
 - Feat: `/__gittan/report` on `gittan serve` returns `gittan report` as JSON
   (last 90 days, or `from`/`to`) so the web view can show hours without a
   separate export file. Same loopback guards as the other routes.

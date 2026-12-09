@@ -1,22 +1,17 @@
-# Homebrew packaging (tap) — staging files
+# Homebrew formula for Gittan
 
-**Authoritative instructions:** [`docs/runbooks/homebrew-tap.md`](../../docs/runbooks/homebrew-tap.md).
+[`gittan.rb`](gittan.rb) is the formula. It lives here so CI can check it on a
+real Mac (`.github/workflows/homebrew.yml`); people install it from a tap repo.
 
-This folder holds **notes and checksum snapshots** only. The real tap lives in a **separate** GitHub repo (e.g. `homebrew-gittan`), not in this application repository.
+Pilot install (once the tap repo exists):
 
-## PyPI sdist snapshot (timelog-extract 0.2.11)
+```bash
+brew install mbjorke/tap/gittan
+gittan serve          # downloads the web view on first run, opens the browser
+```
 
-Used when writing [`docs/runbooks/homebrew-tap.md`](../../docs/runbooks/homebrew-tap.md); **update on each release**.
+- Tap repo: `mbjorke/homebrew-tap` (public), file `Formula/gittan.rb`. Homebrew drops the `homebrew-` prefix, so the tap is `mbjorke/tap`.
+- New release: after PyPI has `timelog-extract X.Y.Z`, run `python scripts/homebrew_formula.py X.Y.Z`, let the Homebrew CI job pass, copy `gittan.rb` to the tap repo.
+- Gittan itself is the checksum-pinned PyPI sdist; its dependencies are installed from PyPI as wheels (typer pulls pydantic-core, which needs Rust to build from source). That is fine for our own tap, not for homebrew-core.
 
-| Field | Value |
-|--------|--------|
-| **sdist URL** | `https://files.pythonhosted.org/packages/48/1e/2c35e6c5ac539251f42f9aedd594ac61ebe094b96904aeec54c133d5cd02/timelog_extract-0.2.11.tar.gz` |
-| **sha256** | `2b9dbe01b1e074f608541eb6e2c5ddec9ad83600a76ad28860ccda3eebed6ca2` |
-
-## Do not commit a full `gittan.rb` here without `brew audit`
-
-A correct formula includes **all** `resource` blocks for transitive Python deps. Generate it with:
-
-`brew create --python --set-name gittan "<sdist url>"`
-
-on a machine with Homebrew **core** tapped, then copy the result into your **`homebrew-gittan`** repo.
+Background and the older notes: [`docs/runbooks/homebrew-tap.md`](../../docs/runbooks/homebrew-tap.md).

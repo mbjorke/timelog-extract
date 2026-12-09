@@ -26,6 +26,7 @@ from typing import Callable, Optional
 
 from core.config import (
     apply_rule_to_project,
+    as_list,
     backup_projects_config_if_exists,
     load_projects_config_payload,
     normalize_profile,
@@ -98,13 +99,25 @@ def _project_customer(profile: dict) -> str:
 
 
 def _find_customer(customers: list[Customer], name: str) -> Optional[Customer]:
-    """The customer file this name already means: same display name, key or slug."""
+    """The customer file this name already means: same display name or customer key.
+
+    A generated file name is not proof: two different names can fold to the same
+    slug (all non-Latin names become ``customer``), so a new name gets a new file.
+    """
     wanted = _norm(name)
     for customer in customers:
         if _norm(customer.display_name) == wanted or any(_norm(k) == wanted for k in customer.customer_keys):
             return customer
-    slug = customer_slug(name)
-    return next((c for c in customers if c.slug == slug), None)
+    return None
+
+
+def _terms(profile: dict) -> list[str]:
+    """match_terms as a list; a hand-written "a, b" string is read as normalize_profile reads it."""
+    return [t for t in as_list(profile.get("match_terms")) if isinstance(t, str) and t.strip()]
+
+
+def _enabled(profile: dict) -> bool:
+    return bool(profile.get("enabled", True))
 
 
 # --- status -----------------------------------------------------------------
@@ -155,7 +168,9 @@ def discover_local_repos(limit: int = MAX_REPOS) -> list[LocalRepo]:
 def _linked(slug: str, name: str, profiles: list[dict]) -> Optional[str]:
     """The project whose match terms already cover this repo, if any."""
     for profile in profiles:
-        terms = {_norm(t) for t in profile.get("match_terms") or [] if isinstance(t, str)}
+        if not _enabled(profile):
+            continue  # reports skip a disabled project, so it claims nothing
+        terms = {_norm(t) for t in _terms(profile)}
         if slug in terms or _norm(name) in terms:
             return str(profile.get("name", "")).strip()
     return None
@@ -181,19 +196,21 @@ def onboarding_status(
     rate_by_key: dict[str, Optional[float]] = {}
     for customer in customers:
         for key in customer.customer_keys:
-            rate_by_key.setdefault(_norm(key), customer.hourly_rate_eur)
+            # Exact keys, as billing matches them: "ACME" does not bill to a key "Acme".
+            rate_by_key.setdefault(key.strip(), customer.hourly_rate_eur)
     projects = []
     for profile in profiles:
-        key = _norm(_project_customer(profile))
+        key = _project_customer(profile)
         projects.append(
             {
                 "name": str(profile["name"]).strip(),
+                "enabled": _enabled(profile),
                 "customer": _project_customer(profile),
                 "has_customer": key in rate_by_key,
                 "hourly_rate_eur": rate_by_key.get(key),
             }
         )
-    billable = [p for p in projects if p["hourly_rate_eur"]]
+    billable = [p for p in projects if p["enabled"] and p["hourly_rate_eur"]]
     local = []
     if repos is not None:
         for repo in repos():
@@ -261,37 +278,7 @@ def apply_first_customer(
     if len(repos) > MAX_REPOS or len(terms) > MAX_REPOS:
         raise OnboardingError(f"at most {MAX_REPOS} repos and {MAX_REPOS} words")
 
-    # 1. Customer file: reuse the one this name already means, else a new one.
-    customers, _ = load_customers(data_dir)
-    existing = _find_customer(customers, customer_name)
-    folder = customers_dir(data_dir)
-    if existing is not None:
-        slug = existing.slug
-        path = folder / f"{slug}.yaml"
-        before = read_customer_text(path)
-    else:
-        slug = customer_slug(customer_name)
-        taken = {c.slug for c in customers}
-        base, n = slug, 2
-        while slug in taken or (folder / f"{slug}.yaml").exists():
-            slug = f"{base[:60]}-{n}"
-            n += 1
-        path = folder / f"{slug}.yaml"
-        before = ""
-    change = CustomerChange(
-        display_name=customer_name if existing is None else None,
-        billing_model="hourly" if existing is None else None,
-        hourly_rate_eur=rate,
-        add_keys=[customer_name],
-    )
-    try:
-        after = apply_change(before, change)
-        customer = parse_customer(slug, after)
-    except CustomerFileError as exc:
-        raise OnboardingError(f"{path.name}: {exc}") from exc
-    customer_changed = after != before
-
-    # 2. Project: create it, or point an existing one at this customer.
+    # 1. Project: create it, or point an existing one at this customer.
     config_existed = config_path.is_file()
     payload = load_projects_config_payload(config_path)
     if not isinstance(payload.get("projects"), list):
@@ -315,13 +302,48 @@ def apply_first_customer(
     repo_terms: list[str] = []
     for slug_value in repos:
         repo_terms.extend([slug_value.split("/", 1)[1], slug_value])
-    terms_now = [t for t in target.get("match_terms") or [] if isinstance(t, str)]
-    target["match_terms"] = _merge(terms_now, repo_terms + terms)
+    terms_now = _terms(target)
+    merged = _merge(terms_now, repo_terms + terms)
+    if merged != terms_now:  # untouched rules keep their own shape (a "a, b" string stays one)
+        target["match_terms"] = merged
     try:
         normalize_profile(dict(target))
     except ValueError as exc:
         raise OnboardingError(str(exc)) from exc
     config_changed = work != payload or not config_existed
+
+    # 2. Customer file: reuse the one this name already means, else a new one.
+    # Its keys must hold the project's customer value exactly as saved (billing
+    # matches keys exactly), which may differ in case from the name typed here.
+    customers, _ = load_customers(data_dir)
+    existing = _find_customer(customers, customer_name)
+    folder = customers_dir(data_dir)
+    if existing is not None:
+        slug = existing.slug
+        path = folder / f"{slug}.yaml"
+        before = read_customer_text(path)
+    else:
+        slug = customer_slug(customer_name)
+        taken = {c.slug for c in customers}
+        base, n = slug, 2
+        while slug in taken or (folder / f"{slug}.yaml").exists():
+            slug = f"{base[:60]}-{n}"
+            n += 1
+        path = folder / f"{slug}.yaml"
+        before = ""
+    change = CustomerChange(
+        display_name=customer_name if existing is None else None,
+        billing_model="hourly" if existing is None else None,
+        hourly_rate_eur=rate,
+        add_keys=list(dict.fromkeys([customer_name, _project_customer(target)])),
+    )
+    try:
+        after = apply_change(before, change)
+        customer = parse_customer(slug, after)
+    except CustomerFileError as exc:
+        raise OnboardingError(f"{path.name}: {exc}") from exc
+    customer_changed = after != before
+
 
     if not dry_run:
         # Customer first: a project that bills to a missing customer shows as "internal",
@@ -344,7 +366,7 @@ def apply_first_customer(
         "project": {
             "name": str(target.get("name", "")).strip(),
             "customer": _project_customer(target),
-            "match_terms": [t for t in target.get("match_terms") or [] if isinstance(t, str)],
+            "match_terms": _terms(target),
         },
         "config_path": str(config_path),
     }

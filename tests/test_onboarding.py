@@ -89,6 +89,37 @@ class OnboardingTests(unittest.TestCase):
         self.assertIn("hourly_rate_eur: 80", text)
         self.assertEqual(len(list((folder / ".backup").glob("*.yaml"))), 1)
 
+    def test_project_customer_spelling_is_a_key(self):
+        self.config.write_text(json.dumps({"projects": [{"name": "Site", "customer": "ACME", "match_terms": ["site"]}]}), encoding="utf-8")
+        apply_first_customer(FirstCustomer(customer="Acme", project="Site", hourly_rate_eur=80), self.config, self.home)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["projects"][0]["customer"], "ACME")
+        text = (self.home / "invoice" / "customers" / "acme.yaml").read_text(encoding="utf-8")
+        self.assertIn("  - Acme\n  - ACME", text)
+        self.assertTrue(onboarding_status(self.config, self.home, repos=None)["ready"])
+
+    def test_string_match_terms_are_kept(self):
+        self.config.write_text(json.dumps({"projects": [{"name": "Site", "customer": "Acme", "match_terms": "alpha, weekly meeting"}]}), encoding="utf-8")
+        apply_first_customer(FirstCustomer(customer="Acme", project="Site", hourly_rate_eur=80), self.config, self.home)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["projects"][0]["match_terms"], "alpha, weekly meeting")
+        apply_first_customer(FirstCustomer(customer="Acme", project="Site", terms=["gamma"]), self.config, self.home)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["projects"][0]["match_terms"], ["alpha", "weekly meeting", "gamma"])
+
+    def test_names_with_the_same_slug_stay_separate(self):
+        apply_first_customer(FirstCustomer(customer="株式会社", project="A", hourly_rate_eur=80), self.config, self.home)
+        apply_first_customer(FirstCustomer(customer="有限会社", project="B", hourly_rate_eur=50), self.config, self.home)
+        folder = self.home / "invoice" / "customers"
+        self.assertEqual(sorted(p.name for p in folder.glob("*.yaml")), ["customer-2.yaml", "customer.yaml"])
+        self.assertIn("hourly_rate_eur: 80", (folder / "customer.yaml").read_text(encoding="utf-8"))
+
+    def test_disabled_project_is_not_ready_and_claims_no_repo(self):
+        apply_first_customer(FirstCustomer(customer="Acme", project="", hourly_rate_eur=90, repos=["acme/acme-site"]), self.config, self.home)
+        saved = json.loads(self.config.read_text(encoding="utf-8"))
+        saved["projects"][0]["enabled"] = False
+        self.config.write_text(json.dumps(saved), encoding="utf-8")
+        status = onboarding_status(self.config, self.home, repos=self.repos)
+        self.assertFalse(status["ready"])
+        self.assertIsNone(status["repos"][0]["linked_to"])
+
     def test_dry_run_writes_nothing(self):
         result = apply_first_customer(FirstCustomer(customer="Acme", project="", hourly_rate_eur=90), self.config, self.home, dry_run=True)
         self.assertTrue(result["changed"])

@@ -204,9 +204,18 @@ def installed_version(ui_dir: Path) -> Optional[str]:
     return version if isinstance(version, str) else None
 
 
-def install_release(ui_dir: Path, *, location: str, fetcher: Fetcher = fetch) -> Manifest:
-    """Download, check and install the release the manifest at ``location`` names. Returns its manifest."""
+def install_release(ui_dir: Path, *, location: str, fetcher: Fetcher = fetch,
+                    expect_version: Optional[str] = None) -> Manifest:
+    """Download, check and install the release the manifest at ``location`` names. Returns its manifest.
+
+    Callers must hold the shared install lock (``core.hive_install.install_lock``):
+    the staging folder and archive path are the same for every install.
+    """
     manifest = parse_manifest(fetcher(location, MAX_MANIFEST_BYTES), location)
+    if expect_version:
+        wanted = expect_version.removeprefix("hive-v").removeprefix("v")
+        if manifest.version != wanted:
+            raise HiveReleaseError(f"Asked for web view {wanted}, but {location} has {manifest.version}. Nothing was installed.")
     data = fetcher(manifest.url, MAX_ARCHIVE_BYTES)
     if len(data) != manifest.size:
         raise HiveReleaseError(f"The download is {len(data)} bytes, the release says {manifest.size}. Try again.")

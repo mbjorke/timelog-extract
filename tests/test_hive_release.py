@@ -105,6 +105,22 @@ class InstallReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(HiveReleaseError, "plain files"):
             self.install(_release(_tar(GOOD, extra=link)))
 
+    def test_a_pinned_version_must_match_the_manifest(self):
+        with self.assertRaisesRegex(HiveReleaseError, "Asked for web view 0.2.0"):
+            install_release(self.ui, location=BASE + "gittan-hive.json", fetcher=_release(_tar(GOOD)),
+                            expect_version="0.2.0")
+        self.assertFalse(self.ui.exists())
+        self.assertEqual(install_release(self.ui, location=BASE + "gittan-hive.json", fetcher=_release(_tar(GOOD)),
+                                         expect_version="v0.1.0").version, "0.1.0")
+
+    def test_cli_waits_for_the_shared_lock(self):
+        from core.hive_install import install_lock
+
+        with install_lock(Path(self.tmp.name)):
+            with self.assertRaises(TimeoutError):
+                with install_lock(Path(self.tmp.name), timeout=0.2):
+                    pass
+
     def test_needs_an_index_page(self):
         with self.assertRaisesRegex(HiveReleaseError, "index.html"):
             self.install(_release(_tar({"./app.js": b"x"})))

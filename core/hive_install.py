@@ -27,6 +27,7 @@ import signal
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -124,6 +125,18 @@ class _InstallLock:
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+
+
+@contextmanager
+def install_lock(gittan_home: Path, timeout: float = INSTALL_TIMEOUT):
+    """Hold the machine-wide web view install lock (build or download), or raise TimeoutError."""
+    lock = _InstallLock(gittan_home)
+    if not lock.acquire(timeout):
+        raise TimeoutError("Another install of the web view is still running.")
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class HiveInstaller:

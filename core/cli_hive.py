@@ -13,6 +13,7 @@ from typing import Annotated, Optional
 import typer
 
 from core.cli_app import app
+from core.hive_install import install_lock
 from core.hive_release import (
     HiveReleaseError,
     install_release,
@@ -39,8 +40,9 @@ def hive_install(
         location = manifest_location(ui_dir.parent, version=version, explicit=manifest)
         if not as_json:
             typer.echo(f"Downloading the Gittan web view from {location} …")
-        got = install_release(ui_dir, location=location)
-    except HiveReleaseError as exc:
+        with install_lock(ui_dir.parent, timeout=60):  # the same lock gittan serve's install holds
+            got = install_release(ui_dir, location=location, expect_version=version)
+    except (HiveReleaseError, TimeoutError, OSError) as exc:
         if as_json:
             typer.echo(json.dumps({"ok": False, "error": str(exc), "installed": before}))
         else:

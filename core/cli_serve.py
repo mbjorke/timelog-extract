@@ -82,6 +82,9 @@ def serve(
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
     typer.echo("Ctrl-C to stop.")
+    from core.local_bridge import prewarm_report
+
+    prewarm_report(config)  # the hours are ready (or the last ones on disk) when the browser asks
     try:
         serve_until_stopped(server, config.lock)
     finally:

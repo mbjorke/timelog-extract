@@ -343,6 +343,44 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(answered.is_set())
         self.assertNotIn("Traceback", err.getvalue())
 
+    def test_last_report_is_shown_at_once_after_a_restart(self):
+        release = threading.Event()
+        calls = []
+
+        def runner(args):
+            calls.append(1)
+            if len(calls) > 1:
+                release.wait(5)  # the rebuild after the restart is slow
+            return True, '{"version": "%d"}' % len(calls)
+
+        self.config.runner = runner
+        first = self.request("POST", "report", {})[2]
+        self.assertEqual(first["data"]["version"], "1")
+        self.assertFalse(first["refreshing"])
+        cache_file = self.home / "cache" / "serve" / "report-default.json"
+        self.assertTrue(cache_file.is_file())
+        self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
+
+        _REPORT_CACHE.clear()  # gittan serve restarted: memory is gone, the file is not
+        started = time.monotonic()
+        again = self.request("POST", "report", {})[2]
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(again["data"]["version"], "1")
+        self.assertTrue(again["refreshing"])  # the page asks again for the new one
+        release.set()
+        deadline = time.monotonic() + 5
+        while json.loads(cache_file.read_text())["output"] != '{"version": "2"}' and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.request("POST", "report", {})[2]["data"]["version"], "2")
+
+    def test_a_saved_project_rule_also_drops_the_report_on_disk(self):
+        self.config.runner = lambda args: (True, '{"version": "4"}')
+        self.request("POST", "report", {})
+        cache_dir = self.home / "cache" / "serve"
+        self.assertTrue(any(cache_dir.glob("report-*.json")))
+        clear_report_cache(self.config)
+        self.assertFalse(any(cache_dir.glob("report-*.json")))
+
     def test_report_does_not_hold_the_edit_lock(self):
         seen = []
 

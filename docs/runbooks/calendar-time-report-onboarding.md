@@ -63,8 +63,10 @@ gittan report --last-month \
 - `--weekly` adds the ISO week × project pivot (the familiar timesheet view).
 - Each event in a `primary_claim` calendar counts its **full duration**: a
   09:00–11:00 block is 2.0 h. Activity Gittan sees inside the block (IDE, AI
-  chats) is merged into the same session, not added on top. A block is counted
-  on the day it starts.
+  chats) is merged into the same session, not added on top, and the block's
+  project keeps the full block. A break between two blocks is not counted
+  unless Gittan sees work in it. Short blocks keep their entered length (no
+  minimum session). A block is counted on the day it starts.
 - Events in a `scheduled_context` calendar are not counted as hours on their
   own; they only mark that something happened at that time.
 - All-day events are excluded; recurring events are read as their stored

@@ -221,9 +221,40 @@ def allocate_session_hours_by_project(
     min_session_passive_minutes: int = 5,
     gap_minutes: int = 15,
 ) -> Dict[str, float]:
-    """Split session duration across projects; prefer high-signal spans when present."""
+    """Split session duration across projects; prefer high-signal spans when present.
+
+    Explicit time blocks (events with ``span_end``, e.g. a time-report calendar)
+    are allocated first: each block's project keeps the time it covers, and
+    only the rest of the session is split among the other events.
+    """
     if hours <= 0 or not session_events:
         return {}
+
+    if session_duration_hours_fn is not None and any("span_end" in e for e in session_events):
+        claimed = _subspan_hours_by_project(
+            session_events,
+            session_duration_hours_fn=session_duration_hours_fn,
+            min_session_minutes=min_session_minutes,
+            min_session_passive_minutes=min_session_passive_minutes,
+            gap_minutes=gap_minutes,
+            include_event=lambda event: "span_end" in event,
+        )
+        claimed = _cap_allocation_to_session_hours(claimed, hours)
+        remainder = hours - sum(claimed.values())
+        others = [e for e in session_events if "span_end" not in e]
+        if remainder > 1e-9 and others:
+            rest = allocate_session_hours_by_project(
+                others,
+                remainder,
+                session_duration_hours_fn=session_duration_hours_fn,
+                min_session_minutes=min_session_minutes,
+                min_session_passive_minutes=min_session_passive_minutes,
+                gap_minutes=gap_minutes,
+            )
+            for project, chunk in rest.items():
+                claimed[project] = claimed.get(project, 0.0) + chunk
+        if claimed:
+            return claimed
 
     def _remainder_split(remainder: float) -> Dict[str, float]:
         weighted = _weighted_project_split(session_events, remainder)

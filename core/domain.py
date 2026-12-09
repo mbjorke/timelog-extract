@@ -409,27 +409,42 @@ def event_end_ts(event):
 
 
 def compute_sessions(entries, gap_minutes=15):
+    """Group events into sessions; a gap shorter than ``gap_minutes`` is bridged.
+
+    Events with a ``span_end`` (explicit time blocks) extend the session to
+    their end. The gap between two explicit blocks is never bridged: a break
+    the user left between two entered blocks is not inferred work. A gap next
+    to ordinary point evidence is bridged as before.
+    """
     if not entries:
         return []
     sorted_entries = sorted(entries, key=lambda x: x["local_ts"])
     sessions = []
     first = sorted_entries[0]
     s_start = first["local_ts"]
-    s_end = event_end_ts(first) if "span_end" in first else s_start
+    s_end_from_span = "span_end" in first
+    s_end = event_end_ts(first) if s_end_from_span else s_start
     s_events = [first]
 
     for event in sorted_entries[1:]:
         ts = event["local_ts"]
-        end = event_end_ts(event) if "span_end" in event else ts
+        is_span = "span_end" in event
+        end = event_end_ts(event) if is_span else ts
         gap_s = (ts - s_end).total_seconds()
-        if gap_s < gap_minutes * 60:
+        if is_span and s_end_from_span:
+            joins = gap_s <= 0
+        else:
+            joins = gap_s < gap_minutes * 60
+        if joins:
             if end > s_end:
                 s_end = end
+                s_end_from_span = is_span
             s_events.append(event)
         else:
             sessions.append((s_start, s_end, s_events))
             s_start = ts
             s_end = end
+            s_end_from_span = is_span
             s_events = [event]
 
     sessions.append((s_start, s_end, s_events))
@@ -450,7 +465,9 @@ def session_duration_hours(
     min_passive_h = min_session_passive_minutes / 60
     sources = {event["source"] for event in session_events}
     roles = {get_source_role(source) for source in sources}
-    if roles and roles <= {PASSIVE_CONTEXT}:
+    if session_events and all("span_end" in event for event in session_events):
+        minimum = 0.0  # explicit time blocks: the entered duration, no floor
+    elif roles and roles <= {PASSIVE_CONTEXT}:
         minimum = 0.0
     elif sources & ai_sources:
         minimum = min_h

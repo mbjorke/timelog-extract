@@ -119,6 +119,53 @@ class BlockHoursTests(unittest.TestCase):
         self.assertAlmostEqual(totals["Acme"], 2.0)
         self.assertAlmostEqual(totals["Beta"], 1.5)
 
+    def test_break_between_two_blocks_is_not_counted(self):
+        events = [
+            _ev("Calendar", _at(9), span_end=_at(10), label="Acme"),
+            _ev("Calendar", _at(10, 10), span_end=_at(11), label="Acme"),
+        ]
+        overall, totals = _project_hours(events)
+        self.assertAlmostEqual(overall["2026-04-01"]["hours"], 1 + 50 / 60)
+        self.assertAlmostEqual(totals["Acme"], 1 + 50 / 60)
+
+    def test_work_in_the_break_still_bridges_it(self):
+        events = [
+            _ev("Calendar", _at(9), span_end=_at(10), label="Acme"),
+            _ev("Cursor", _at(10, 5)),
+            _ev("Calendar", _at(10, 10), span_end=_at(11), label="Acme"),
+        ]
+        overall, _ = _project_hours(events)
+        self.assertEqual(len(overall["2026-04-01"]["sessions"]), 1)
+        self.assertAlmostEqual(overall["2026-04-01"]["hours"], 2.0)
+
+    def test_short_block_keeps_its_entered_length(self):
+        overall, totals = _project_hours(
+            [_ev("Calendar", _at(9), span_end=_at(9, 2), label="Acme")]
+        )
+        self.assertAlmostEqual(overall["2026-04-01"]["hours"], 2 / 60)
+        self.assertAlmostEqual(totals["Acme"], 2 / 60)
+
+    def test_block_keeps_its_hours_against_other_project_events_inside(self):
+        events = [
+            _ev("Calendar", _at(9), span_end=_at(11), label="Acme"),
+            _ev("TIMELOG.md", _at(10), project="Beta"),
+        ]
+        _, totals = _project_hours(events)
+        self.assertAlmostEqual(totals["Acme"], 2.0)
+        self.assertAlmostEqual(totals.get("Beta", 0.0), 0.0)
+
+    def test_work_after_block_goes_to_its_own_project(self):
+        events = [
+            _ev("Calendar", _at(9), span_end=_at(10), label="Acme"),
+            _ev("Cursor", _at(10, 5), project="Beta"),
+            _ev("Cursor", _at(10, 18), project="Beta"),
+            _ev("Cursor", _at(10, 30), project="Beta"),
+        ]
+        overall, totals = _project_hours(events)
+        self.assertAlmostEqual(overall["2026-04-01"]["hours"], 1.5)
+        self.assertAlmostEqual(totals["Acme"], 1.0)
+        self.assertAlmostEqual(totals["Beta"], 0.5)
+
 
 class CollectorSpanTests(unittest.TestCase):
     def _collect(self, role):

@@ -29,7 +29,6 @@ import re
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
@@ -37,10 +36,11 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
+from core import bridge_report_cache as report_cache
 from core.bridge_nocfo import parse_nocfo_request, run_nocfo_invoice
 from core.bridge_nocfo_status import parse_nocfo_status_query, run_nocfo_invoice_status
 from core.bridge_reported import BadRequest, reported_set, reported_show
-from core.config import load_projects_config_payload
+from core.config import gittan_data_dir, load_projects_config_payload
 from core.customer_files import load_customers
 
 ROUTE_PREFIX = "/__gittan/"
@@ -312,70 +312,36 @@ class BridgeConfig:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
-_REPORT_CACHE: dict[tuple[str, ...], tuple[float, str]] = {}
-_REPORT_CACHE_LOCK = threading.Lock()
-_REPORT_RUN_LOCK = threading.Lock()
-# A report this young is answered as is.
-_REPORT_CACHE_SECONDS = 30.0
-# Older, up to this age, it is still answered at once while a fresh one is built
-# in the background: a 90-day report can take a minute, and the page should not
-# wait for it on every load. Saves clear the cache, so edits never show stale.
-_REPORT_STALE_SECONDS = 15 * 60.0
-_REPORT_CACHE_MAX = 4
-_REPORT_EPOCH = 0
-_REPORT_REFRESHING: set[tuple[str, ...]] = set()
+# The report cache lives in core/bridge_report_cache.py; these names stay for tests.
+_REPORT_CACHE = report_cache.REPORT_CACHE
+_REPORT_CACHE_MAX = report_cache.CACHE_MAX
 
 
-def clear_report_cache() -> None:
-    global _REPORT_EPOCH
-    with _REPORT_CACHE_LOCK:
-        _REPORT_CACHE.clear()
-        _REPORT_EPOCH += 1
+def _data_dir(config: BridgeConfig) -> Optional[Path]:
+    try:
+        return config.data_dir or gittan_data_dir()
+    except Exception:  # GittanHomeError and friends: run without the disk cache
+        return None
 
 
-def _run_report(config: BridgeConfig, args: list[str], key: tuple[str, ...], *, force: bool) -> tuple[bool, str]:
-    # Own lock: reports never overlap, and a project save is not blocked.
-    with _REPORT_RUN_LOCK:
-        with _REPORT_CACHE_LOCK:
-            epoch = _REPORT_EPOCH
-            hit = _REPORT_CACHE.get(key)
-            if not force and hit is not None and time.monotonic() - hit[0] < _REPORT_CACHE_SECONDS:
-                return True, hit[1]
-        ok, output = config.runner(args)
-        if not ok:
-            return ok, output
-        with _REPORT_CACHE_LOCK:
-            if epoch == _REPORT_EPOCH:
-                _REPORT_CACHE[key] = (time.monotonic(), output)
-                while len(_REPORT_CACHE) > _REPORT_CACHE_MAX:
-                    _REPORT_CACHE.pop(min(_REPORT_CACHE, key=lambda k: _REPORT_CACHE[k][0]))
-    return ok, output
+def clear_report_cache(config: Optional[BridgeConfig] = None) -> None:
+    report_cache.clear(_data_dir(config) if config is not None else _safe_default_data_dir())
 
 
-def _refresh_in_background(config: BridgeConfig, args: list[str], key: tuple[str, ...]) -> None:
-    def work() -> None:
-        try:
-            _run_report(config, args, key, force=True)
-        finally:
-            with _REPORT_CACHE_LOCK:
-                _REPORT_REFRESHING.discard(key)
-
-    threading.Thread(target=work, daemon=True, name="gittan-report-refresh").start()
+def _safe_default_data_dir() -> Optional[Path]:
+    try:
+        return gittan_data_dir()
+    except Exception:
+        return None
 
 
-def _cached_report(config: BridgeConfig, args: list[str]) -> tuple[bool, str]:
-    key = tuple(args)
-    now = time.monotonic()
-    with _REPORT_CACHE_LOCK:
-        for old in [k for k, (at, _) in _REPORT_CACHE.items() if now - at >= _REPORT_STALE_SECONDS]:
-            del _REPORT_CACHE[old]
-        hit = _REPORT_CACHE.get(key)
-        if hit is not None:
-            if now - hit[0] >= _REPORT_CACHE_SECONDS and key not in _REPORT_REFRESHING:
-                _REPORT_REFRESHING.add(key)
-                _refresh_in_background(config, args, key)
-            return True, hit[1]
-    return _run_report(config, args, key, force=False)
+def default_report_args(config: BridgeConfig) -> list[str]:
+    args = report_args({})
+    return [args[0], "--projects-config", str(config.projects_config), *args[1:]]
+
+
+def prewarm_report(config: BridgeConfig) -> None:
+    report_cache.prewarm(config.runner, _data_dir(config), default_report_args(config))
 
 
 def health_payload() -> dict:
@@ -399,15 +365,25 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         except BadRequest as exc:
             return 400, {"error": str(exc)}
         args = [args[0], "--projects-config", str(config.projects_config), *args[1:]]
-        ok, output = _cached_report(config, args)
+        default_range = body.get("from") is None and body.get("to") is None
+        answer = report_cache.cached_report(config.runner, _data_dir(config), args, default_range=default_range)
         data = None
-        if ok:
+        if answer.ok:
             try:
-                data = json.loads(output)
+                data = json.loads(answer.output)
             except ValueError:
                 data = None
-        good = ok and isinstance(data, dict)
-        return 200, {"ok": good, "data": data, "output": "" if good else output[:500]}
+        good = answer.ok and isinstance(data, dict)
+        return 200, {
+            "ok": good,
+            "data": data,
+            "output": "" if good else answer.output[:500],
+            # How old these hours are, and whether newer ones are being built (ask again shortly).
+            "ageSeconds": round(answer.age_seconds, 1),
+            "refreshing": answer.refreshing,
+            # Older hours because building newer ones failed (the page stops waiting and says so).
+            "refreshError": answer.refresh_error[:500],
+        }
     if route == "summarize":
         from core.summarize import SummarizeError, summarize
 
@@ -431,7 +407,7 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             except OSError as exc:
                 return 200, {"ok": False, "data": None, "output": f"Could not save reported time: {exc}"}
             if changed:
-                clear_report_cache()
+                clear_report_cache(config)
             return 200, payload
         return 400, {"error": "action must be show or set"}
     if route == "nocfo-invoice":
@@ -464,7 +440,7 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             data = None
     good = ok and data is not None
     if good and args[0] == "projects-set" and "--dry-run" not in args:
-        clear_report_cache()
+        clear_report_cache(config)
     return 200, {"ok": good, "data": data, "output": "" if good else output}
 
 

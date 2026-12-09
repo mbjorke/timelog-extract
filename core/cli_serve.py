@@ -53,7 +53,7 @@ def serve(
         raise typer.BadParameter(f"--ui: no index.html in {ui_dir}")
     config = BridgeConfig(
         port=port,
-        projects_config=Path(projects_config).expanduser(),
+        projects_config=Path(os.path.abspath(Path(projects_config).expanduser())),
         allowed_origins=origins,
         ui_dir=ui_dir,  # checked per request, so installing the web view later needs no restart
     )
@@ -82,6 +82,9 @@ def serve(
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
     typer.echo("Ctrl-C to stop.")
+    from core.local_bridge import prewarm_report
+
+    prewarm_report(config)  # the hours are ready (or the last ones on disk) when the browser asks
     try:
         serve_until_stopped(server, config.lock)
     finally:

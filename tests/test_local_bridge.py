@@ -343,6 +343,98 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(answered.is_set())
         self.assertNotIn("Traceback", err.getvalue())
 
+    def test_last_report_is_shown_at_once_after_a_restart(self):
+        release = threading.Event()
+        calls = []
+
+        def runner(args):
+            calls.append(1)
+            if len(calls) > 1:
+                release.wait(5)  # the rebuild after the restart is slow
+            return True, '{"version": "%d"}' % len(calls)
+
+        self.config.runner = runner
+        first = self.request("POST", "report", {})[2]
+        self.assertEqual(first["data"]["version"], "1")
+        self.assertFalse(first["refreshing"])
+        saved = list((self.home / "cache" / "serve").glob("report-default-*.json"))
+        self.assertEqual(len(saved), 1)
+        cache_file = saved[0]
+        self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
+
+        _REPORT_CACHE.clear()  # gittan serve restarted: memory is gone, the file is not
+        started = time.monotonic()
+        again = self.request("POST", "report", {})[2]
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(again["data"]["version"], "1")
+        self.assertTrue(again["refreshing"])  # the page asks again for the new one
+        release.set()
+        deadline = time.monotonic() + 5
+        while json.loads(cache_file.read_text())["output"] != '{"version": "2"}' and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.request("POST", "report", {})[2]["data"]["version"], "2")
+
+    def test_a_failed_refresh_is_told_once_with_the_older_hours(self):
+        calls = []
+
+        def runner(args):
+            calls.append(1)
+            if len(calls) == 1:
+                return True, '{"version": "1"}'
+            return False, "collector exploded"
+
+        self.config.runner = runner
+        self.request("POST", "report", {})
+        _REPORT_CACHE.clear()  # restart: the next answer comes from disk and starts a rebuild
+        self.assertTrue(self.request("POST", "report", {})[2]["refreshing"])
+        deadline = time.monotonic() + 5
+        while len(calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.1)
+        told = self.request("POST", "report", {})[2]
+        self.assertEqual(told["data"]["version"], "1")
+        self.assertFalse(told["refreshing"])
+        self.assertIn("collector exploded", told["refreshError"])
+        again = self.request("POST", "report", {})[2]
+        self.assertEqual(again["refreshError"], "")  # told once; this ask tries again
+        self.assertTrue(again["refreshing"])
+
+    def test_another_projects_config_never_shows_the_saved_hours(self):
+        from core import bridge_report_cache as cache
+
+        args_a = ["report", "--projects-config", "/a.json", "--from", "2026-09-01", "--to", "2026-12-01"]
+        args_b = ["report", "--projects-config", "/b.json", "--from", "2026-09-01", "--to", "2026-12-01"]
+        moved = ["report", "--projects-config", "/a.json", "--from", "2026-09-02", "--to", "2026-12-02"]
+        name = cache.disk_name_for(tuple(args_a), True)
+        self.assertEqual(name, cache.disk_name_for(tuple(moved), True))  # a new day still finds it
+        self.assertNotEqual(name, cache.disk_name_for(tuple(args_b), True))
+
+    def test_report_files_on_disk_stay_few_and_recent(self):
+        from core import bridge_report_cache as cache
+
+        folder = cache.cache_dir(self.home)
+        folder.mkdir(parents=True, exist_ok=True)
+        expired = folder / "report-expired.json"
+        expired.write_text("{}")
+        old = time.time() - cache.DISK_MAX_SECONDS - 60
+        os.utime(expired, (old, old))
+        for day in range(1, cache.DISK_MAX_FILES + 4):
+            cache._write_disk(self.home, f"report-{day:02d}", "{}")
+            os.utime(folder / f"report-{day:02d}.json", (time.time() - 100 + day, time.time() - 100 + day))
+        cache._write_disk(self.home, "report-last", "{}")
+        left = sorted(p.name for p in folder.glob("report-*.json"))
+        self.assertNotIn("report-expired.json", left)
+        self.assertIn("report-last.json", left)
+        self.assertLessEqual(len(left), cache.DISK_MAX_FILES)
+
+    def test_a_saved_project_rule_also_drops_the_report_on_disk(self):
+        self.config.runner = lambda args: (True, '{"version": "4"}')
+        self.request("POST", "report", {})
+        cache_dir = self.home / "cache" / "serve"
+        self.assertTrue(any(cache_dir.glob("report-*.json")))
+        clear_report_cache(self.config)
+        self.assertFalse(any(cache_dir.glob("report-*.json")))
+
     def test_report_does_not_hold_the_edit_lock(self):
         seen = []
 

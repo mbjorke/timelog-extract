@@ -53,7 +53,7 @@ def serve(
         raise typer.BadParameter(f"--ui: no index.html in {ui_dir}")
     config = BridgeConfig(
         port=port,
-        projects_config=Path(projects_config).expanduser().resolve(),
+        projects_config=Path(os.path.abspath(Path(projects_config).expanduser())),
         allowed_origins=origins,
         ui_dir=ui_dir,  # checked per request, so installing the web view later needs no restart
     )

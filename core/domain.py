@@ -390,24 +390,46 @@ def classify_project(text: str, profiles: List[Dict[str, Any]], fallback: str) -
     return best_name
 
 
+def event_end_ts(event):
+    """Local end of an event: ``local_ts``, or its ``span_end`` when it has one.
+
+    Most events are points in time. An event that carries a ``span_end``
+    (timezone-aware datetime, e.g. a block in a time-report calendar) covers
+    the whole span, so the session it falls in runs at least to that end.
+    """
+    ts = event["local_ts"]
+    span_end = event.get("span_end")
+    if span_end is None:
+        return ts
+    if ts.tzinfo is not None and span_end.tzinfo is not None:
+        span_end = span_end.astimezone(ts.tzinfo)
+    elif (ts.tzinfo is None) != (span_end.tzinfo is None):
+        return ts  # mixed naive/aware: ignore the span rather than guess
+    return span_end if span_end > ts else ts
+
+
 def compute_sessions(entries, gap_minutes=15):
     if not entries:
         return []
     sorted_entries = sorted(entries, key=lambda x: x["local_ts"])
     sessions = []
-    s_start = sorted_entries[0]["local_ts"]
-    s_end = sorted_entries[0]["local_ts"]
-    s_events = [sorted_entries[0]]
+    first = sorted_entries[0]
+    s_start = first["local_ts"]
+    s_end = event_end_ts(first) if "span_end" in first else s_start
+    s_events = [first]
 
     for event in sorted_entries[1:]:
-        gap_s = (event["local_ts"] - s_end).total_seconds()
+        ts = event["local_ts"]
+        end = event_end_ts(event) if "span_end" in event else ts
+        gap_s = (ts - s_end).total_seconds()
         if gap_s < gap_minutes * 60:
-            s_end = event["local_ts"]
+            if end > s_end:
+                s_end = end
             s_events.append(event)
         else:
             sessions.append((s_start, s_end, s_events))
-            s_start = event["local_ts"]
-            s_end = event["local_ts"]
+            s_start = ts
+            s_end = end
             s_events = [event]
 
     sessions.append((s_start, s_end, s_events))

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feat: events in a time-report calendar (`--calendar-names "Tid:primary_claim"`)
+  now count their full duration as hours: a 09:00–11:00 block is 2.0 h. Work
+  seen inside the block is merged into the same session, not added on top.
+  Meetings calendars (`scheduled_context`) still never become hours on their own.
 - Feat: `gittan onboard` (and `/__gittan/onboard` on `gittan serve`) sets up the
   first customer and project without prompts, so a new user can start from the
   web view instead of `gittan setup`. Without `--customer` it reports what is set

@@ -61,6 +61,12 @@ gittan report --last-month \
 ```
 
 - `--weekly` adds the ISO week × project pivot (the familiar timesheet view).
+- Each event in a `primary_claim` calendar counts its **full duration**: a
+  09:00–11:00 block is 2.0 h. Activity Gittan sees inside the block (IDE, AI
+  chats) is merged into the same session, not added on top. A block is counted
+  on the day it starts.
+- Events in a `scheduled_context` calendar are not counted as hours on their
+  own; they only mark that something happened at that time.
 - All-day events are excluded; recurring events are read as their stored
   instances (not expanded) in this version.
 
@@ -69,9 +75,11 @@ gittan report --last-month \
 - **Read-only.** Gittan never writes to your calendar.
 - **Observed/classified, not approved invoice time.** The weekly pivot is what
   Gittan observed and classified — review before billing.
-- How calendar time is *counted* (meetings as supporting context vs a primary
-  time claim, plus corroboration against real work evidence) is governed by the
+- The rules for how calendar time is counted (time-report blocks by duration,
+  meetings as supporting context, plus corroboration against real work
+  evidence) are governed by the
   scheduled→reported bridge:
   [`../specs/scheduled-reported-time-bridge.md`](../specs/scheduled-reported-time-bridge.md).
-  Those reconciliation features are planned (backlog P5–P6 in
+  Duration for `primary_claim` calendars is built; confirming meetings into
+  reported time and corroboration annotations are planned (backlog P5–P6 in
   [`../product/calendar-beat-the-parser-backlog.md`](../product/calendar-beat-the-parser-backlog.md)).

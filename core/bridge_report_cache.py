@@ -57,11 +57,49 @@ def _disk_path(data_dir: Path, disk_name: str) -> Path:
     return cache_dir(data_dir) / f"{disk_name}.json"
 
 
+# At most this many report files are kept on disk (the default ask plus a few explicit ranges).
+DISK_MAX_FILES = 6
+
+
+def _without_dates(key: tuple[str, ...]) -> tuple[str, ...]:
+    out: list[str] = []
+    skip = False
+    for part in key:
+        if skip:
+            skip = False
+            continue
+        if part in ("--from", "--to"):
+            skip = True
+            continue
+        out.append(part)
+    return tuple(out)
+
+
 def disk_name_for(key: tuple[str, ...], default_range: bool) -> str:
-    """One file for the default 90-day ask (its dates move daily), else one per shape."""
+    """One file per request shape. The default 90-day ask ignores its dates (they move daily)
+    but keeps everything else, such as the projects config, so another config never shows these hours."""
     if default_range:
-        return "report-default"
+        return "report-default-" + hashlib.sha256("\0".join(_without_dates(key)).encode("utf-8")).hexdigest()[:16]
     return "report-" + hashlib.sha256("\0".join(key).encode("utf-8")).hexdigest()[:16]
+
+
+def _prune_disk(folder: Path, keep: Path) -> None:
+    """Drop expired report files and keep only the newest ``DISK_MAX_FILES``."""
+    now = time.time()
+    files = []
+    for path in folder.glob("report-*.json"):
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if path != keep and now - mtime > DISK_MAX_SECONDS:
+            path.unlink(missing_ok=True)
+        else:
+            files.append((mtime, path))
+    files.sort(reverse=True)
+    for _, path in files[DISK_MAX_FILES:]:
+        if path != keep:
+            path.unlink(missing_ok=True)
 
 
 def _read_disk(data_dir: Optional[Path], disk_name: str) -> Optional[tuple[float, str]]:
@@ -94,6 +132,7 @@ def _write_disk(data_dir: Optional[Path], disk_name: str, output: str) -> None:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+        _prune_disk(folder, _disk_path(data_dir, disk_name))
     except OSError:
         pass  # the cache is a convenience; the report itself was answered
 

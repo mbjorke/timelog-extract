@@ -13,9 +13,10 @@ NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
 recorded or requested draft IDs (strictly read-only).
 ``/__gittan/intent`` lists unattributed chat sessions and binds one to a
 project, in the same log as ``gittan intent`` (``core/bridge_intent.py``).
-``/__gittan/summarize`` runs the person's own configured AI command
-(``core/summarize.py``). ``/__gittan/unmapped`` lists URL hosts and new
-repos no project claims (``gittan review --json``) and links them to a project
+``/__gittan/project-totals`` sums confirmed and detected-max hours per project
+from files on disk (``core/project_totals.py``). ``/__gittan/summarize`` runs
+the person's own configured AI command (``core/summarize.py``).
+``/__gittan/unmapped`` lists URL hosts and new repos no project claims (``gittan review --json``) and links them to a project
 (``gittan review-apply``, ``core/bridge_unmapped.py``). ``/__gittan/onboard``
 is the web view's first-run guide: what is set up, and the first customer +
 project (``gittan onboard``, ``core/bridge_onboard.py``).
@@ -477,6 +478,10 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             lock=config.lock,
             on_saved=_after_onboard,
         )
+    if route == "project-totals":
+        from core.project_totals import project_totals
+
+        return 200, {"ok": True, "data": project_totals(data_dir=config.data_dir)}
     builders = {"projects": projects_args, "customers": customers_args}
     if route not in builders:
         return 404, {"error": "unknown route"}

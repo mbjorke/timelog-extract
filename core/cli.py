@@ -21,6 +21,7 @@ from core import (
     cli_map,  # noqa: F401
     cli_nocfo_invoice,  # noqa: F401
     cli_onboard,  # noqa: F401
+    cli_project_totals,  # noqa: F401
     cli_projects,  # noqa: F401
     cli_projects_audit,  # noqa: F401
     cli_projects_edit,  # noqa: F401

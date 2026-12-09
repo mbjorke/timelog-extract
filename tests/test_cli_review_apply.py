@@ -164,6 +164,17 @@ class UnmappedRouteTests(unittest.TestCase):
         _, again = self.call({"action": "show"})
         self.assertFalse(again["cached"])
 
+    def test_a_review_that_started_before_a_save_is_not_kept(self):
+        def runner(args):
+            bridge_unmapped.clear_cache()  # another tab saves while this review runs
+            return self.runner(args)
+
+        bridge_unmapped.handle_unmapped(
+            {"action": "show"}, runner=runner, projects_config="/tmp/p.json", lock=threading.Lock()
+        )
+        _, again = self.call({"action": "show"})
+        self.assertFalse(again["cached"])
+
     def test_dry_run_keeps_the_memory(self):
         self.call({"action": "show"})
         self.call({"action": "apply", "project": "x", "repos": ["acme/x"], "dryRun": True})

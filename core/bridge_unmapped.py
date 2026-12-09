@@ -27,11 +27,20 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 _cache: dict[tuple[str, ...], tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
+# Bumped on every clear: a review that started before a save must not refill the memory.
+_generation = 0
 
 
 def clear_cache() -> None:
+    global _generation
     with _cache_lock:
         _cache.clear()
+        _generation += 1
+
+
+def _current_generation() -> int:
+    with _cache_lock:
+        return _generation
 
 
 def _value(value: object, label: str) -> str:
@@ -114,6 +123,7 @@ def handle_unmapped(
         if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
             return 200, {**hit[1], "cached": True}
 
+    started = _current_generation()
     if action == "apply":
         with lock:
             ok, output = runner(args)
@@ -129,7 +139,8 @@ def handle_unmapped(
     answer = {"ok": good, "data": data, "output": "" if good else output[:500]}
     if good and action == "show":
         with _cache_lock:
-            _cache[cache_key] = (time.monotonic(), answer)
+            if _generation == started:
+                _cache[cache_key] = (time.monotonic(), answer)
     if good and action == "apply" and "--dry-run" not in args and data.get("changed"):
         clear_cache()
         if on_saved:

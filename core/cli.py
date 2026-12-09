@@ -20,6 +20,7 @@ from core import (
     cli_jira_sync,  # noqa: F401
     cli_map,  # noqa: F401
     cli_nocfo_invoice,  # noqa: F401
+    cli_onboard,  # noqa: F401
     cli_project_totals,  # noqa: F401
     cli_projects,  # noqa: F401
     cli_projects_audit,  # noqa: F401
@@ -27,6 +28,7 @@ from core import (
     cli_report_status,  # noqa: F401
     cli_reported,  # noqa: F401
     cli_review,  # noqa: F401
+    cli_review_apply,  # noqa: F401
     cli_search,  # noqa: F401
     cli_serve,  # noqa: F401
     cli_sources,  # noqa: F401

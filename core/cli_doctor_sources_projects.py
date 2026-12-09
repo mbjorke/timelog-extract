@@ -100,6 +100,91 @@ def doctor(
             help="Skip live remote API checks (offline/no-network mode).",
         ),
     ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Print the checks as JSON (no table, no prompts) for scripts and the Gittan web view.",
+        ),
+    ] = False,
+):
+    """
+    Check source access and local integration health, then print a diagnostic table.
+
+    With --json, print the checks as one JSON object (see core/doctor_json.py) and nothing
+    else on stdout: anything a helper prints along the way goes to stderr instead.
+    """
+    if not json_output:
+        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        return
+    import contextlib
+    import json
+    import sys
+
+    out = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+    out.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    out.flush()
+
+
+def _doctor_checks(
+    worklog: Annotated[
+        Optional[str],
+        typer.Option(
+            "--worklog",
+            help="Path to a worklog file (overrides config; recommended: per-project paths in timelog_projects.json).",
+        ),
+    ] = None,
+    github_source: Annotated[
+        str,
+        typer.Option(
+            "--github-source",
+            help="GitHub source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    github_user: Annotated[
+        Optional[str],
+        typer.Option(
+            "--github-user",
+            help="GitHub username(s) for public events; comma-separated for multiple (doctor visibility only).",
+        ),
+    ] = None,
+    toggl_source: Annotated[
+        str,
+        typer.Option(
+            "--toggl-source",
+            help="Toggl source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    jira_sync: Annotated[
+        str,
+        typer.Option(
+            "--jira-sync",
+            help="Jira sync mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    nocfo: Annotated[
+        str,
+        typer.Option(
+            "--nocfo",
+            help="NoCFO readiness check mode: auto, on, or off (read-only).",
+        ),
+    ] = "auto",
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Skip live remote API checks (offline/no-network mode).",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Print the checks as JSON (no table, no prompts) for scripts and the Gittan web view.",
+        ),
+    ] = False,
 ):
     """
     Check source access and local integration health, then print a diagnostic table.
@@ -112,17 +197,25 @@ def doctor(
         jira_sync (str): Jira sync mode: "auto", "on", or "off" (controls visibility of Jira worklog sync checks in the diagnostic output).
         nocfo (str): NoCFO check mode: "auto", "on", or "off" (read-only API, mapping, product, and receiver readiness).
         offline (bool): When True, skip live remote API checks such as NoCFO business/product/contact GET lookups.
+        json_output (bool): When True, print the checks as one JSON object (see core/doctor_json.py) instead of the table.
     """
     from rich import box
     from rich.console import Console
     from rich.table import Table
 
-    console = Console()
+    if json_output:
+        import io
+
+        # The same checks, drawn nowhere: rows are read back from the table below.
+        console = Console(file=io.StringIO(), force_terminal=False)
+    else:
+        console = Console()
     gh_mode = normalize_doctor_tri_state_mode(github_source, "--github-source")
     jira_mode = normalize_doctor_tri_state_mode(jira_sync, "--jira-sync")
     nocfo_mode = normalize_doctor_tri_state_mode(nocfo, "--nocfo")
-    print_command_hero(console, "doctor")
-    console.print("")
+    if not json_output:
+        print_command_hero(console, "doctor")
+        console.print("")
     home = Path.home()
     # Sources disabled purely because their cache-evidence codec is missing.
     codec_blocked: list[str] = []
@@ -417,6 +510,29 @@ def doctor(
             na_icon=NA_ICON,
             style_muted=STYLE_MUTED,
         )
+    config_valid = project_config_ok and loaded_config_path is not None
+    next_steps = build_doctor_next_steps(
+        cli_on_path=cli_on_path,
+        projects_config_ok=project_config_ok,
+        config_valid=config_valid,
+        worklog_ok=worklog_ok,
+        match_terms_ok=coverage.status != "warn",
+        rule_hygiene_needed=rule_hygiene_needed_for_config(
+            projects_cfg, git_coverage_warn=coverage.status == "warn"
+        ),
+        config_path=projects_cfg,
+        worklog_path=worklog_path,
+    )
+    if json_output:
+        from core.doctor_json import doctor_payload
+
+        return doctor_payload(
+            table,
+            next_steps=next_steps,
+            codec_blocked=codec_blocked,
+            codec_hint=CODEC_REINSTALL_HINT,
+            offline=offline,
+        )
     console.print(table)
     if codec_blocked:
         console.print(
@@ -431,22 +547,7 @@ def doctor(
         f"\n[{STYLE_MUTED}]Note: warnings/errors for Mail/Chrome/Screen Time often mean Full Disk Access is required "
         f"for your Terminal in System Settings > Privacy & Security.[/{STYLE_MUTED}]\n"
     )
-    config_valid = project_config_ok and loaded_config_path is not None
-    print_next_steps(
-        console,
-        build_doctor_next_steps(
-            cli_on_path=cli_on_path,
-            projects_config_ok=project_config_ok,
-            config_valid=config_valid,
-            worklog_ok=worklog_ok,
-            match_terms_ok=coverage.status != "warn",
-            rule_hygiene_needed=rule_hygiene_needed_for_config(
-                projects_cfg, git_coverage_warn=coverage.status == "warn"
-            ),
-            config_path=projects_cfg,
-            worklog_path=worklog_path,
-        ),
-    )
+    print_next_steps(console, next_steps)
     console.print(
         f"[{STYLE_MUTED}]Hint: For large Screen Time deltas, run "
         f"`gittan evidence-check --from YYYY-MM-DD --to YYYY-MM-DD` for the exact day range.[/{STYLE_MUTED}]"

@@ -12,6 +12,13 @@ Where to look, first match wins:
 3. ``hive_source`` in ``~/.gittan/serve.json``,
 4. ``gittan-hive`` or ``briox-buddy`` under the usual code folders in ``~``.
 
+When a built web view is there but the clone has moved on (a pull, a merge),
+``gittan serve`` rebuilds it in the background and keeps serving the old one
+until the new one is in place. ``~/.gittan/hive/.gittan-build.json`` says
+which commit the build came from; a build without it (a manual
+``npm run hive:install`` from an older clone, a downloaded release) is rebuilt
+once when a clone is found.
+
 With no clone (a pilot user), it downloads the prebuilt release instead and
 checks its sha256 (``core/hive_release.py``). With a clone, nothing is
 downloaded by Gittan itself; npm installs the clone's own dependencies, as
@@ -38,6 +45,7 @@ CODE_FOLDERS = (
 )
 SETTINGS_NAME = "serve.json"
 LOCK_NAME = ".hive-install.lock"
+STAMP_NAME = ".gittan-build.json"
 INSTALL_TIMEOUT = 15 * 60
 
 
@@ -84,6 +92,44 @@ def find_hive_source(gittan_home: Path, home: Optional[Path] = None, env: Option
             if is_hive_source(path):
                 return path
     return None
+
+
+def clone_head(source: Path) -> Optional[str]:
+    """The commit the clone has checked out, or None (no git, not a repository)."""
+    try:
+        out = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    sha = out.stdout.strip()
+    return sha if out.returncode == 0 and len(sha) >= 7 else None
+
+
+def built_from(ui_dir: Path) -> Optional[str]:
+    """The commit the installed web view was built from, when Gittan built it."""
+    try:
+        data = json.loads((ui_dir / STAMP_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    commit = data.get("commit") if isinstance(data, dict) else None
+    return commit if isinstance(commit, str) and commit else None
+
+
+def _write_stamp(ui_dir: Path, commit: str) -> None:
+    try:
+        (ui_dir / STAMP_NAME).write_text(json.dumps({"commit": commit}) + "\n", encoding="utf-8")
+    except OSError:
+        pass  # only costs one extra rebuild at the next start
+
+
+def stale_build(ui_dir: Path, source: Path, head: Callable[[Path], Optional[str]] = clone_head) -> Optional[str]:
+    """The clone's commit when the installed web view came from another (or an unknown) commit; else None."""
+    if not (ui_dir / "index.html").is_file():
+        return None
+    commit = head(source)
+    if not commit:
+        return None
+    return None if built_from(ui_dir) == commit else commit
 
 
 Runner = Callable[[list[str], Path, dict], tuple[bool, str]]
@@ -154,12 +200,13 @@ class HiveInstaller:
         self._pass_fds: tuple[int, ...] = ()
         self._stopping = False
 
-    def start(self, source: Path, gittan_home: Path, npm: str) -> bool:
+    def start(self, source: Path, gittan_home: Path, npm: str, commit: Optional[str] = None) -> bool:
+        """Build from ``source``; ``commit`` (the clone's HEAD) is recorded so a later pull triggers a rebuild."""
         with self._lock:
             if self.state == "installing":
                 return False
             self.state, self.kind, self.source, self.detail = "installing", "build", source, ""
-        self._thread = threading.Thread(target=self._install, args=(source, gittan_home, npm), daemon=True)
+        self._thread = threading.Thread(target=self._install, args=(source, gittan_home, npm, commit), daemon=True)
         self._thread.start()
         return True
 
@@ -241,7 +288,7 @@ class HiveInstaller:
                 self._proc = None
         return proc.returncode == 0, output or ""
 
-    def _install(self, source: Path, gittan_home: Path, npm: str) -> None:
+    def _install(self, source: Path, gittan_home: Path, npm: str, commit: Optional[str] = None) -> None:
         lock = _InstallLock(gittan_home)
         # An earlier gittan serve may still be finishing its build: wait for it instead of starting a second one.
         try:
@@ -254,7 +301,8 @@ class HiveInstaller:
             return
         try:
             self._pass_fds = (lock.fd,) if lock.fd is not None else ()
-            if (gittan_home / "hive" / "index.html").is_file():
+            ui_dir = gittan_home / "hive"
+            if (ui_dir / "index.html").is_file() and (commit is None or built_from(ui_dir) == commit):
                 self._finish("done")  # the earlier build finished it while we waited
                 return
             env = {**os.environ, "GITTAN_HOME": str(gittan_home)}
@@ -265,6 +313,8 @@ class HiveInstaller:
                 if not ok:
                     self._finish("failed", f"{' '.join(cmd[1:])} failed:\n" + output[-1500:])
                     return
+            if commit:
+                _write_stamp(ui_dir, commit)
             self._finish("done")
         finally:
             self._pass_fds = ()
@@ -300,5 +350,29 @@ def auto_install(ui_dir: Path, *, explicit_source: Optional[Path] = None,
     npm = shutil.which("npm") if npm is None else npm
     if not npm:
         return f"Found the web view source in {source}, but npm is not installed. Install Node.js, then restart gittan serve."
-    installer.start(source, gittan_home, npm)
+    installer.start(source, gittan_home, npm, commit=clone_head(source))
     return f"Installing the web view from {source} (first run, a minute or two). The page shows it when ready."
+
+
+def refresh_if_stale(ui_dir: Path, *, explicit_source: Optional[Path] = None,
+                     installer: HiveInstaller = INSTALLER, npm: Optional[str] = None,
+                     head: Callable[[Path], Optional[str]] = clone_head) -> Optional[str]:
+    """Rebuild an installed web view in the background when the clone has a newer commit.
+
+    The old build keeps being served until the new one replaces it. Returns a
+    line for the terminal, or None when nothing needs doing.
+    """
+    gittan_home = ui_dir.parent
+    source = explicit_source if explicit_source and is_hive_source(explicit_source) else find_hive_source(gittan_home)
+    if source is None:
+        return None
+    commit = stale_build(ui_dir, source, head)
+    if commit is None:
+        return None
+    if explicit_source:
+        remember_hive_source(source, gittan_home)
+    npm = shutil.which("npm") if npm is None else npm
+    if not npm:
+        return f"Your clone {source} has changes the web view lacks, but npm is not installed to rebuild it."
+    installer.start(source, gittan_home, npm, commit=commit)
+    return f"Updating the web view from {source} ({commit[:7]}) in the background; the current one stays up meanwhile."

@@ -31,6 +31,11 @@ def should_open_browser(flag: Optional[bool], interactive: bool, env) -> bool:
     return interactive and not env.get("GITTAN_SERVE_NO_OPEN")
 
 
+def _open_when_built(installer, url: str) -> None:
+    installer.wait()
+    webbrowser.open(url)
+
+
 @app.command("serve")
 def serve(
     port: Annotated[int, typer.Option(help="Port on 127.0.0.1.")] = DEFAULT_PORT,
@@ -92,6 +97,13 @@ def serve(
         typer.echo(auto_install(config.ui_dir, explicit_source=Path(hive_src).expanduser() if hive_src else None))
         typer.echo(f"Open {url} in your browser (this machine only).")
     elif ui_ready(config.ui_dir):
+        if not ui:
+            from core.hive_install import refresh_if_stale
+
+            # A pulled clone must show up without a manual rebuild.
+            updating = refresh_if_stale(config.ui_dir, explicit_source=Path(hive_src).expanduser() if hive_src else None)
+            if updating:
+                typer.echo(updating)
         typer.echo(f"Gittan is running. Open {url} in your browser (this machine only).")
     else:
         typer.echo(f"Gittan bridge on {url} (this machine only).")
@@ -99,7 +111,13 @@ def serve(
     typer.echo("Ctrl-C to stop.")
     if should_open_browser(open_browser, sys.stdout.isatty(), os.environ):
         # After the server is listening, so the first request finds it.
-        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+        from core.hive_install import INSTALLER as _installer
+
+        if ui_ready(config.ui_dir) and _installer.state == "installing":
+            # Open on the new build, not the old one it replaces (gives up after the build timeout).
+            threading.Thread(target=_open_when_built, args=(_installer, url), daemon=True).start()
+        else:
+            threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     from core.local_bridge import prewarm_report
 
     prewarm_report(config)  # the hours are ready (or the last ones on disk) when the browser asks

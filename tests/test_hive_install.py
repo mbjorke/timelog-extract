@@ -12,11 +12,15 @@ from pathlib import Path
 from unittest import mock
 
 from core.hive_install import (
+    STAMP_NAME,
     HiveInstaller,
     _InstallLock,
     auto_install,
+    built_from,
+    clone_head,
     find_hive_source,
     is_hive_source,
+    refresh_if_stale,
     remember_hive_source,
 )
 from core.serve_ui import status_page
@@ -169,3 +173,76 @@ class InstallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RefreshTests(unittest.TestCase):
+    """A pulled clone shows up at the next `gittan serve` without a manual rebuild."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.clone = _clone(self.root / "briox-buddy")
+        self.ui_dir = self.root / ".gittan" / "hive"
+        self.ui_dir.mkdir(parents=True)
+        (self.ui_dir / "index.html").write_text("<html>old</html>", encoding="utf-8")
+        self.calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _runner(self, cmd, cwd, env):
+        self.calls.append(cmd[1:])
+        if cmd[1] == "run":  # like dev/hive-install.mjs: replace the whole folder
+            (self.ui_dir / STAMP_NAME).unlink(missing_ok=True)
+            (self.ui_dir / "index.html").write_text("<html>new</html>", encoding="utf-8")
+        return True, ""
+
+    def _refresh(self, head):
+        installer = HiveInstaller(self._runner)
+        msg = refresh_if_stale(self.ui_dir, explicit_source=self.clone, installer=installer, npm="npm", head=lambda _: head)
+        installer.wait(5)
+        return msg, installer
+
+    def test_rebuilds_a_build_with_no_record_of_its_commit(self):
+        msg, installer = self._refresh("a" * 40)
+        self.assertIn("Updating the web view", msg)
+        self.assertEqual(installer.state, "done")
+        self.assertIn(["run", "hive:install"], self.calls)
+        self.assertEqual(built_from(self.ui_dir), "a" * 40)
+        self.assertIn("new", (self.ui_dir / "index.html").read_text(encoding="utf-8"))
+
+    def test_leaves_a_build_of_the_same_commit_alone(self):
+        (self.ui_dir / STAMP_NAME).write_text(json.dumps({"commit": "b" * 40}), encoding="utf-8")
+        msg, installer = self._refresh("b" * 40)
+        self.assertIsNone(msg)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(installer.state, "idle")
+
+    def test_rebuilds_after_a_pull(self):
+        (self.ui_dir / STAMP_NAME).write_text(json.dumps({"commit": "b" * 40}), encoding="utf-8")
+        msg, _ = self._refresh("c" * 40)
+        self.assertIn("ccccccc", msg)
+        self.assertEqual(built_from(self.ui_dir), "c" * 40)
+
+    def test_does_nothing_without_git_or_without_a_clone(self):
+        msg, _ = self._refresh(None)
+        self.assertIsNone(msg)
+        with mock.patch("core.hive_install.find_hive_source", return_value=None):
+            self.assertIsNone(refresh_if_stale(self.ui_dir, installer=HiveInstaller(self._runner), npm="npm"))
+        self.assertEqual(self.calls, [])
+
+    def test_clone_head_reads_the_checked_out_commit(self):
+        import subprocess
+
+        repo = self.root / "repo"
+        repo.mkdir()
+        try:
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t",
+                            "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git not available")
+        head = clone_head(repo)
+        self.assertIsNotNone(head)
+        self.assertEqual(len(head), 40)
+        self.assertIsNone(clone_head(self.root / "not-a-repo"))

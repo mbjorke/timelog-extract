@@ -1,6 +1,7 @@
 """Week summary with the person's own AI, run locally (`/__gittan/summarize`).
 
-The web view sends the week's rows (date, project, hours, tag, title) to
+The web view sends the week's rows (date, project, hours, tag, title, and
+optionally the session's evidence lines: commit messages, AI chat titles) to
 `gittan serve`; this module builds a prompt and pipes it to a command the
 person configured on this machine, for example ``ollama run llama3.2`` (fully
 local) or ``claude -p`` (their own Claude account). The command comes from
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -31,6 +33,12 @@ from typing import Optional
 from core.config import gittan_data_dir
 
 MAX_ROWS = 400
+# Per row: what the session's events say (commit messages, AI chat titles, page
+# titles). Capped so a busy week cannot blow the prompt up.
+MAX_EVIDENCE_PER_ROW = 12
+MAX_EVIDENCE_CHARS = 160
+MAX_EVIDENCE_TOTAL = 600
+URL_RE = re.compile(r"https?://\S+")
 TIMEOUT_S = 180
 
 PROMPTS = {
@@ -85,6 +93,37 @@ INVOICE_PROMPTS = {
 }
 
 
+EVIDENCE_NOTE = {
+    "sv": (
+        "Under vissa rader står 'Underlag:' med vad som syntes i arbetet (commit-meddelanden, AI-chattarnas "
+        "titlar, sidtitlar). Använd underlaget för att beskriva vad som gjordes; citera det inte rakt av och "
+        "skriv aldrig ut länkar, id:n eller tekniska fragment."
+    ),
+    "en": (
+        "Some rows have 'Evidence:' lines with what was seen during the work (commit messages, AI chat titles, "
+        "page titles). Use them to describe what was done; do not quote them verbatim and never print links, ids "
+        "or technical fragments."
+    ),
+}
+
+
+def _evidence(row: dict) -> list[str]:
+    """The row's evidence lines, cleaned and capped; raises SummarizeError on a bad shape."""
+    raw = row.get("evidence")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(e, str) for e in raw):
+        raise SummarizeError("evidence must be a list of strings")
+    out: list[str] = []
+    for item in raw:
+        text = _cell(URL_RE.sub("", item), MAX_EVIDENCE_CHARS).strip(" —-")
+        if text and text not in out:
+            out.append(text)
+        if len(out) >= MAX_EVIDENCE_PER_ROW:
+            break
+    return out
+
+
 class SummarizeError(ValueError):
     """Bad request or no usable summarize command."""
 
@@ -132,6 +171,7 @@ def build_prompt(body: dict) -> str:
     prompts = INVOICE_PROMPTS if purpose == "invoice" else PROMPTS
     lines = []
     total = 0.0
+    evidence_left = MAX_EVIDENCE_TOTAL
     for row in rows:
         if not isinstance(row, dict):
             raise SummarizeError("each row must be an object")
@@ -143,9 +183,13 @@ def build_prompt(body: dict) -> str:
             f"{_cell(row.get('date'), 10)} | {_cell(row.get('project'), 60)} | {float(hours):.2f}h | "
             f"{_cell(row.get('tag'), 20)} | {_cell(row.get('title'), 140)}"
         )
+        for item in _evidence(row)[:evidence_left]:
+            lines.append(f"    {'Underlag' if language == 'sv' else 'Evidence'}: {item}")
+            evidence_left -= 1
     period = _cell(body.get("range") or "", 80) or "this week"
+    note = f"\n{EVIDENCE_NOTE[language]}" if evidence_left < MAX_EVIDENCE_TOTAL else ""
     return (
-        f"{prompts[language]}\n\nPeriod: {period}\nTotal: {total:.2f} h\n\n"
+        f"{prompts[language]}{note}\n\nPeriod: {period}\nTotal: {total:.2f} h\n\n"
         "Time entries (date | project | hours | tag | title):\n" + "\n".join(lines) + "\n"
     )
 

@@ -32,6 +32,26 @@ class PromptTests(unittest.TestCase):
         self.assertIn("golv, inte ett tak", prompt)
         self.assertIn("floor, not a ceiling", build_prompt({"rows": ROWS, "language": "en"}))
 
+    def test_evidence_lines_go_under_their_row_without_links(self):
+        rows = [dict(ROWS[0], evidence=[
+            "Commit: feat: refine setup wizard mapping flow",
+            "Truman's Funnel (44f28b4c…) — https://44f28b4c.lovableproject.com/",
+            "Commit: feat: refine setup wizard mapping flow",
+        ]), ROWS[1]]
+        prompt = build_prompt({"rows": rows, "purpose": "invoice"})
+        self.assertIn("    Underlag: Commit: feat: refine setup wizard mapping flow", prompt)
+        self.assertIn("    Underlag: Truman's Funnel (44f28b4c…)\n", prompt)
+        self.assertNotIn("lovableproject.com", prompt)
+        self.assertEqual(prompt.count("refine setup wizard"), 1)
+        self.assertIn("citera det inte rakt av", prompt)
+        self.assertNotIn("Underlag", build_prompt({"rows": ROWS}))
+
+    def test_evidence_is_capped_and_checked(self):
+        rows = [dict(ROWS[0], evidence=[f"Commit {i}" for i in range(50)])]
+        self.assertEqual(build_prompt({"rows": rows}).count("    Underlag:"), 12)
+        with self.assertRaises(SummarizeError):
+            build_prompt({"rows": [dict(ROWS[0], evidence="not a list")]})
+
     def test_invoice_text_is_for_the_customer(self):
         prompt = build_prompt({"range": "v48", "rows": ROWS, "purpose": "invoice"})
         self.assertIn("fakturatext", prompt)

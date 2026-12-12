@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import os
-import shutil
 import sqlite3
 import sys
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict
 from urllib.parse import urlparse
 
 from collectors.ai_logs import _anchors
+from core.sqlite_backup import temp_sqlite_copy
 
 WORDPRESS_SOURCE = "WordPress"
 LOVABLE_WEB_SOURCE = "Lovable (web)"
@@ -116,33 +114,28 @@ def query_chrome(history_path, where_clause, dt_from_cu, dt_to_cu, params=()):
     if not history_path.exists():
         return []
 
-    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-    tmp.close()
     rows = []
     try:
-        shutil.copy2(history_path, tmp.name)
-        conn = sqlite3.connect(tmp.name)
-        cursor = conn.cursor()
-        cursor.execute(
-            f"""
-            SELECT v.visit_time, u.url, u.title
-            FROM visits v
-            JOIN urls u ON v.url = u.id
-            WHERE v.visit_time BETWEEN ? AND ?
-              AND ({where_clause})
-            ORDER BY v.visit_time
-            """,
-            (dt_from_cu, dt_to_cu, *params),
-        )
-        rows = cursor.fetchall()
-        conn.close()
+        with temp_sqlite_copy(history_path) as tmp_path:
+            conn = sqlite3.connect(tmp_path)
+            try:
+                cursor = conn.cursor()
+                cursor.execute(
+                    f"""
+                    SELECT v.visit_time, u.url, u.title
+                    FROM visits v
+                    JOIN urls u ON v.url = u.id
+                    WHERE v.visit_time BETWEEN ? AND ?
+                      AND ({where_clause})
+                    ORDER BY v.visit_time
+                    """,
+                    (dt_from_cu, dt_to_cu, *params),
+                )
+                rows = cursor.fetchall()
+            finally:
+                conn.close()
     except Exception as exc:
         print(f"  [Warning] Chrome history: {exc}", file=sys.stderr)
-    finally:
-        try:
-            os.unlink(tmp.name)
-        except OSError:
-            pass
     return rows
 
 

@@ -117,8 +117,15 @@ class ClientTests(unittest.TestCase):
         self.cli_cfg_path = Path(self.tmp.name) / ".config" / "nocfo-cli" / "config.json"
         self.cfg_patch = patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path)
         self.cfg_patch.start()
+        # Keep a developer's real ~/.gittan/nocfo.json out of these tests.
+        self.store_patch = patch(
+            "core.nocfo_store.nocfo_store_path",
+            return_value=Path(self.tmp.name) / ".gittan" / "nocfo.json",
+        )
+        self.store_patch.start()
 
     def tearDown(self):
+        self.store_patch.stop()
         self.cfg_patch.stop()
         self.tmp.cleanup()
 

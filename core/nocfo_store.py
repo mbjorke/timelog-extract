@@ -75,7 +75,17 @@ def _write(path: Path, payload: dict) -> None:
 
 def save_credentials(path: Path, *, api_token: Optional[str] = None, business: Optional[str] = None) -> None:
     """Store the given values; a value left as None keeps what is stored."""
-    current = _read(path) if path.exists() else {}
+    current: dict = {}
+    if path.exists() or path.is_symlink():
+        from core.nocfo_client import load_nocfo_cli_config
+
+        cfg = load_nocfo_cli_config(path, display=NOCFO_STORE_DISPLAY)
+        if cfg.warning and "invalid api_token" not in cfg.warning:
+            # A store we refused to read (wrong mode, bad JSON) must not be replaced
+            # by a partial one: that would silently drop the value not being saved.
+            # An invalid token alone is fine to overwrite.
+            raise StoreError(f"{NOCFO_STORE_DISPLAY} could not be read safely: {cfg.warning}")
+        current = _read(path)
     if api_token is not None:
         token = api_token.strip()
         if not _TOKEN_RE.fullmatch(token):
@@ -146,8 +156,11 @@ def handle_nocfo_credentials(
         on_saved()
         return 200, {"ok": True, "data": credentials_status(path)}
     if action == "clear":
-        with lock:
-            clear_credentials(path)
+        try:
+            with lock:
+                clear_credentials(path)
+        except OSError as exc:
+            return 200, {"ok": False, "data": None, "output": f"Could not remove the keys: {exc.strerror or exc}"}
         on_saved()
         return 200, {"ok": True, "data": credentials_status(path)}
     return 400, {"error": "action must be show, set or clear"}

@@ -59,6 +59,14 @@ class NocfoStoreTests(unittest.TestCase):
         stored = json.loads(self.path.read_text())
         self.assertEqual(stored, {"api_token": TOKEN, "business": "biz-b"})
 
+    @unittest.skipUnless(os.name == "posix", "file modes")
+    def test_a_store_we_refused_to_read_is_not_overwritten(self):
+        self.path.write_text(json.dumps({"api_token": TOKEN, "business": "biz-a"}))
+        os.chmod(self.path, 0o644)
+        with self.assertRaises(StoreError):
+            save_credentials(self.path, business="biz-b")
+        self.assertEqual(json.loads(self.path.read_text())["api_token"], TOKEN)
+
     def test_bad_values_are_refused_without_echoing_them(self):
         with self.assertRaises(StoreError) as ctx:
             save_credentials(self.path, api_token="has spaces in it")
@@ -108,6 +116,16 @@ class BridgeRouteTests(unittest.TestCase):
         self.assertNotIn(TOKEN, json.dumps(body))
         status, body = self.call({"action": "clear"})
         self.assertFalse(body["data"]["configured"])
+
+    def test_clear_failure_is_reported(self):
+        saved = []
+        with mock.patch("core.nocfo_store.clear_credentials", side_effect=PermissionError(13, "Permission denied")):
+            status, body = handle_nocfo_credentials(
+                {"action": "clear"}, data_dir=self.data_dir, lock=self.lock, on_saved=lambda: saved.append(1)
+            )
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"])
+        self.assertEqual(saved, [])
 
     def test_rejects_bad_requests(self):
         self.assertEqual(self.call({"action": "set"})[0], 400)

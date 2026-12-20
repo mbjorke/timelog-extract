@@ -189,7 +189,10 @@ def run_nocfo_invoice(
     data_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Preview (`dry_run=True`) or create (`dry_run=False`) NoCFO DRAFT invoices."""
-    cred_status = inspect_nocfo_credentials()
+    from core.nocfo_store import nocfo_store_path
+
+    # Same store the nocfo-credentials route writes, also when serve has a data_dir.
+    cred_status = inspect_nocfo_credentials(gittan_store_path=nocfo_store_path(data_dir))
     creds = cred_status.credentials
     missing_env = list(cred_status.missing)
     nocfo_configured = creds is not None

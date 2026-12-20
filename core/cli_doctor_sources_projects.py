@@ -352,12 +352,15 @@ def _doctor_checks(
 
             if readable == total:
                 if stale_paths:
+                    # One worklog per project: projects you are not working on this
+                    # week have quiet worklogs, and that is normal. Readable is what
+                    # this row checks; source liveness covers capture going quiet.
                     oldest_date = min(stale_paths, key=lambda x: x[1])[1].date().isoformat()
                     table.add_row(
                         "Worklogs (Per-project)",
-                        WARN_ICON,
-                        f"[{STYLE_MUTED}]Per-project worklogs configured ({readable}/{total} accessible) — "
-                        f"Stale capture: {len(stale_paths)} worklog(s) have no writes in last 7 days (oldest: {oldest_date})[/{STYLE_MUTED}]",
+                        OK_ICON,
+                        f"[{STYLE_MUTED}]Per-project worklogs configured ({readable}/{total} accessible); "
+                        f"{len(stale_paths)} not written in the last 7 days (oldest: {oldest_date})[/{STYLE_MUTED}]",
                     )
                 else:
                     table.add_row(

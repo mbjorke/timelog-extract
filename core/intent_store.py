@@ -214,13 +214,23 @@ def unbound_sessions(
                 "session": session,
                 "source": event.get("source", ""),
                 "label": str(anchors.get("label") or ""),
+                # Where the chat ran, so an untitled session is still recognisable.
+                "repo": str(anchors.get("repo") or ""),
+                "dir": str(anchors.get("dir") or ""),
+                "first_detail": "",
                 "events": 0,
                 "first_seen": stamp,
                 "last_seen": stamp,
             },
         )
         row["events"] += 1
+        if not row["repo"] and anchors.get("repo"):
+            row["repo"] = str(anchors["repo"])
+        if not row["dir"] and anchors.get("dir"):
+            row["dir"] = str(anchors["dir"])
         if stamp is not None:
+            if row["first_seen"] is None or stamp <= row["first_seen"]:
+                row["first_detail"] = str(event.get("detail") or "")[:120]
             if row["first_seen"] is None or stamp < row["first_seen"]:
                 row["first_seen"] = stamp
             if row["last_seen"] is None or stamp > row["last_seen"]:

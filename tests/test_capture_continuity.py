@@ -224,5 +224,29 @@ class DeviceCoverageRowTests(unittest.TestCase):
         self.assertIn("quiet for over", detail)
 
 
+    def test_old_hostnames_are_retired_not_warned(self):
+        """Seen on the maintainer's Mac: the hostname changed with the network.
+
+        ``Mac.lan`` reported today; ``Mac`` and ``Name-MacBook-Pro.local`` (the
+        same machine under older names) last 112 and 116 days ago. Those never
+        report again, so warning about them forever is noise.
+        """
+        table = self._row(
+            {
+                "Mac.lan": {"last_observed_at": "2026-07-25T09:00:00+00:00"},
+                "Old-MacBook-Pro.local": {"last_observed_at": "2026-04-04T09:00:00+00:00"},
+            }
+        )
+        self.assertEqual(table.columns[1]._cells[0], "OK")
+        detail = table.columns[2]._cells[0]
+        self.assertIn("Mac.lan: last event today", detail)
+        self.assertIn("treated as retired: Old-MacBook-Pro.local", detail)
+
+    def test_warns_when_every_device_is_retired(self):
+        table = self._row({"laptop": {"last_observed_at": "2026-01-01T09:00:00+00:00"}})
+        self.assertEqual(table.columns[1]._cells[0], "WARN")
+        self.assertIn("No device reported", table.columns[2]._cells[0])
+
+
 if __name__ == "__main__":
     unittest.main()

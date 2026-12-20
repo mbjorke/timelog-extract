@@ -19,6 +19,13 @@ from rich.table import Table
 #: and a short trip; short enough that a month of lost evidence cannot hide.
 STALE_AFTER_DAYS = 10
 
+#: Quieter than this, the device is taken as retired, not as lost capture. Device
+#: names are hostnames, and a Mac's hostname changes with the network
+#: (``Mac.lan`` / ``Name-MacBook-Pro.local``), so the same machine leaves old names
+#: behind that never report again. Warning about those forever teaches people to
+#: ignore the row; a quarter of silence is past any trip or holiday.
+RETIRED_AFTER_DAYS = 90
+
 
 def _days_since(observed_at: Optional[str], today: date) -> Optional[int]:
     """Whole days between a stored UTC stamp and the reader's local calendar.
@@ -69,7 +76,7 @@ def describe_devices(
         # and that difference is the whole point of the row — but unlabelled it
         # reads as a contradiction next to the shadow-log row's "Last capture".
         rows.append((gap, device, f"{device}: last event {when}"))
-        if gap > STALE_AFTER_DAYS:
+        if STALE_AFTER_DAYS < gap <= RETIRED_AFTER_DAYS:
             stale.append(device)
     rows.sort(key=lambda row: (row[0], row[1]))
     return [row[2] for row in rows], stale
@@ -103,10 +110,24 @@ def add_device_coverage_row(
         return
 
     # Reader's local calendar, not UTC date — same contract as `_days_since`.
-    descriptions, stale = describe_devices(
-        per_device, today or datetime.now().astimezone().date()
+    today = today or datetime.now().astimezone().date()
+    descriptions, stale = describe_devices(per_device, today)
+    retired = sorted(
+        device
+        for device, info in per_device.items()
+        if (_days_since(info.get("last_observed_at"), today) or 0) > RETIRED_AFTER_DAYS
     )
-    detail = " · ".join(descriptions)
+    current = [d for d in descriptions if d.split(":", 1)[0] not in retired]
+    detail = " · ".join(current) or f"No device reported in the last {RETIRED_AFTER_DAYS} days"
+    if retired:
+        detail += f" (not seen for over {RETIRED_AFTER_DAYS} days, treated as retired: {', '.join(retired)})"
+    if not current:
+        table.add_row(
+            "Device coverage",
+            warn_icon,
+            f"[{style_muted}]{detail}. Run `gittan capture` on the machine you work from.[/{style_muted}]",
+        )
+        return
     if stale:
         table.add_row(
             "Device coverage",

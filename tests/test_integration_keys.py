@@ -14,7 +14,7 @@ from unittest import mock
 
 from core.integration_keys import handle_integration_keys, stored_value
 
-SECRET = "tok_" + "x" * 30
+SAMPLE_VALUE = "tok_" + "x" * 30
 
 
 class IntegrationKeysTests(unittest.TestCase):
@@ -32,12 +32,12 @@ class IntegrationKeysTests(unittest.TestCase):
 
     def test_saves_privately_and_never_answers_with_the_secret(self):
         code, answer = self.call(
-            {"action": "set", "service": "jira", "baseUrl": "https://team.atlassian.net/", "email": "a@b.fi", "apiToken": SECRET}
+            {"action": "set", "service": "jira", "baseUrl": "https://team.atlassian.net/", "email": "a@b.fi", "apiToken": SAMPLE_VALUE}
         )
         self.assertEqual(code, 200, answer)
         path = self.dir / "integrations.json"
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertNotIn(SECRET, json.dumps(answer))
+        self.assertNotIn(SAMPLE_VALUE, json.dumps(answer))
         jira = answer["data"]["jira"]
         self.assertTrue(jira["configured"])
         self.assertEqual(jira["base_url"], "https://team.atlassian.net")
@@ -45,8 +45,8 @@ class IntegrationKeysTests(unittest.TestCase):
         self.assertFalse(answer["data"]["toggl"]["configured"])
 
     def test_services_are_kept_apart_and_clear_removes_one(self):
-        self.call({"action": "set", "service": "toggl", "apiToken": SECRET, "workspaceId": 42})
-        self.call({"action": "set", "service": "jira", "baseUrl": "https://t.atlassian.net", "email": "a@b.fi", "apiToken": SECRET})
+        self.call({"action": "set", "service": "toggl", "apiToken": SAMPLE_VALUE, "workspaceId": 42})
+        self.call({"action": "set", "service": "jira", "baseUrl": "https://t.atlassian.net", "email": "a@b.fi", "apiToken": SAMPLE_VALUE})
         _code, answer = self.call({"action": "clear", "service": "jira"})
         self.assertFalse(answer["data"]["jira"]["configured"])
         self.assertTrue(answer["data"]["toggl"]["configured"])
@@ -58,7 +58,7 @@ class IntegrationKeysTests(unittest.TestCase):
             {"action": "set", "service": "toggl", "workspaceId": "abc"},
             {"action": "set", "service": "toggl", "apiToken": "has spaces in it"},
             {"action": "set", "service": "toggl", "email": "a@b.fi"},
-            {"action": "set", "service": "briox", "apiToken": SECRET},
+            {"action": "set", "service": "briox", "apiToken": SAMPLE_VALUE},
         ):
             code, answer = self.call(body)
             self.assertEqual(code, 400, body)
@@ -66,18 +66,19 @@ class IntegrationKeysTests(unittest.TestCase):
 
     def test_never_overwrites_a_store_it_refused_to_read(self):
         path = self.dir / "integrations.json"
-        path.write_text(json.dumps({"toggl": {"api_token": SECRET, "workspace_id": "1"}}), encoding="utf-8")
+        # A fixed fixture text (a fake value), as if another tool had written the file.
+        path.write_text('{"toggl": {"api_token": "%s", "workspace_id": "1"}}' % SAMPLE_VALUE, encoding="utf-8")
         path.chmod(0o644)
         code, _answer = self.call({"action": "set", "service": "jira", "email": "a@b.fi"})
         self.assertEqual(code, 400)
-        self.assertIn(SECRET, path.read_text(encoding="utf-8"))
+        self.assertIn(SAMPLE_VALUE, path.read_text(encoding="utf-8"))
 
     def test_collectors_read_the_store_after_the_environment(self):
         from collectors.jira import resolve_jira_credentials
         from collectors.toggl import resolve_toggl_credentials
 
-        self.call({"action": "set", "service": "jira", "baseUrl": "https://t.atlassian.net", "email": "a@b.fi", "apiToken": SECRET})
-        self.call({"action": "set", "service": "toggl", "apiToken": SECRET, "workspaceId": "7"})
+        self.call({"action": "set", "service": "jira", "baseUrl": "https://t.atlassian.net", "email": "a@b.fi", "apiToken": SAMPLE_VALUE})
+        self.call({"action": "set", "service": "toggl", "apiToken": SAMPLE_VALUE, "workspaceId": "7"})
         with mock.patch("core.integration_keys.store_path", return_value=self.dir / "integrations.json"):
             self.assertEqual(stored_value("toggl", "workspace_id"), "7")
             jira = resolve_jira_credentials(SimpleNamespace())
@@ -111,7 +112,7 @@ class IntegrationKeysTests(unittest.TestCase):
 
         other = "http://127.0.0.1:5173"
         own = f"http://127.0.0.1:{config.port}"
-        body = {"action": "set", "service": "toggl", "apiToken": SECRET}
+        body = {"action": "set", "service": "toggl", "apiToken": SAMPLE_VALUE}
         self.assertEqual(post(body, other), 403)
         self.assertEqual(post({"action": "clear", "service": "toggl"}, other), 403)
         self.assertEqual(post({"action": "show"}, other), 200)

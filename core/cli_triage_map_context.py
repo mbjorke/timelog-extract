@@ -42,6 +42,13 @@ def load_triage_map_session(
         for d in plan.get("days", [])
         if str(d.get("day", "")).strip()
     }
+    if not day_unexplained_hours:
+        # No Screen Time (Linux, no permission, a new Mac): without this the
+        # review queue never offers a website, so a browser-heavy freelancer
+        # sees no trace of a customer like a client's wp-admin (onboarding UX walk).
+        from core.browser_days import observed_browser_hours_by_day
+
+        day_unexplained_hours = observed_browser_hours_by_day(date_from, date_to, max_days=max(1, int(max_days)))
     gap_rows = build_url_candidates_from_gap_days(
         day_unexplained_hours=day_unexplained_hours,
         profiles=profiles,

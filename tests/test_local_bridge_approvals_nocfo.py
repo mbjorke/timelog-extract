@@ -536,6 +536,25 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.assertNotIn(stored_tok, json.dumps(body))
         self.assertNotIn(str(self.home), json.dumps(body))
 
+    def test_nocfo_create_refuses_when_business_changed_since_preview(self):
+        self._approve_kettu_and_side()
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "token-for-business-a", "NOCFO_BUSINESS": "biz-a"}):
+            _, _, preview = self.request("POST", "nocfo-invoice", {"from": "2026-11-23", "to": "2026-11-29"})
+        key_a = preview["data"]["businessKey"]
+        self.assertTrue(key_a)
+        self.assertNotIn("biz-a", json.dumps(preview))
+        with patch.dict(os.environ, {"NOCFO_API_TOKEN": "token-for-business-b", "NOCFO_BUSINESS": "biz-b"}), \
+                patch.object(bridge_nocfo, "create_draft_invoice") as cd:
+            status, _, body = self.request(
+                "POST",
+                "nocfo-invoice",
+                {"from": "2026-11-23", "to": "2026-11-29", "dryRun": False, "expectBusinessKey": key_a},
+            )
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["data"]["code"], "business_changed")
+        cd.assert_not_called()
+
     def test_nocfo_create_draft_and_idempotent_skip_on_second_call(self):
         self._approve_kettu_and_side()
         secret = "super-secret-nocfo-token-xyz"

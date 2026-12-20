@@ -195,6 +195,18 @@ class UnboundSessionsTests(unittest.TestCase):
         rows = unbound_sessions([event("s1", UNCAT, label="Fix the widget")], path=self.path)
         self.assertEqual(rows[0]["label"], "Fix the widget")
 
+    def test_untitled_session_carries_its_repo_and_first_prompt(self):
+        # Onboarding UX walk: hive showed "(chatt utan titel)" for every Claude Code session.
+        later = event("s1", UNCAT, 11)
+        first = event("s1", UNCAT, 9)
+        for ev, detail in ((later, "Wrap up"), (first, "Review the ETL job")):
+            ev["anchors"].update({"repo": "norrsken-energi/etl", "dir": "etl"})
+            ev["detail"] = detail
+        rows = unbound_sessions([later, first], path=self.path)
+        self.assertEqual(rows[0]["repo"], "norrsken-energi/etl")
+        self.assertEqual(rows[0]["dir"], "etl")
+        self.assertEqual(rows[0]["first_detail"], "Review the ETL job")
+
     def test_sessionless_events_are_not_askable(self):
         self.assertEqual(unbound_sessions([event(None, UNCAT)], path=self.path), [])
 

@@ -15,6 +15,7 @@ Safety invariants:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass
@@ -78,6 +79,15 @@ class NocfoBridgeRequest:
     force_new: bool
     check_receiver: bool
     attach_timesheet: bool = True
+    # businessKey from the preview: create refuses if the business changed since.
+    expect_business_key: Optional[str] = None
+
+
+def business_key(business: Optional[str]) -> Optional[str]:
+    """Short, non-reversible tag of the NoCFO business, safe to hand to hive."""
+    if not business:
+        return None
+    return hashlib.sha256(business.encode("utf-8")).hexdigest()[:12]
 
 
 def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
@@ -97,6 +107,10 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
     attach_timesheet = parse_bool(body, "attachTimesheet", True)
     raw_project = body.get("project")
     project = parse_text(raw_project, "project") if raw_project is not None else None
+    raw_key = body.get("expectBusinessKey")
+    expect_key = parse_text(raw_key, "expectBusinessKey") if raw_key is not None else None
+    if expect_key is not None and len(expect_key) > 64:
+        raise BadRequest("expectBusinessKey is too long")
     raw_days = body.get("paymentDays")
     if raw_days is None:
         payment_days = DEFAULT_PAYMENT_DAYS
@@ -113,6 +127,7 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
         force_new=force_new,
         check_receiver=check_receiver,
         attach_timesheet=attach_timesheet,
+        expect_business_key=expect_key,
     )
 
 
@@ -189,7 +204,10 @@ def run_nocfo_invoice(
     data_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Preview (`dry_run=True`) or create (`dry_run=False`) NoCFO DRAFT invoices."""
-    cred_status = inspect_nocfo_credentials()
+    from core.nocfo_store import nocfo_store_path
+
+    # Same store the nocfo-credentials route writes, also when serve has a data_dir.
+    cred_status = inspect_nocfo_credentials(gittan_store_path=nocfo_store_path(data_dir))
     creds = cred_status.credentials
     missing_env = list(cred_status.missing)
     nocfo_configured = creds is not None
@@ -241,6 +259,20 @@ def run_nocfo_invoice(
             output="\n".join(lines),
             dry_run=False,
             nocfo_configured=False,
+            missing_env=missing_env,
+            unmapped=unmapped,
+        )
+
+    if req.expect_business_key and req.expect_business_key != business_key(creds.business):
+        lines.append(
+            "The NoCFO business changed since the preview (keys saved in Inställningar?). "
+            "Nothing was sent. Preview again before creating drafts."
+        )
+        return _error_response(
+            code="business_changed",
+            output="\n".join(lines),
+            dry_run=False,
+            nocfo_configured=True,
             missing_env=missing_env,
             unmapped=unmapped,
         )
@@ -406,6 +438,7 @@ def _run_nocfo_dry_run(
         "data": {
             "code": "blocked" if blocked else "ok",
             "nocfoConfigured": nocfo_configured,
+            "businessKey": business_key(creds.business) if creds is not None else None,
             "missingEnv": missing_env,
             "receiverChecked": receiver_checked,
             "drafts": results,
@@ -682,6 +715,7 @@ def _run_nocfo_create(
         "data": {
             "code": code,
             "nocfoConfigured": True,
+            "businessKey": business_key(creds.business),
             "missingEnv": [],
             "receiverChecked": True,
             "drafts": results,

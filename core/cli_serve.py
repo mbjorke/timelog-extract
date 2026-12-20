@@ -72,7 +72,7 @@ def serve(
     if ui and not ui_ready(ui_dir):
         raise typer.BadParameter(f"--ui: no index.html in {ui_dir}")
     from core.config import gittan_data_dir
-    from core.serve_token import load_or_create_token, url_with_token
+    from core.serve_token import load_or_create_token, url_with_token, write_launcher
 
     try:
         token = load_or_create_token(gittan_data_dir())
@@ -123,14 +123,20 @@ def serve(
         typer.echo(f"Connect {origin} once with: {url_with_token(origin, token)}")
     typer.echo("Ctrl-C to stop.")
     if should_open_browser(open_browser, sys.stdout.isatty(), os.environ):
+        # The browser launcher's arguments are readable by other accounts: hand it a
+        # private file that forwards to the token link, never the link itself.
+        try:
+            launch_url = write_launcher(gittan_data_dir(), open_url).as_uri() if token else url
+        except OSError:
+            launch_url = url  # the tab then asks for the link printed above
         # After the server is listening, so the first request finds it.
         from core.hive_install import INSTALLER as _installer
 
         if ui_ready(config.ui_dir) and _installer.state == "installing":
             # Open on the new build, not the old one it replaces (gives up after the build timeout).
-            threading.Thread(target=_open_when_built, args=(_installer, open_url), daemon=True).start()
+            threading.Thread(target=_open_when_built, args=(_installer, launch_url), daemon=True).start()
         else:
-            threading.Timer(0.5, webbrowser.open, args=(open_url,)).start()
+            threading.Timer(0.5, webbrowser.open, args=(launch_url,)).start()
     from core.local_bridge import prewarm_report
 
     prewarm_report(config)  # the hours are ready (or the last ones on disk) when the browser asks

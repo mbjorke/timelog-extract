@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from core.local_bridge import BridgeConfig, make_server
-from core.serve_token import load_or_create_token, token_ok, token_path, url_with_token
+from core.serve_token import load_or_create_token, token_ok, token_path, url_with_token, write_launcher
 
 PROJECTS = {"projects": []}
 
@@ -42,6 +42,24 @@ class TokenFileTests(unittest.TestCase):
         self.assertFalse(token_ok("abc", None))
         self.assertFalse(token_ok("abc", "abd"))
         self.assertEqual(url_with_token("http://127.0.0.1:8787", "t0k"), "http://127.0.0.1:8787/#gittan-token=t0k")
+
+    def test_launcher_is_private_and_forwards_to_the_token_link(self):
+        link = url_with_token("http://127.0.0.1:8787", "t" * 43)
+        path = write_launcher(self.dir, link)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        page = path.read_text(encoding="utf-8")
+        self.assertIn(json.dumps(link), page)
+        self.assertIn("http-equiv=\"refresh\"", page)
+        # What the browser launcher sees: a file path, never the token.
+        self.assertNotIn("t" * 43, path.as_uri())
+
+    def test_launcher_replaces_a_planted_link(self):
+        target = self.dir / "elsewhere.html"
+        target.write_text("keep", encoding="utf-8")
+        (self.dir / "open-hive.html").symlink_to(target)
+        path = write_launcher(self.dir, "http://127.0.0.1:8787/#gittan-token=x")
+        self.assertFalse(path.is_symlink())
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep")
 
 
 class ServerTokenTests(unittest.TestCase):

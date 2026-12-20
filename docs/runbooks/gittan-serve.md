@@ -107,6 +107,9 @@ Every route except `health` (and the web view's own files) needs the header
 `X-Gittan-Token: <token>`. The token is in `~/.gittan/serve-token` (mode 0600,
 made on first start, same across restarts). `gittan serve` opens the web view as
 `http://127.0.0.1:<port>/#gittan-token=<token>`; hive keeps it in localStorage.
+The browser is launched on `~/.gittan/open-hive.html` (0600), which forwards to
+that link, because the launcher's arguments (`open` / `xdg-open`) are readable by
+other accounts; the token never appears in a process argument.
 For an `--allow-origin` page, serve prints a one-time link with the token.
 Without it a route answers 401 `{"code": "token_required"}`; `health` answers
 `tokenRequired` / `tokenOk`. This keeps other user accounts on the same machine

@@ -24,6 +24,7 @@ from typing import Optional
 TOKEN_FILE = "serve-token"
 TOKEN_HEADER = "X-Gittan-Token"
 URL_FRAGMENT_KEY = "gittan-token"
+LAUNCHER_FILE = "open-hive.html"
 
 
 def token_path(data_dir: Path) -> Path:
@@ -45,13 +46,21 @@ def load_or_create_token(data_dir: Path) -> str:
     value = secrets.token_urlsafe(32)
     data_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{TOKEN_FILE}.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, value.encode("ascii"))
-    finally:
-        os.close(fd)
+    _write_private(tmp, value)
     os.replace(tmp, path)
     return value
+
+
+def _write_private(path: Path, text: str) -> None:
+    try:
+        path.unlink()  # never write through a planted file or link
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, text.encode("utf-8"))
+    finally:
+        os.close(fd)
 
 
 def token_ok(expected: Optional[str], given: Optional[str]) -> bool:
@@ -65,3 +74,27 @@ def token_ok(expected: Optional[str], given: Optional[str]) -> bool:
 
 def url_with_token(url: str, token: Optional[str]) -> str:
     return f"{url}/#{URL_FRAGMENT_KEY}={token}" if token else url
+
+
+def write_launcher(data_dir: Path, open_url: str) -> Path:
+    """A private page that forwards the browser to ``open_url``.
+
+    The browser is opened on this file, not on the URL itself: ``webbrowser.open``
+    runs ``open`` / ``xdg-open`` with the URL as an argument, and other accounts on
+    the machine can read process arguments. The file is 0600 in ``data_dir``, like
+    the token, so only its path is visible there.
+    """
+    import html
+    import json
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / LAUNCHER_FILE
+    page = (
+        "<!doctype html><meta charset=\"utf-8\"><title>Gittan</title>"
+        f"<meta http-equiv=\"refresh\" content=\"0;url={html.escape(open_url, quote=True)}\">"
+        f"<script>location.replace({json.dumps(open_url)})</script>"
+    )
+    tmp = path.with_name(f".{LAUNCHER_FILE}.{os.getpid()}")
+    _write_private(tmp, page)
+    os.replace(tmp, path)
+    return path

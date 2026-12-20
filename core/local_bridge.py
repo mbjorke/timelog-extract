@@ -490,6 +490,10 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             lock=config.lock,
             on_saved=_after_onboard,
         )
+    if route == "nocfo-credentials":
+        from core.nocfo_store import handle_nocfo_credentials
+
+        return handle_nocfo_credentials(body, data_dir=_data_dir(config), lock=config.lock)
     if route == "project-totals":
         from core.project_totals import project_totals
 

@@ -10,7 +10,13 @@ import unittest
 from pathlib import Path
 
 from core.local_bridge import BridgeConfig, make_server
-from core.serve_token import load_or_create_token, token_ok, token_path, url_with_token, write_launcher
+from core.serve_token import (
+    load_or_create_token,
+    token_ok,
+    token_path,
+    url_with_token,
+    write_launcher,
+)
 
 PROJECTS = {"projects": []}
 

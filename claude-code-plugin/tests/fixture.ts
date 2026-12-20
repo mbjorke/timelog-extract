@@ -34,6 +34,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": "Chrome history database not found"
     },
+    "Claude Code (cloud)": {
+      "enabled": true,
+      "events": 0,
+      "reason": ""
+    },
     "Claude Code CLI": {
       "enabled": true,
       "events": 0,

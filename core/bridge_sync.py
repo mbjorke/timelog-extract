@@ -235,7 +235,9 @@ def discover_sync_sources(
         pass
 
     try:
-        if inspect_nocfo_credentials().credentials is not None:
+        from core.nocfo_store import nocfo_store_path
+
+        if inspect_nocfo_credentials(gittan_store_path=nocfo_store_path(data_dir)).credentials is not None:
             add("nocfo", "NoCFO", "external", True, "Credentials present")
     except OSError:
         pass

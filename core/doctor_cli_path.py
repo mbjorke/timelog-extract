@@ -128,13 +128,11 @@ def add_cli_path_rows(table: Table, *, home: Path) -> bool:
             return False
         detail = f"[{STYLE_MUTED}]{running}[/{STYLE_MUTED}]"
         if len(on_path) > 1:
+            # Plain `gittan` already runs this install; the others are never reached.
+            # A developer's editable checkout next to a brew install is normal, and
+            # nothing is wrong, so this is information, not a warning.
             others = [str(p) for p in on_path if not _same_file(p, running)]
-            detail += (
-                f"\n[{STYLE_MUTED}]Also on PATH (unused): {', '.join(others)}. "
-                f"Safe to remove with [bold]{_FIX_SHADOW_CMD}[/bold].[/{STYLE_MUTED}]"
-            )
-            table.add_row("CLI (gittan on PATH)", WARN_ICON, detail)
-            return False
+            detail += f"\n[{STYLE_MUTED}]Also on PATH (unused): {', '.join(others)}.[/{STYLE_MUTED}]"
         table.add_row("CLI (gittan on PATH)", OK_ICON, detail)
         return True
 

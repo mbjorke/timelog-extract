@@ -62,5 +62,36 @@ class AddCliPathRowsShadowTests(unittest.TestCase):
             self.assertIn(str(shadow), command)
 
 
+    def test_unused_extra_install_is_not_a_warning(self) -> None:
+        """Plain gittan runs this install; another one later on PATH is only noted."""
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            running = home / "venv" / "gittan"
+            brew = home / "brew" / "gittan"
+            for exe in (running, brew):
+                exe.parent.mkdir()
+                exe.write_text("#!/bin/sh\n", encoding="utf-8")
+                exe.chmod(0o755)
+            calls: list[tuple] = []
+
+            class _FakeTable:
+                def add_row(self, *args):
+                    calls.append(args)
+
+            from core.doctor_cli_path import OK_ICON
+
+            with (
+                mock.patch("core.doctor_cli_path._running_gittan", return_value=running),
+                mock.patch("core.doctor_cli_path.shutil.which", return_value=str(running)),
+                mock.patch("core.doctor_cli_path.list_gittan_on_path", return_value=[running, brew]),
+            ):
+                ok = add_cli_path_rows(_FakeTable(), home=home)  # type: ignore[arg-type]
+            self.assertTrue(ok)
+            self.assertEqual(calls[0][1], OK_ICON)
+            self.assertIn("Also on PATH (unused)", calls[0][2])
+            self.assertIn(str(brew), calls[0][2])
+            self.assertNotIn("curl", calls[0][2])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -59,6 +59,34 @@ class DoctorStalenessAndErrorsTests(unittest.TestCase):
     @patch("rich.console.Console")
     @patch("rich.table.Table")
     @patch("core.cli_doctor_sources_projects.Path.home")
+    def test_quiet_per_project_worklogs_are_ok(self, mock_home, mock_table_cls, mock_console_cls):
+        """One worklog per project: quiet ones belong to projects not worked on this week."""
+        from outputs.terminal_theme import OK_ICON
+
+        mock_home.return_value = self.home
+        stale_time = (datetime.now(timezone.utc) - timedelta(days=30)).timestamp()
+        projects = []
+        for name in ("alpha", "beta"):
+            path = self.tmp_path / f"{name}.md"
+            path.touch()
+            os.utime(path, (stale_time, stale_time))
+            projects.append({"name": name, "project_id": name, "worklog": str(path)})
+        cfg_path = self.gittan_dir / "timelog_projects.json"
+        cfg_path.write_text(json.dumps({"projects": projects}), encoding="utf-8")
+        mock_table = MagicMock()
+        mock_table_cls.return_value = mock_table
+
+        with patch("core.cli_doctor_sources_projects.resolve_projects_config_path", return_value=cfg_path):
+            doctor()
+
+        rows = [c.args for c in mock_table.add_row.call_args_list if c.args and c.args[0] == "Worklogs (Per-project)"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1], OK_ICON)
+        self.assertIn("2 not written in the last 7 days", rows[0][2])
+
+    @patch("rich.console.Console")
+    @patch("rich.table.Table")
+    @patch("core.cli_doctor_sources_projects.Path.home")
     def test_doctor_reports_capture_errors(self, mock_home, mock_table_cls, mock_console_cls):
         mock_home.return_value = self.home
 

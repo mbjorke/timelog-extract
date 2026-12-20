@@ -291,22 +291,50 @@ def merge_repo_project_seeds(existing_payload: dict, seeds: list[RepoProjectSeed
     )
 
 
+# Folders where people keep code. Matched case-insensitively against the real
+# entries in ~ so "~/code" and "~/Code" are one root on any filesystem.
+_WORKSPACE_ROOT_NAMES = (
+    "Workspace",
+    "Code",
+    "Projects",
+    "Developer",
+    "src",
+    "dev",
+    "repos",
+    "git",
+    "GitHub",
+    "Sites",
+    "work",
+)
+
+def _same_dir_key(path: Path) -> tuple[int, int] | Path:
+    try:
+        st = path.stat()
+        return (st.st_dev, st.st_ino)
+    except OSError:
+        return path
+
+
 def _workspace_scan_roots() -> list[Path]:
+    home = Path.home()
+    try:
+        entries = {child.name.lower(): child for child in home.iterdir() if child.is_dir()}
+    except OSError:
+        entries = {}
     roots: list[Path] = []
-    seen: set[Path] = set()
-    for candidate in (
-        Path.home() / "Workspace",
-        Path.home() / "Code",
-        Path.home() / "Projects",
-        Path.home() / "Developer",
-    ):
+    seen: set = set()
+    for name in _WORKSPACE_ROOT_NAMES:
+        candidate = entries.get(name.lower())
+        if candidate is None:
+            continue
         try:
-            resolved = candidate.expanduser().resolve()
+            resolved = candidate.resolve()
         except OSError:
             continue
-        if resolved in seen or not resolved.is_dir():
+        key = _same_dir_key(resolved)
+        if key in seen or not resolved.is_dir():
             continue
-        seen.add(resolved)
+        seen.add(key)
         roots.append(resolved)
     return roots
 
@@ -321,16 +349,25 @@ def _local_repo_scan_specs() -> list[tuple[Path, int]]:
 
 
 def iter_workspace_git_repos() -> list[Path]:
-    """Local git repo roots under workspace roots and top-level ~/ clones."""
+    """Local git repo roots under workspace roots, top-level ~/ clones and folders AI sessions used."""
     repos: list[Path] = []
-    seen: set[Path] = set()
+    seen: set = set()
+
+    def add(repo: Path) -> None:
+        resolved = repo.resolve()
+        key = _same_dir_key(resolved)
+        if key in seen:
+            return
+        seen.add(key)
+        repos.append(resolved)
+
     for root, max_depth in _local_repo_scan_specs():
         for repo in discover_local_git_repos(root, max_depth=max_depth, limit=None):
-            resolved = repo.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            repos.append(resolved)
+            add(repo)
+    from core.ai_session_repos import ai_session_repo_dirs
+
+    for repo in ai_session_repo_dirs():
+        add(repo)
     return repos
 
 

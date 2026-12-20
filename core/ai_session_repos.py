@@ -29,7 +29,10 @@ def _same_dir_key(path: Path) -> tuple[int, int] | Path:
 def _git_toplevel(start: Path) -> Path | None:
     """Nearest folder at or above ``start`` that holds a ``.git``, never ~ itself."""
     home = Path.home().resolve()
-    current = start
+    try:
+        current = start.resolve()  # a symlink to ~ must not slip past the home check
+    except OSError:
+        return None
     for _ in range(12):
         if current == home or current.parent == current:
             return None

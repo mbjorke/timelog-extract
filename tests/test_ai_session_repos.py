@@ -56,6 +56,14 @@ class AiSessionRepoTests(unittest.TestCase):
         _session(self.home, "home", self.home)  # never offer ~ itself
         self.assertEqual(ai_session_repo_dirs(), [])
 
+    def test_a_symlink_to_home_is_not_offered(self):
+        (self.home / ".git").mkdir()  # dotfiles repo in ~
+        alias = self.home / "clients" / "me"
+        alias.parent.mkdir(parents=True)
+        alias.symlink_to(self.home)
+        _session(self.home, "alias", alias)
+        self.assertEqual(ai_session_repo_dirs(), [])
+
     def test_two_sessions_in_one_repo_give_one_entry(self):
         repo = _repo(self.home / "clients" / "acme")
         _session(self.home, "a", repo)
@@ -82,6 +90,21 @@ class WorkspaceRootTests(unittest.TestCase):
         self.assertNotIn("Music", names)
         self.assertIn(sara, repos)
         self.assertIn(johan, repos)
+
+    def test_case_variants_that_are_different_folders_both_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            (home / "Code").mkdir()
+            try:
+                (home / "code").mkdir()
+            except FileExistsError:
+                self.skipTest("case-insensitive filesystem")
+            with mock.patch("pathlib.Path.home", return_value=home):
+                a = _repo(home / "Code" / "client" / "a")
+                b = _repo(home / "code" / "client" / "b")
+                repos = iter_workspace_git_repos()
+        self.assertIn(a, repos)
+        self.assertIn(b, repos)
 
 
 if __name__ == "__main__":

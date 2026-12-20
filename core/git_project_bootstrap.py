@@ -317,16 +317,20 @@ def _same_dir_key(path: Path) -> tuple[int, int] | Path:
 
 def _workspace_scan_roots() -> list[Path]:
     home = Path.home()
+    wanted = {name.lower() for name in _WORKSPACE_ROOT_NAMES}
+    order = {name.lower(): i for i, name in enumerate(_WORKSPACE_ROOT_NAMES)}
     try:
-        entries = {child.name.lower(): child for child in home.iterdir() if child.is_dir()}
+        # Keep every case variant (~/Code and ~/code can differ on a case-sensitive
+        # disk); the inode check below folds the ones that are the same folder.
+        entries = sorted(
+            (child for child in home.iterdir() if child.name.lower() in wanted and child.is_dir()),
+            key=lambda child: (order[child.name.lower()], child.name),
+        )
     except OSError:
-        entries = {}
+        entries = []
     roots: list[Path] = []
     seen: set = set()
-    for name in _WORKSPACE_ROOT_NAMES:
-        candidate = entries.get(name.lower())
-        if candidate is None:
-            continue
+    for candidate in entries:
         try:
             resolved = candidate.resolve()
         except OSError:

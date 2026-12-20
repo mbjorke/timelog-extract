@@ -100,3 +100,15 @@ cannot choose it.
 Privacy depends on the command: with Ollama the rows never leave the machine.
 With `claude -p` (or any other cloud-backed CLI) the prompt goes to that
 service under your own account.
+
+### Serve token
+
+Every route except `health` (and the web view's own files) needs the header
+`X-Gittan-Token: <token>`. The token is in `~/.gittan/serve-token` (mode 0600,
+made on first start, same across restarts). `gittan serve` opens the web view as
+`http://127.0.0.1:<port>/#gittan-token=<token>`; hive keeps it in localStorage.
+For an `--allow-origin` page, serve prints a one-time link with the token.
+Without it a route answers 401 `{"code": "token_required"}`; `health` answers
+`tokenRequired` / `tokenOk`. This keeps other user accounts on the same machine
+out, which Origin and Host checks cannot do. From a script:
+`curl -H "X-Gittan-Token: $(cat ~/.gittan/serve-token)" …`.

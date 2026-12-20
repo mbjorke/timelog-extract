@@ -336,6 +336,8 @@ class BridgeConfig:
     intent_collector: Callable = default_intent_collector
     # Edits replace a whole file, so they run one at a time.
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # Secret every data route needs (core/serve_token.py). None: not required (tests, embedding).
+    token: Optional[str] = None
 
 
 # The report cache lives in core/bridge_report_cache.py; these names stay for tests.
@@ -622,6 +624,26 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 return False
             return True
 
+        def _token_ok(self) -> bool:
+            from core.serve_token import TOKEN_HEADER, token_ok
+
+            return token_ok(config.token, self.headers.get(TOKEN_HEADER))
+
+        def _token_gate(self, route: str) -> bool:
+            """``health`` always answers (with whether the token matched); every other route needs it."""
+            if route == "health" or self._token_ok():
+                return True
+            self._send(401, {
+                "error": "open Gittan from the link gittan serve prints (or opens) on this machine",
+                "code": "token_required",
+            })
+            return False
+
+        def _with_token_state(self, route: str, payload: dict) -> dict:
+            if route == "health" and config.token:
+                return {**payload, "tokenRequired": True, "tokenOk": self._token_ok()}
+            return payload
+
         def _route(self) -> Optional[str]:
             path = urlsplit(self.path).path
             return path[len(ROUTE_PREFIX):] if path.startswith(ROUTE_PREFIX) else None
@@ -632,7 +654,7 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
             self.send_response(204)
             self._cors()
             self.send_header("Access-Control-Allow-Methods", "GET, POST")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Gittan-Token")
             self.send_header("Access-Control-Max-Age", "600")
             # Chrome's Private Network Access: a public page may call this loopback bridge.
             if self.headers.get("Access-Control-Request-Private-Network") == "true":
@@ -648,8 +670,10 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 return
             route = self._route()
             if route in GET_ROUTES:
+                if not self._token_gate(route):
+                    return
                 status, payload = handle_get(route, urlsplit(self.path).query, config)
-                self._send(status, payload)
+                self._send(status, self._with_token_state(route, payload))
                 return
             self._send(405, {"error": "use POST with a JSON body"})
 
@@ -659,6 +683,8 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
             route = self._route()
             if route is None:
                 self._send(404, {"error": "unknown route"})
+                return
+            if not self._token_gate(route):
                 return
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 self._send(415, {"error": "Content-Type must be application/json"})
@@ -679,7 +705,7 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 self._send(400, {"error": "body must be a JSON object"})
                 return
             status, payload = handle(route, body, config)
-            self._send(status, payload)
+            self._send(status, self._with_token_state(route, payload))
 
     return Handler
 

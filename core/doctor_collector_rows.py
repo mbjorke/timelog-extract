@@ -179,6 +179,34 @@ def _add_conductor_row(ctx: DoctorCollectorContext) -> None:
     doctor_probe_sqlite(ctx.table, db_path, "Conductor", ctx.check_style)
 
 
+def _add_cloud_sessions_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.cloud_sessions import cloud_sessions_summary
+    from core.config import gittan_data_dir
+
+    data_dir = gittan_data_dir(None if ctx.home == Path.home() else ctx.home)
+    summary = cloud_sessions_summary(data_dir)
+    label = "Claude Code (cloud)"
+    if not summary["present"]:
+        _row(
+            ctx,
+            label,
+            ctx.na_icon,
+            "Not set up: phone/web sessions are synced by a scheduled cloud task "
+            "(docs/runbooks/device-session-capture.md)",
+        )
+        return
+    latest = summary["latest"]
+    if latest is None:
+        _row(ctx, label, ctx.warn_icon, f"No turns yet in {summary['path']}")
+        return
+    _row(
+        ctx,
+        label,
+        ctx.ok_icon,
+        f"{summary['turns']} turns synced, newest {latest.strftime('%Y-%m-%d %H:%M')} UTC",
+    )
+
+
 def _add_lovable_row(ctx: DoctorCollectorContext, codec_blocked: list[str]) -> None:
     lh = lovable_desktop_history_candidates(ctx.home)
     if lh:
@@ -312,6 +340,7 @@ def add_collector_doctor_rows(
     _add_gemini_cli_row(ctx)
     _add_zed_row(ctx)
     _add_conductor_row(ctx)
+    _add_cloud_sessions_row(ctx)
 
     # --- Passive context ---
     _add_apple_mail_row(ctx)

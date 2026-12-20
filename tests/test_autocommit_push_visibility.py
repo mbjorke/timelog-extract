@@ -125,5 +125,63 @@ class AutocommitPushVisibilityTests(unittest.TestCase):
             self.assertEqual(result.stderr.strip(), "")
 
 
+class AutocommitPullTests(unittest.TestCase):
+    """Files another writer pushed (the cloud session sync) reach this clone."""
+
+    def _clone_pair(self, stack):
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        bare = root / "remote.git"
+        _git(root, "init", "-q", "--bare", "-b", "main", str(bare))
+        mac, cloud = root / "mac", root / "cloud"
+        for path in (mac, cloud):
+            _git(root, "clone", "-q", str(bare), str(path))
+            _git(path, "config", "user.name", "T")
+            _git(path, "config", "user.email", "t@e.test")
+        (mac / "note.md").write_text("first\n", encoding="utf-8")
+        _git(mac, "add", "-A")
+        _git(mac, "commit", "-q", "-m", "seed")
+        _git(mac, "push", "-q", "-u", "origin", "main")
+        _git(cloud, "pull", "-q", "origin", "main")
+        _git(cloud, "branch", "-q", "--set-upstream-to=origin/main", "main")
+        # The cloud sync adds its own file and pushes.
+        (cloud / "cloud-sessions").mkdir()
+        (cloud / "cloud-sessions" / "2026-12.jsonl").write_text("{}\n", encoding="utf-8")
+        _git(cloud, "add", "-A")
+        _git(cloud, "commit", "-q", "-m", "cloud turns")
+        _git(cloud, "push", "-q")
+        return mac, bare
+
+    def _run(self, data, **env):
+        return subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True,
+            env={**os.environ, **_GIT_IDENTITY, "GITTAN_HOME": str(data),
+                 "GITTAN_AUTOCOMMIT_CAPTURE": "0", **env},
+        )
+
+    def test_pull_brings_cloud_files_even_with_nothing_local(self):
+        with ExitStack() as stack:
+            mac, _bare = self._clone_pair(stack)
+            result = self._run(mac, GITTAN_AUTOCOMMIT_PUSH="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((mac / "cloud-sessions" / "2026-12.jsonl").is_file())
+
+    def test_local_changes_rebase_on_top_and_push(self):
+        with ExitStack() as stack:
+            mac, bare = self._clone_pair(stack)
+            (mac / "note.md").write_text("changed on the mac\n", encoding="utf-8")
+            result = self._run(mac, GITTAN_AUTOCOMMIT_PUSH="1")
+            self.assertEqual(result.returncode, 0)
+            self.assertNotIn("push failed", result.stderr)
+            remote_log = _git(bare, "log", "--oneline", "main").stdout
+            self.assertIn("auto:", remote_log)
+            self.assertIn("cloud turns", remote_log)
+
+    def test_no_pull_without_push_opt_in(self):
+        with ExitStack() as stack:
+            mac, _bare = self._clone_pair(stack)
+            self._run(mac)
+            self.assertFalse((mac / "cloud-sessions").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

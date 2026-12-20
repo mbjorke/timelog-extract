@@ -49,6 +49,7 @@ def build_collector_specs(
     collect_calendar: Callable,
     collect_zed: Callable,
     collect_conductor: Callable,
+    collect_cloud_sessions: Optional[Callable] = None,
     calendar_has_selection: bool = False,
 ) -> List[CollectorSpec]:
     chrome_enabled = getattr(args, "chrome_source", "on") == "on"
@@ -150,4 +151,9 @@ def build_collector_specs(
         ),
         CollectorSpec("Zed", collect_zed, "events"),
         CollectorSpec("Conductor", collect_conductor, "events"),
+        *(
+            [CollectorSpec("Claude Code (cloud)", collect_cloud_sessions, "events")]
+            if collect_cloud_sessions is not None
+            else []
+        ),
     ]

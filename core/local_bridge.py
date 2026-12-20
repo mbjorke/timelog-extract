@@ -523,6 +523,12 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         from core.nocfo_store import handle_nocfo_credentials
 
         return handle_nocfo_credentials(body, data_dir=_data_dir(config), lock=config.lock)
+    if route == "integration-keys":
+        from core.integration_keys import handle_integration_keys
+
+        return handle_integration_keys(
+            body, data_dir=_data_dir(config), lock=config.lock, on_saved=lambda: clear_report_cache(config)
+        )
     if route == "project-totals":
         from core.project_totals import project_totals
 
@@ -712,11 +718,11 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 self._send(400, {"error": "body must be a JSON object"})
                 return
             if (
-                route == "nocfo-credentials"
+                route in ("nocfo-credentials", "integration-keys")
                 and body.get("action") in ("set", "clear")
                 and not credential_origin_allowed(self.headers.get("Origin"), config.allowed_origins, config.port)
             ):
-                self._send(403, {"error": "NoCFO keys can only be changed from hive served by gittan serve"})
+                self._send(403, {"error": "Keys can only be changed from hive served by gittan serve"})
                 return
             status, payload = handle(route, body, config)
             self._send(status, payload)

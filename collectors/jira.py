@@ -94,6 +94,13 @@ def resolve_jira_credentials(args: Any) -> Optional[JiraCredentials]:
     api_token = (
         getattr(args, "jira_api_token", None) or os.environ.get("JIRA_API_TOKEN") or ""
     ).strip()
+    if not (base_url and email and api_token):
+        # Keys saved in hive (Inställningar) when neither flag nor environment gives them.
+        from core.integration_keys import stored_value
+
+        base_url = base_url or stored_value("jira", "base_url")
+        email = email or stored_value("jira", "email")
+        api_token = api_token or stored_value("jira", "api_token")
     if not base_url or not email or not api_token:
         return None
     return JiraCredentials(

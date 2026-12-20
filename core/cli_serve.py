@@ -71,11 +71,20 @@ def serve(
     ui_dir = Path(ui).expanduser() if ui else default_ui_dir()
     if ui and not ui_ready(ui_dir):
         raise typer.BadParameter(f"--ui: no index.html in {ui_dir}")
+    from core.config import gittan_data_dir
+    from core.serve_token import load_or_create_token, url_with_token, write_launcher
+
+    try:
+        token = load_or_create_token(gittan_data_dir())
+    except OSError as exc:
+        typer.echo(f"Could not create the serve token in ~/.gittan: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     config = BridgeConfig(
         port=port,
         projects_config=Path(os.path.abspath(Path(projects_config).expanduser())),
         allowed_origins=origins,
         ui_dir=ui_dir,  # checked per request, so installing the web view later needs no restart
+        token=token,
     )
     try:
         server = make_server(config)
@@ -91,11 +100,13 @@ def serve(
             typer.echo(f"Could not listen on 127.0.0.1:{port}: {exc}", err=True)
             raise typer.Exit(code=1) from exc
     url = f"http://127.0.0.1:{config.port}"
+    # Pages need the token; the link carries it in the fragment, which never reaches a server.
+    open_url = url_with_token(url, token)
     if not ui and not ui_ready(config.ui_dir):
         from core.hive_install import auto_install
 
         typer.echo(auto_install(config.ui_dir, explicit_source=Path(hive_src).expanduser() if hive_src else None))
-        typer.echo(f"Open {url} in your browser (this machine only).")
+        typer.echo(f"Open {open_url} in your browser (this machine only).")
     elif ui_ready(config.ui_dir):
         if not ui:
             from core.hive_install import refresh_if_stale
@@ -104,20 +115,28 @@ def serve(
             updating = refresh_if_stale(config.ui_dir, explicit_source=Path(hive_src).expanduser() if hive_src else None)
             if updating:
                 typer.echo(updating)
-        typer.echo(f"Gittan is running. Open {url} in your browser (this machine only).")
+        typer.echo(f"Gittan is running. Open {open_url} in your browser (this machine only).")
     else:
         typer.echo(f"Gittan bridge on {url} (this machine only).")
     typer.echo("Web pages allowed: this machine" + (", " + ", ".join(sorted(origins)) if origins else "") + ".")
+    for origin in sorted(origins):
+        typer.echo(f"Connect {origin} once with: {url_with_token(origin, token)}")
     typer.echo("Ctrl-C to stop.")
     if should_open_browser(open_browser, sys.stdout.isatty(), os.environ):
+        # The browser launcher's arguments are readable by other accounts: hand it a
+        # private file that forwards to the token link, never the link itself.
+        try:
+            launch_url = write_launcher(gittan_data_dir(), open_url).as_uri() if token else url
+        except OSError:
+            launch_url = url  # the tab then asks for the link printed above
         # After the server is listening, so the first request finds it.
         from core.hive_install import INSTALLER as _installer
 
         if ui_ready(config.ui_dir) and _installer.state == "installing":
             # Open on the new build, not the old one it replaces (gives up after the build timeout).
-            threading.Thread(target=_open_when_built, args=(_installer, url), daemon=True).start()
+            threading.Thread(target=_open_when_built, args=(_installer, launch_url), daemon=True).start()
         else:
-            threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+            threading.Timer(0.5, webbrowser.open, args=(launch_url,)).start()
     from core.local_bridge import prewarm_report
 
     prewarm_report(config)  # the hours are ready (or the last ones on disk) when the browser asks

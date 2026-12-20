@@ -490,6 +490,16 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             lock=config.lock,
             on_saved=_after_onboard,
         )
+    if route == "calendars":
+        from core.bridge_calendars import handle_calendars
+
+        return handle_calendars(
+            body,
+            projects_config=config.projects_config,
+            data_dir=_data_dir(config),
+            lock=config.lock,
+            on_saved=lambda: clear_report_cache(config),
+        )
     if route == "project-totals":
         from core.project_totals import project_totals
 

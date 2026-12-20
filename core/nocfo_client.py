@@ -118,9 +118,11 @@ class NocfoCliConfig:
     api_token: Optional[str] = None
     base_url: Optional[str] = None
     warning: Optional[str] = None
+    # Only Gittan's own store (~/.gittan/nocfo.json) keeps a business slug; nocfo-cli does not.
+    business: Optional[str] = None
 
-    def __repr__(self) -> str:  # never leak the stored token into logs/tracebacks
-        return f"NocfoCliConfig(has_token={bool(self.api_token)}, base_url={self.base_url!r})"
+    def __repr__(self) -> str:  # never leak the stored token or business into logs/tracebacks
+        return f"NocfoCliConfig(has_token={bool(self.api_token)}, has_business={bool(self.business)}, base_url={self.base_url!r})"
 
 
 @dataclass(frozen=True)
@@ -180,7 +182,9 @@ def _sanitize_cli_base_url(value: object) -> Optional[str]:
     return cleaned
 
 
-def load_nocfo_cli_config(config_path: Optional[Path] = None) -> NocfoCliConfig:
+def load_nocfo_cli_config(
+    config_path: Optional[Path] = None, *, display: str = NOCFO_CLI_CONFIG_DISPLAY
+) -> NocfoCliConfig:
     """Read ``nocfo-cli``'s config file safely (read-only, fail-closed, non-blocking).
 
     Matches ``nocfo-cli`` v1.10.0 ``ConfigStore`` (``~/.config/nocfo-cli/config.json``):
@@ -192,10 +196,10 @@ def load_nocfo_cli_config(config_path: Optional[Path] = None) -> NocfoCliConfig:
     try:
         if path.is_symlink():
             return NocfoCliConfig(
-                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is a symbolic link."
+                warning=f"Ignored {display} because it is a symbolic link."
             )
     except OSError:
-        return NocfoCliConfig(warning=f"Could not read {NOCFO_CLI_CONFIG_DISPLAY}.")
+        return NocfoCliConfig(warning=f"Could not read {display}.")
 
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -205,64 +209,65 @@ def load_nocfo_cli_config(config_path: Optional[Path] = None) -> NocfoCliConfig:
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             return NocfoCliConfig(
-                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is a symbolic link."
+                warning=f"Ignored {display} because it is a symbolic link."
             )
-        return NocfoCliConfig(warning=f"Could not read {NOCFO_CLI_CONFIG_DISPLAY}.")
+        return NocfoCliConfig(warning=f"Could not read {display}.")
 
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return NocfoCliConfig(
-                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is not a regular file."
+                warning=f"Ignored {display} because it is not a regular file."
             )
         if os.name == "posix":
             if st.st_uid != os.geteuid():
                 return NocfoCliConfig(
-                    warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is not owned by the current user."
+                    warning=f"Ignored {display} because it is not owned by the current user."
                 )
             if st.st_mode & 0o077:
                 return NocfoCliConfig(
                     warning=(
-                        f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because its permissions are too open "
-                        f"(run `chmod 600 {NOCFO_CLI_CONFIG_DISPLAY}`)."
+                        f"Ignored {display} because its permissions are too open "
+                        f"(run `chmod 600 {display}`)."
                     )
                 )
         if st.st_size > _MAX_CLI_CONFIG_BYTES:
             return NocfoCliConfig(
-                warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is unexpectedly large."
+                warning=f"Ignored {display} because it is unexpectedly large."
             )
         with os.fdopen(fd, "rb") as fh:
             fd = -1
             raw_bytes = fh.read(_MAX_CLI_CONFIG_BYTES + 1)
     except OSError:
-        return NocfoCliConfig(warning=f"Could not read {NOCFO_CLI_CONFIG_DISPLAY}.")
+        return NocfoCliConfig(warning=f"Could not read {display}.")
     finally:
         if fd >= 0:
             os.close(fd)
 
     if len(raw_bytes) > _MAX_CLI_CONFIG_BYTES:
         return NocfoCliConfig(
-            warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is unexpectedly large."
+            warning=f"Ignored {display} because it is unexpectedly large."
         )
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return NocfoCliConfig(
-            warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it is not valid JSON."
+            warning=f"Ignored {display} because it is not valid JSON."
         )
     if not isinstance(parsed, dict):
         return NocfoCliConfig(
-            warning=f"Ignored {NOCFO_CLI_CONFIG_DISPLAY} because it does not contain a JSON object."
+            warning=f"Ignored {display} because it does not contain a JSON object."
         )
 
     raw_token = parsed.get("api_token")
     api_token = _sanitize_cli_token(raw_token)
     token_warning: Optional[str] = None
     if raw_token is not None and api_token is None and (not isinstance(raw_token, str) or raw_token.strip()):
-        token_warning = f"Ignored invalid api_token in {NOCFO_CLI_CONFIG_DISPLAY}."
+        token_warning = f"Ignored invalid api_token in {display}."
 
     base_url = _sanitize_cli_base_url(parsed.get("base_url"))
-    return NocfoCliConfig(api_token=api_token, base_url=base_url, warning=token_warning)
+    business = _sanitize_cli_token(parsed.get("business"))
+    return NocfoCliConfig(api_token=api_token, base_url=base_url, warning=token_warning, business=business)
 
 
 def inspect_nocfo_credentials(
@@ -271,12 +276,14 @@ def inspect_nocfo_credentials(
     base_url: Optional[str] = None,
     *,
     config_path: Optional[Path] = None,
+    gittan_store_path: Optional[Path] = None,
 ) -> NocfoCredentialStatus:
-    """Resolve NoCFO credentials with precedence: flags > env > ``nocfo auth`` store.
+    """Resolve NoCFO credentials: flags > env > Gittan's store > ``nocfo auth`` store.
 
-    ``nocfo-cli`` stores ``api_token`` and optional ``base_url`` in
-    ``~/.config/nocfo-cli/config.json``; it does not store a default business slug,
-    so ``NOCFO_BUSINESS`` (or ``--nocfo-business``) is still required.
+    Gittan's store is ``~/.gittan/nocfo.json`` (``api_token``, ``business``), written
+    from hive's Inställningar so nobody has to export variables in the terminal
+    that runs ``gittan serve``. ``nocfo-cli`` stores ``api_token`` and optional
+    ``base_url`` in ``~/.config/nocfo-cli/config.json``; it keeps no business slug.
     """
     flag_token = (token or "").strip()
     env_token = (os.environ.get(ENV_TOKEN) or "").strip()
@@ -285,19 +292,31 @@ def inspect_nocfo_credentials(
     flag_base = (base_url or "").strip()
     env_base = (os.environ.get(ENV_BASE_URL) or "").strip()
 
-    need_cli_config = not (flag_token or env_token) or not (flag_base or env_base)
+    from core.nocfo_store import NOCFO_STORE_DISPLAY, nocfo_store_path
+
+    store_path = gittan_store_path if gittan_store_path is not None else nocfo_store_path()
+    need_store = not (flag_token or env_token) or not (flag_business or env_business)
+    store = (
+        load_nocfo_cli_config(store_path, display=NOCFO_STORE_DISPLAY)
+        if need_store and store_path is not None
+        else NocfoCliConfig()
+    )
+
+    need_cli_config = not (flag_token or env_token or store.api_token) or not (flag_base or env_base)
     cli_cfg = load_nocfo_cli_config(config_path) if need_cli_config else NocfoCliConfig()
 
     if flag_token:
         resolved_token, token_source = flag_token, "flag"
     elif env_token:
         resolved_token, token_source = env_token, "env"
+    elif store.api_token:
+        resolved_token, token_source = store.api_token, "gittan"
     elif cli_cfg.api_token:
         resolved_token, token_source = cli_cfg.api_token, "nocfo_cli"
     else:
         resolved_token, token_source = "", None
 
-    resolved_business = flag_business or env_business
+    resolved_business = flag_business or env_business or (store.business or "")
     resolved_base = (flag_base or env_base or cli_cfg.base_url or DEFAULT_BASE_URL).strip().rstrip("/")
 
     missing: list[str] = []
@@ -306,7 +325,7 @@ def inspect_nocfo_credentials(
     if not resolved_business:
         missing.append(ENV_BUSINESS)
 
-    warning = cli_cfg.warning if token_source is None else None
+    warning = (store.warning or cli_cfg.warning) if token_source is None else None
     creds = NocfoCredentials(resolved_token, resolved_business, resolved_base) if not missing else None
     return NocfoCredentialStatus(
         credentials=creds,
@@ -325,14 +344,14 @@ def missing_credentials_message(
     missing_token = ENV_TOKEN in status.missing
     missing_business = ENV_BUSINESS in status.missing
     token_hint = (
-        f"run `nocfo auth configure` or set {ENV_TOKEN} (or pass --nocfo-api-token)"
+        f"save it in hive's Inställningar, run `nocfo auth configure` or set {ENV_TOKEN} (or pass --nocfo-api-token)"
         if include_cli_flags
-        else f"run `nocfo auth configure` or set {ENV_TOKEN}"
+        else f"save it in hive's Inställningar, run `nocfo auth configure` or set {ENV_TOKEN}"
     )
     biz_hint = (
-        f"set {ENV_BUSINESS} (or pass --nocfo-business)"
+        f"save it in hive's Inställningar or set {ENV_BUSINESS} (or pass --nocfo-business)"
         if include_cli_flags
-        else f"set {ENV_BUSINESS}"
+        else f"save it in hive's Inställningar or set {ENV_BUSINESS}"
     )
 
     if missing_token and missing_business:

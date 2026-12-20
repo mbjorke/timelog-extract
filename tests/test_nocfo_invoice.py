@@ -117,8 +117,15 @@ class ClientTests(unittest.TestCase):
         self.cli_cfg_path = Path(self.tmp.name) / ".config" / "nocfo-cli" / "config.json"
         self.cfg_patch = patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path)
         self.cfg_patch.start()
+        # Keep a developer's real ~/.gittan/nocfo.json out of these tests.
+        self.store_patch = patch(
+            "core.nocfo_store.nocfo_store_path",
+            return_value=Path(self.tmp.name) / ".gittan" / "nocfo.json",
+        )
+        self.store_patch.start()
 
     def tearDown(self):
+        self.store_patch.stop()
         self.cfg_patch.stop()
         self.tmp.cleanup()
 
@@ -672,6 +679,8 @@ class CliTests(unittest.TestCase):
             patch.object(rt, "reported_base_dir", return_value=base / "reported"),
             patch.object(ni, "oplog_path", return_value=base / "nocfo_oplog.jsonl"),
             patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path),
+            # Keep a developer's real ~/.gittan/nocfo.json out of these tests.
+            patch("core.nocfo_store.nocfo_store_path", return_value=base / ".gittan" / "nocfo.json"),
             patch.dict(os.environ, {"NOCFO_API_TOKEN": "t", "NOCFO_BUSINESS": "demo-oy"}),
             patch.object(cli_mod, "get_product", return_value=PRODUCT),
             patch.object(cli_mod, "get_contact", return_value=CONTACT),
@@ -877,8 +886,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("draft invoice id=901", second.output)
 
     def test_missing_credentials_fails_cleanly(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True), patch.object(cli_mod, "create_draft_invoice") as create:
             result = self._run(input="y\n")
+        create.assert_not_called()
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("NOCFO_API_TOKEN", result.output)
         self.assertIn("NOCFO_BUSINESS", result.output)

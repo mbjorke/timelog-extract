@@ -245,6 +245,25 @@ def origin_allowed(origin: Optional[str], allowed: frozenset[str]) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.hostname) and _is_loopback_host(parts.hostname or "")
 
 
+def credential_origin_allowed(origin: Optional[str], allowed: frozenset[str], port: int) -> bool:
+    """Who may save or clear stored credentials: stricter than ``origin_allowed``.
+
+    Only the page gittan serve itself serves (any loopback spelling on this port),
+    an origin the operator allowed explicitly, or no Origin (a process on this
+    machine, which could write the file anyway). Other loopback pages, such as a
+    dev server on another port, are refused.
+    """
+    if origin is None or origin in allowed:
+        return True
+    parts = urlsplit(origin)
+    if parts.scheme != "http" or not parts.hostname or not _is_loopback_host(parts.hostname):
+        return False
+    try:
+        return parts.port == port
+    except ValueError:
+        return False
+
+
 _ORIGIN_SHAPE = re.compile(r"https?://[A-Za-z0-9.-]+(?::\d{1,5})?|https?://\[::1\](?::\d{1,5})?")
 
 
@@ -681,6 +700,13 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 return
             if not isinstance(body, dict):
                 self._send(400, {"error": "body must be a JSON object"})
+                return
+            if (
+                route == "nocfo-credentials"
+                and body.get("action") in ("set", "clear")
+                and not credential_origin_allowed(self.headers.get("Origin"), config.allowed_origins, config.port)
+            ):
+                self._send(403, {"error": "NoCFO keys can only be changed from hive served by gittan serve"})
                 return
             status, payload = handle(route, body, config)
             self._send(status, payload)

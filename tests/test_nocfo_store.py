@@ -142,5 +142,45 @@ class BridgeRouteTests(unittest.TestCase):
         self.assertIn("configured", body["data"])
 
 
+    def test_only_hive_origin_may_change_keys(self):
+        from core.local_bridge import credential_origin_allowed
+
+        allowed = frozenset({"https://hive.example"})
+        self.assertTrue(credential_origin_allowed(None, allowed, 8787))
+        self.assertTrue(credential_origin_allowed("http://127.0.0.1:8787", allowed, 8787))
+        self.assertTrue(credential_origin_allowed("http://localhost:8787", allowed, 8787))
+        self.assertTrue(credential_origin_allowed("https://hive.example", allowed, 8787))
+        self.assertFalse(credential_origin_allowed("http://127.0.0.1:5173", allowed, 8787))
+        self.assertFalse(credential_origin_allowed("http://localhost", allowed, 8787))
+        self.assertFalse(credential_origin_allowed("https://evil.example", allowed, 8787))
+
+    def test_server_refuses_key_changes_from_other_local_pages(self):
+        import http.client
+
+        from core.local_bridge import BridgeConfig, make_server
+
+        config = BridgeConfig(port=0, projects_config=self.data_dir / "p.json", data_dir=self.data_dir)
+        server = make_server(config)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def post(body, origin):
+            conn = http.client.HTTPConnection("127.0.0.1", config.port, timeout=10)
+            conn.request("POST", "/__gittan/nocfo-credentials", body=json.dumps(body), headers={
+                "Host": f"127.0.0.1:{config.port}", "Origin": origin, "Content-Type": "application/json"})
+            res = conn.getresponse()
+            res.read()
+            conn.close()
+            return res.status
+
+        other = "http://127.0.0.1:5173"
+        own = f"http://127.0.0.1:{config.port}"
+        self.assertEqual(post({"action": "set", "apiToken": TOKEN}, other), 403)
+        self.assertEqual(post({"action": "clear"}, other), 403)
+        self.assertEqual(post({"action": "show"}, other), 200)
+        self.assertEqual(post({"action": "set", "apiToken": TOKEN}, own), 200)
+
+
 if __name__ == "__main__":
     unittest.main()

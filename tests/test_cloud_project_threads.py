@@ -163,6 +163,8 @@ class ReviewFollowUpTests(unittest.TestCase):
         self.assertEqual(len(turns_from_project_text(wrapped, session="c", project="P")["turns"]), 2)
         text = "header\n" + json.dumps(THREAD_PAGE, indent=2) + "\ntrailer"
         self.assertEqual(len(turns_from_project_text(text, session="c", project="P")["turns"]), 2)
+        any_first_key = 'header\n{"id": "t1", "messages": [{"id": "m", "author": "user", "created_at": "2026-12-21T10:00:00Z"}]}\ntrailer'
+        self.assertEqual(len(turns_from_project_text(any_first_key, session="c", project="P")["turns"]), 1)
 
     def test_unreadable_page_is_not_a_clean_end(self):
         self.assertFalse(turns_from_project_text("cut off {\"messages\": [", session="c", project="P")["readable"])

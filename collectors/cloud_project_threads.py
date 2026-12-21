@@ -39,7 +39,6 @@ from typing import Any, Dict, List, Optional
 from collectors.cloud_sessions import events_page_from_text
 
 _REPO_LINK = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pull|issues)/\d+")
-_PAGE_START = re.compile(r'\{\s*"(?:messages|thread_id|cursor|has_more)"\s*:')
 _SENT_FROM = re.compile(r"Sent from:\s*([^\n.]+)", re.IGNORECASE)
 
 
@@ -113,14 +112,18 @@ def _page_from_text(text: str) -> Optional[Dict[str, Any]]:
             parsed = None
     if isinstance(parsed, dict):
         return parsed if isinstance(parsed.get("messages"), list) else None
+    # Text around the page: try each "{" in order, whatever the first key or
+    # whitespace, and keep the first object that is a page.
     decoder = json.JSONDecoder()
-    for match in _PAGE_START.finditer(body):
+    start = body.find("{")
+    while start >= 0:
         try:
-            page, _end = decoder.raw_decode(body[match.start():])
+            page, _end = decoder.raw_decode(body, start)
         except json.JSONDecodeError:
-            continue
+            page = None
         if isinstance(page, dict) and isinstance(page.get("messages"), list):
             return page
+        start = body.find("{", start + 1)
     return None
 
 

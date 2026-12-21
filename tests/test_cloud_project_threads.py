@@ -186,8 +186,11 @@ class ScriptTests(unittest.TestCase):
         heavy = {"messages": [{"id": "a", "author": "agent", "created_at": "2026-12-21T10:00:00Z",
                                "body": " ".join(f"github.com/org/repo-a/pull/{n}" for n in range(10))},
                               {"id": "u1", "author": "user", "created_at": "2026-12-21T10:01:00Z"}]}
-        light = lambda n: {"messages": [{"id": f"b{n}", "author": "agent", "created_at": "2026-12-21T11:00:00Z",
-                                         "body": "github.com/org/repo-b/pull/1"}]}
+
+        def light(n):
+            return {"messages": [{"id": f"b{n}", "author": "agent", "created_at": "2026-12-21T11:00:00Z",
+                                  "body": "github.com/org/repo-b/pull/1"}]}
+
         with tempfile.TemporaryDirectory() as tmp:
             proc = self._run(tmp, json.dumps(heavy), json.dumps(light(1)), json.dumps(light(2)))
             self.assertEqual(proc.returncode, 0, proc.stderr)

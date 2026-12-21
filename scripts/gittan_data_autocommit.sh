@@ -13,8 +13,10 @@
 # starts writing evidence the operator did not turn on.
 #
 #   GITTAN_HOME                 data dir (default: ~/.gittan)
-#   GITTAN_AUTOCOMMIT_PUSH=1    also push to the (private) remote — off by default;
-#                               commit-only keeps everything local.
+#   GITTAN_AUTOCOMMIT_PUSH=1    also sync with the (private) remote — off by default;
+#                               commit-only keeps everything local. Sync means
+#                               pull --rebase first (other devices and the cloud
+#                               session sync write their own files there), then push.
 #   GITTAN_AUTOCOMMIT_CAPTURE=0 skip the capture step (commit-only, previous behavior)
 #   GITTAN_BIN                  gittan executable (default: first on PATH)
 set -uo pipefail
@@ -39,6 +41,19 @@ fi
 
 cd "$DATA_DIR" 2>/dev/null || exit 0
 [ -d .git ] || exit 0
+
+if [ "${GITTAN_AUTOCOMMIT_PUSH:-0}" = "1" ] && git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
+  # Pull before anything else, even when nothing changed here: phone and web
+  # sessions arrive as files the cloud sync pushed (cloud-sessions/), and a
+  # remote this clone has not pulled also makes the push below fail as a
+  # non-fast-forward. Other writers only add their own files, so the rebase has
+  # nothing to merge; if it still fails, put the clone back and say so.
+  if ! pull_output="$(git pull --rebase --autostash -q 2>&1)"; then
+    git rebase --abort >/dev/null 2>&1 || true
+    printf '%s autocommit: pull failed, continuing with local data\n%s\n' \
+      "$(date '+%Y-%m-%d %H:%M')" "$pull_output" >&2
+  fi
+fi
 
 # Nothing changed → nothing to do (keeps the log quiet).
 [ -n "$(git status --porcelain 2>/dev/null)" ] || exit 0

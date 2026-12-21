@@ -413,6 +413,7 @@ def collect_runtime_events(
         collect_calendar=runtime_collectors.collect_calendar,
         collect_zed=runtime_collectors.collect_zed,
         collect_conductor=runtime_collectors.collect_conductor,
+        collect_cloud_sessions=runtime_collectors.collect_cloud_sessions,
         calendar_has_selection=bool(runtime_collectors.calendar_roles()),
     )
 

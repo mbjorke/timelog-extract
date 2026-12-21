@@ -10,7 +10,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | --- | --- |
 | Commands | 40 |
 | Command groups | 2 |
-| Collectors | 22 |
+| Collectors | 23 |
 | Per-project config fields | 18 |
 
 ## Commands
@@ -68,6 +68,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | Apple Mail | mail | (no spec) |
 | Calendar | events | (no spec) |
 | Chrome | visits | (no spec) |
+| Claude Code (cloud) | events | (no spec) |
 | Claude Code CLI | events | (no spec) |
 | Claude Desktop | events | (no spec) |
 | Claude Desktop (Code) | events | (no spec) |

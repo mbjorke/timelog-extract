@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Optional
 
 from collectors import calendar as calendar_collector, lovable_desktop as lovable_desktop_collector
@@ -195,6 +196,17 @@ class RuntimeCollectors:
 
         return collect_zed(
             profiles, dt_from, dt_to, self.home, self.classify_project, self.make_event
+        )
+
+    def collect_cloud_sessions(self, profiles, dt_from, dt_to):
+        from collectors.cloud_sessions import collect_cloud_sessions
+        from core.config import gittan_data_dir
+
+        # $GITTAN_HOME wins, as for every other store; the explicit home is only
+        # used when it is not the real user home (tests, --home style runs).
+        data_dir = gittan_data_dir(None if self.home == Path.home() else self.home)
+        return collect_cloud_sessions(
+            profiles, dt_from, dt_to, data_dir, self.classify_project, self.make_event
         )
 
     def collect_conductor(self, profiles, dt_from, dt_to):

@@ -1,7 +1,7 @@
 # Runbook: capture session evidence from another device
 
 Status: active
-Last updated: 2026-07-26
+Last updated: 2026-12-21
 Spec: `docs/task-prompts/device-session-capture-task.md`
 
 Use this when work happened somewhere other than your main machine — a cloud
@@ -156,6 +156,79 @@ gittan evidence              # Chain integrity: OK
 
 Repair never drops a unique observation, and running it twice changes nothing.
 
+## Phone and web sessions (Claude Code in the cloud)
+
+A Claude Code session started from the Claude iPhone app, claude.ai/code or the
+desktop app runs in a cloud container. Measured on 2026-12-20, none of them had
+reached the ledger: `~/.gittan/evidence` held only Mac device files, an iPhone
+session on 2026-10-24 (12 typed messages, 17:45–18:33 local) had zero records,
+the cloud environment had no setup script (so the hook above was never
+installed), and a project-thread container did not even write a transcript to
+`~/.claude/projects` for `gittan capture` to read.
+
+The record that does exist is server-side: every message you type into a cloud
+session is stored with its time and the client it came from
+(`client_platform`: `ios`, `web`, ...). The sync below copies only those three
+facts, plus the session's repo, into the data repo. Message text and session
+titles are never copied.
+
+**How it flows**
+
+1. A scheduled cloud task (every few hours) lists the account's Claude Code
+   sessions updated since its last run, reads each one's transcript pages, and
+   keeps one line per typed message:
+   `{"at": "...Z", "session": "session_01...", "platform": "ios", "repo": "owner/name"}`.
+   `scripts/cloud_sessions_append.py --from-events PAGE --session ID --repo R`
+   does the extraction from a saved page and appends to
+   `cloud-sessions/YYYY-MM.jsonl` in a clone of the data repo, skipping turns
+   already on file. The task commits only `cloud-sessions/` and pushes.
+2. On the Mac, `scripts/gittan_data_autocommit.sh` with
+   `GITTAN_AUTOCOMMIT_PUSH=1` now pulls (`--rebase --autostash`) before it
+   commits, so the new files arrive within one timer tick. Nothing else writes
+   `cloud-sessions/`, so the rebase has nothing to merge.
+3. The `Claude Code (cloud)` source reads `cloud-sessions/*.jsonl` like any other
+   local source: one event per typed message, project from the repo, device
+   label `iPhone` / `web`. It shows in `gittan report` and in hive with no
+   replay flag. `gittan doctor` shows how many turns are synced and the newest.
+
+Hours are conservative by design: only the moments you typed count, merged into
+sessions by the usual gap rule. Time the agent worked while you were away is not
+yours to bill and is not counted.
+
+**Still not covered:** plain chats in the Claude mobile app (not Claude Code).
+They have no repo and no transcript this sync can read; see intent capture.
+Claude project threads (this kind of session, started from a project) are not in
+the session list the sync reads yet.
+
+### Behavior Contract
+
+```gherkin
+Feature: Phone and web Claude Code sessions reach the report
+
+  Scenario: A typed message from the iPhone becomes an attributed event
+    Given cloud-sessions/2026-10.jsonl holds a turn at 2026-10-24T16:23:18Z from platform "ios" in repo "mbjorke/timelog-extract"
+    And a project profile matches "mbjorke/timelog-extract"
+    When gittan report runs for 2026-10-24
+    Then a "Claude Code (cloud)" event at that time is attributed to that project
+    And its detail reads "Claude Code session from iPhone · mbjorke/timelog-extract"
+
+  Scenario: Message text never reaches the report
+    Given a turn line or transcript page that carries message text or a title
+    When the sync extracts turns or the collector reads them
+    Then only time, session id, platform and repo are kept
+
+  Scenario: Re-running the sync appends nothing
+    Given the sync already appended a window
+    When it runs again over the same window
+    Then no new lines are written
+
+  Scenario: The Mac picks up synced turns without a local change
+    Given the cloud sync pushed cloud-sessions/2026-12.jsonl
+    And nothing changed in the Mac's data dir
+    When the autocommit timer runs with GITTAN_AUTOCOMMIT_PUSH=1
+    Then the file is in the Mac's data dir
+```
+
 ## When a session has no project
 
 Some sessions carry hours but nothing that says whose work it was — a chat with no
@@ -187,8 +260,10 @@ nothing to bind.
   work attributes itself. Desktop **plain chat** gives correct hours but lands on
   `Uncategorized` unless you happen to type the project name. Measured in
   `docs/evals/claude-surface-attribution-measurement.md`.
-- **Does not cover:** the Claude mobile app. It leaves no local artifact on any
-  device you control, so there is nothing to read. That gap needs intent capture
+- **Also covers:** Claude Code sessions started from the iPhone app, the web or
+  the desktop app, through the cloud sync (see "Phone and web sessions").
+- **Does not cover:** plain chats in the Claude mobile app. They leave no local
+  artifact on any device you control, so there is nothing to read. That gap needs intent capture
   (`docs/specs/intent-capture.md`), not this command.
 - **Never duplicates:** an event's identity is source + timestamp + detail, not
   the device that saw it, so the same session captured on two devices lands as

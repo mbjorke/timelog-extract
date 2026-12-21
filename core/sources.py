@@ -12,6 +12,7 @@ SOURCE_ORDER = [
     "Claude Code CLI",
     "Claude Desktop",
     "Claude Desktop (Code)",
+    "Claude Code (cloud)",
     "Claude.ai (web)",
     "Gemini (web)",
     "Cursor",
@@ -39,6 +40,7 @@ SOURCE_ORDER = [
 
 AI_SOURCES = {
     "Claude Code CLI",
+    "Claude Code (cloud)",
     "Claude Desktop",
     "Claude Desktop (Code)",
     "Gemini CLI",
@@ -70,6 +72,9 @@ SOURCE_ROLES = {
     "Claude Code CLI": DIRECT_WORK_EVIDENCE,
     "Claude Desktop": DIRECT_WORK_EVIDENCE,
     "Claude Desktop (Code)": DIRECT_WORK_EVIDENCE,
+    # One event per message typed into a cloud session (phone, web, desktop
+    # app); see collectors/cloud_sessions.py.
+    "Claude Code (cloud)": DIRECT_WORK_EVIDENCE,
     "Claude.ai (web)": PASSIVE_CONTEXT,
     "Gemini (web)": PASSIVE_CONTEXT,
     "Gemini CLI": DIRECT_WORK_EVIDENCE,
@@ -146,6 +151,8 @@ ATTENDED_SOURCES = {
     "Claude.ai (web)",
     "Gemini (web)",
     "Claude Desktop",
+    # Each event is a message the operator typed, so the operator was there.
+    "Claude Code (cloud)",
     WORKLOG_SOURCE,
     TOGGL_SOURCE,
     CALENDAR_SOURCE,

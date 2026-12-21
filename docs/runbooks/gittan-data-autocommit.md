@@ -90,8 +90,13 @@ Each tick, in order:
    writing evidence you did not enable. Best-effort: a missing binary or a failed
    capture never blocks the commit. Set `GITTAN_AUTOCOMMIT_CAPTURE=0` for the old
    commit-only behavior.
-2. **Commits** everything under `~/.gittan` (config, caches, ledger, worklogs).
-3. **Pushes**, if `GITTAN_AUTOCOMMIT_PUSH=1`.
+2. **Pulls** (`--rebase --autostash`), if `GITTAN_AUTOCOMMIT_PUSH=1` and the
+   branch has an upstream — even when nothing changed locally. Phone and web
+   Claude Code sessions arrive this way (`cloud-sessions/`, see
+   `device-session-capture.md`), and an unpulled remote would otherwise make
+   the push fail. A failed pull is aborted and reported; the commit still runs.
+3. **Commits** everything under `~/.gittan` (config, caches, ledger, worklogs).
+4. **Pushes**, if `GITTAN_AUTOCOMMIT_PUSH=1`.
 
 Preserving an empty directory is not durability — that is why capture runs first.
 

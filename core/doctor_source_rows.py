@@ -156,7 +156,9 @@ def add_toggl_doctor_row(table: Table, toggl_source: str) -> None:
         toggl_source (str): Identifier/name of the Toggl source to display in the status text.
     """
     toggl_enabled, toggl_reason = toggl_source_enabled(argparse.Namespace(toggl_source=toggl_source))
-    toggl_token_present = bool((os.getenv("TOGGL_API_TOKEN") or "").strip())
+    from collectors.toggl import resolve_toggl_api_token
+
+    toggl_token_present = bool(resolve_toggl_api_token(argparse.Namespace()))
     if toggl_enabled:
         token_note = "token present" if toggl_token_present else "no token"
         table.add_row(

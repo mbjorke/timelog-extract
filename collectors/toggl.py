@@ -31,7 +31,12 @@ def resolve_toggl_api_token(args: Any) -> str:
     explicit = getattr(args, "toggl_api_token", None)
     if explicit and str(explicit).strip():
         return str(explicit).strip()
-    return (os.environ.get("TOGGL_API_TOKEN") or "").strip()
+    env = (os.environ.get("TOGGL_API_TOKEN") or "").strip()
+    if env:
+        return env
+    from core.integration_keys import stored_value  # saved in hive (Inställningar)
+
+    return stored_value("toggl", "api_token")
 
 
 @dataclass
@@ -46,6 +51,10 @@ def resolve_toggl_workspace_id(args: Any) -> Optional[int]:
     """Resolve the default Toggl workspace id from CLI arg override or environment."""
     explicit = getattr(args, "toggl_workspace_id", None)
     raw = explicit if (explicit not in (None, "")) else os.environ.get("TOGGL_WORKSPACE_ID")
+    if raw in (None, ""):
+        from core.integration_keys import stored_value  # saved in hive (Inställningar)
+
+        raw = stored_value("toggl", "workspace_id")
     if raw in (None, ""):
         return None
     try:

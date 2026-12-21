@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Optional
 from collectors.cloud_sessions import events_page_from_text
 
 _REPO_LINK = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pull|issues)/\d+")
-_PAGE_STARTS = ('{"thread_id"', '{"messages"')
+_PAGE_START = re.compile(r'\{\s*"(?:messages|thread_id|cursor|has_more)"\s*:')
 _SENT_FROM = re.compile(r"Sent from:\s*([^\n.]+)", re.IGNORECASE)
 
 
@@ -105,28 +105,39 @@ def _page_from_text(text: str) -> Optional[Dict[str, Any]]:
         parsed = json.loads(text)
     except (json.JSONDecodeError, TypeError):
         parsed = None
-    if isinstance(parsed, dict) and "messages" in parsed:
-        return parsed
     if isinstance(parsed, list):
         body = "".join(str(b.get("text", "")) for b in parsed if isinstance(b, dict))
-    starts = [i for i in (body.find(s) for s in _PAGE_STARTS) if i >= 0]
-    if not starts:
-        return None
-    try:
-        page, _end = json.JSONDecoder().raw_decode(body[min(starts):])
-    except json.JSONDecodeError:
-        return None
-    return page if isinstance(page, dict) else None
+        try:
+            parsed = json.loads(body)
+        except (json.JSONDecodeError, TypeError):
+            parsed = None
+    if isinstance(parsed, dict):
+        return parsed if isinstance(parsed.get("messages"), list) else None
+    decoder = json.JSONDecoder()
+    for match in _PAGE_START.finditer(body):
+        try:
+            page, _end = decoder.raw_decode(body[match.start():])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(page, dict) and isinstance(page.get("messages"), list):
+            return page
+    return None
 
 
-def repo_hint(messages: List[Dict[str, Any]]) -> str:
-    """The repository the agent's own PR/issue links point at most often."""
+def repo_counts(messages: List[Dict[str, Any]]) -> Counter:
+    """How often the agent's own PR/issue links point at each repository."""
     counts: Counter = Counter()
     for message in messages:
         if str(message.get("author") or "") == "user":
             continue
         for match in _REPO_LINK.findall(str(message.get("body") or "")):
             counts[match.rstrip(".")] += 1
+    return counts
+
+
+def repo_hint(messages: List[Dict[str, Any]]) -> str:
+    """The repository the agent's own PR/issue links point at most often."""
+    counts = repo_counts(messages)
     if not counts:
         return ""
     return counts.most_common(1)[0][0]
@@ -144,12 +155,15 @@ def turns_from_project_text(
     """Turns for the messages a person wrote on one saved chat/thread page.
 
     ``author_id`` narrows to one member (the operator) in a shared project.
-    Returns ``{"turns": [...], "repo_hint": str, "has_more": bool,
-    "cursor": str | None}``; with no ``repo`` given, turns carry no repo and the
+    Returns ``{"turns": [...], "repo_hint": str, "repo_counts": {...},
+    "has_more": bool, "cursor": str | None, "readable": bool}``; ``readable``
+    is false when the text holds no page at all (truncated or unknown format),
+    so a caller can tell that apart from a page with nothing to keep; with no ``repo`` given, turns carry no repo and the
     caller decides whether to use the hint (pages of one thread should share
     one repo, so the script aggregates hints across pages first).
     """
-    empty = {"turns": [], "repo_hint": "", "has_more": False, "cursor": None}
+    empty = {"turns": [], "repo_hint": "", "repo_counts": {}, "has_more": False,
+             "cursor": None, "readable": False}
     page = _page_from_text(text)
     if page is None:
         return empty
@@ -176,6 +190,8 @@ def turns_from_project_text(
     return {
         "turns": turns,
         "repo_hint": repo_hint(messages),
+        "repo_counts": dict(repo_counts(messages)),
+        "readable": True,
         "has_more": bool(page.get("has_more")),
         "cursor": page.get("cursor"),
     }

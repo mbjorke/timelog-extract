@@ -133,7 +133,73 @@ class CollectTests(unittest.TestCase):
             self.assertEqual(append_turns(Path(tmp), turns)["added"], 0)
 
 
+class ReviewFollowUpTests(unittest.TestCase):
+    def test_two_messages_in_the_same_second_are_both_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = [{"at": "2026-12-21T16:19:55Z", "session": "chan_P", "project": "P", "message": m}
+                    for m in ("cmsg_1", "cmsg_2")]
+            self.assertEqual(append_turns(Path(tmp), rows)["added"], 2)
+            self.assertEqual(append_turns(Path(tmp), rows)["added"], 0)
+
+    def test_thread_copy_wins_over_a_chat_copy_filed_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            chat = turns_from_project_text(_wrapped(CHAT_PAGE), session="chan_P",
+                                           project="Gittan Masterplan", author_id=MARCUS)["turns"]
+            thread = turns_from_project_text(_wrapped(THREAD_PAGE), session="cmsg_T",
+                                             project="Gittan Masterplan", title="The thread",
+                                             author_id=MARCUS)["turns"]
+            append_turns(data, chat)
+            self.assertEqual(append_turns(data, thread)["added"], 1)
+            self.assertEqual(append_turns(data, thread)["added"], 0)
+            events = _collect(data)
+            self.assertEqual(len(events), 2)
+            first = events[0]
+            self.assertTrue(first["detail"].endswith("· The thread"))
+            self.assertEqual(first["anchors"]["session"], "cmsg_t")
+
+    def test_pretty_printed_wrapped_page(self):
+        wrapped = json.dumps([{"type": "text", "text": json.dumps(CHAT_PAGE, indent=2)}])
+        self.assertEqual(len(turns_from_project_text(wrapped, session="c", project="P")["turns"]), 2)
+        text = "header\n" + json.dumps(THREAD_PAGE, indent=2) + "\ntrailer"
+        self.assertEqual(len(turns_from_project_text(text, session="c", project="P")["turns"]), 2)
+
+    def test_unreadable_page_is_not_a_clean_end(self):
+        self.assertFalse(turns_from_project_text("cut off {\"messages\": [", session="c", project="P")["readable"])
+        self.assertTrue(turns_from_project_text(json.dumps(CHAT_PAGE), session="c", project="P")["readable"])
+
+
 class ScriptTests(unittest.TestCase):
+    def _run(self, tmp, *pages, extra=()):
+        files = []
+        for number, text in enumerate(pages):
+            path = Path(tmp) / f"page{number}.json"
+            path.write_text(text, encoding="utf-8")
+            files += ["--from-project", str(path)]
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "cloud_sessions_append.py"),
+             "--data-dir", tmp, *files, "--session", "cmsg_T", "--project", "P", *extra],
+            capture_output=True, text=True,
+        )
+
+    def test_repo_is_counted_across_pages(self):
+        heavy = {"messages": [{"id": "a", "author": "agent", "created_at": "2026-12-21T10:00:00Z",
+                               "body": " ".join(f"github.com/org/repo-a/pull/{n}" for n in range(10))},
+                              {"id": "u1", "author": "user", "created_at": "2026-12-21T10:01:00Z"}]}
+        light = lambda n: {"messages": [{"id": f"b{n}", "author": "agent", "created_at": "2026-12-21T11:00:00Z",
+                                         "body": "github.com/org/repo-b/pull/1"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run(tmp, json.dumps(heavy), json.dumps(light(1)), json.dumps(light(2)))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["repo"], "org/repo-a")
+
+    def test_an_unreadable_page_appends_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run(tmp, json.dumps(CHAT_PAGE), '{"messages": [{"id": "cut')
+            self.assertEqual(proc.returncode, 2)
+            self.assertEqual(json.loads(proc.stdout)["added"], 0)
+            self.assertFalse((Path(tmp) / "cloud-sessions").exists())
+
     def test_from_project_guesses_repo_from_thread_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             page = Path(tmp) / "thread.json"

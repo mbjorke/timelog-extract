@@ -218,7 +218,12 @@ thread of the project, reads it there:
    2026-12-21). `repo` is `--repo`, else the repository the thread's own PR and
    issue links point at most often; the chat usually has none.
 3. Threads go before the chat: a thread's first message also sits in the chat,
-   and the `message` id keeps it counted once, under the thread's title.
+   and the `message` id keeps it counted once, under the thread's title. If the
+   chat copy was filed first (the thread appeared between two runs), the thread
+   copy is still appended and the report prefers it.
+4. If any page given to one call cannot be read (truncated, unknown format),
+   the script appends nothing and exits 2 with `"unreadable": [...]`, so the
+   sync refetches those pages and does not move its chat cursor.
 
 `at` is always the server's timestamp in UTC, never the clock of the container
 running the sync, so a message sent at 18:19:55 Helsinki time is the event at

@@ -116,17 +116,20 @@ def collect_cloud_sessions(
     if not directory.is_dir():
         return []
     results: List[Dict[str, Any]] = []
-    # The writer may run twice over the same window; a turn is one event.
-    seen: Set[Tuple[str, str]] = set()
+    # The writer may run twice over the same window; a turn is one event. A
+    # message filed from the chat first and from its thread later keeps the
+    # thread's copy (it has the title and the thread's session anchor).
+    chosen: Dict[Tuple[str, str], Tuple[Dict[str, Any], datetime, str]] = {}
     for row in _iter_lines(directory):
         ts = _parse_at(row.get("at"))
         if ts is None or not (dt_from <= ts <= dt_to):
             continue
         session = str(row.get("session") or "").strip()
         key = _turn_key(row, ts, session)
-        if key in seen:
+        if key in chosen and not (_has_title(row) and not _has_title(chosen[key][0])):
             continue
-        seen.add(key)
+        chosen[key] = (row, ts, session)
+    for row, ts, session in chosen.values():
         repo = str(row.get("repo") or "").strip()
         claude_project = str(row.get("project") or "").strip()
         # Only Claude project threads show their title (the operator chose
@@ -157,6 +160,43 @@ def collect_cloud_sessions(
         results.append(event)
     results.sort(key=lambda e: e["timestamp"])
     return results
+
+
+def _has_title(row: Dict[str, Any]) -> bool:
+    return bool(str(row.get("title") or "").strip())
+
+
+class _TurnIndex:
+    """What is already on file, for the writer's skip decision.
+
+    A row with a message id is a duplicate only of the same id (two messages
+    can share a second). Time + session only matches rows without an id. A
+    titled (thread) copy of a message filed untitled (from the chat) is not a
+    duplicate: it is appended, and the collector prefers it.
+    """
+
+    def __init__(self) -> None:
+        self.ids: Dict[str, bool] = {}
+        self.untagged: Set[Tuple[str, str]] = set()
+        self.all_times: Set[Tuple[str, str]] = set()
+
+    def add(self, row: Dict[str, Any], ts: datetime, session: str) -> None:
+        stamp = (ts.astimezone(timezone.utc).isoformat(), session)
+        self.all_times.add(stamp)
+        message = str(row.get("message") or "").strip()
+        if message:
+            self.ids[message] = self.ids.get(message, False) or _has_title(row)
+        else:
+            self.untagged.add(stamp)
+
+    def known(self, row: Dict[str, Any], ts: datetime, session: str) -> bool:
+        stamp = (ts.astimezone(timezone.utc).isoformat(), session)
+        message = str(row.get("message") or "").strip()
+        if not message:
+            return stamp in self.all_times
+        if message in self.ids:
+            return self.ids[message] or not _has_title(row)
+        return stamp in self.untagged
 
 
 def _turn_key(row: Dict[str, Any], ts: datetime, session: str) -> Tuple[str, str]:
@@ -192,14 +232,12 @@ def append_turns(data_dir: Path, rows: List[Dict[str, Any]]) -> Dict[str, int]:
     window appends nothing. Rows without a parseable ``at`` are rejected.
     """
     directory = cloud_sessions_dir(data_dir)
-    existing: Set[Tuple[str, str]] = set()
+    existing = _TurnIndex()
     if directory.is_dir():
         for row in _iter_lines(directory):
             ts = _parse_at(row.get("at"))
             if ts is not None:
-                session = str(row.get("session") or "").strip()
-                existing.add(_turn_key(row, ts.astimezone(timezone.utc), session))
-                existing.add((ts.astimezone(timezone.utc).isoformat(), session))
+                existing.add(row, ts, str(row.get("session") or "").strip())
     by_month: Dict[str, List[str]] = {}
     added = skipped = rejected = 0
     for row in rows:
@@ -209,12 +247,10 @@ def append_turns(data_dir: Path, rows: List[Dict[str, Any]]) -> Dict[str, int]:
             continue
         ts = ts.astimezone(timezone.utc)
         session = str(row.get("session") or "").strip()
-        key = _turn_key(row, ts, session)
-        if key in existing or (ts.isoformat(), session) in existing:
+        if existing.known(row, ts, session):
             skipped += 1
             continue
-        existing.add(key)
-        existing.add((ts.isoformat(), session))
+        existing.add(row, ts, session)
         clean = {
             "at": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "session": session,

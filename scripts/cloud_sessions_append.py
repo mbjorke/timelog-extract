@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -95,7 +96,7 @@ def main(argv=None) -> int:
 
 
 def _from_project(args) -> int:
-    rows, hints, paging = [], [], {}
+    rows, counts, paging, unreadable = [], Counter(), {}, []
     for page_file in args.from_project:
         page = turns_from_project_text(
             Path(page_file).read_text(encoding="utf-8"),
@@ -105,11 +106,18 @@ def _from_project(args) -> int:
             repo=args.repo,
             author_id=args.author_id,
         )
+        if not page["readable"]:
+            unreadable.append(page_file)
+            continue
         rows.extend(page["turns"])
-        if page["repo_hint"]:
-            hints.append(page["repo_hint"])
+        counts.update(page["repo_counts"])
         paging = {"has_more": page["has_more"], "cursor": page["cursor"]}
-    repo = args.repo or (max(set(hints), key=hints.count) if hints else "")
+    if unreadable:
+        # Append nothing: a sync must not move its cursor past a page it
+        # could not read. Refetch those pages and run again.
+        print(json.dumps({"added": 0, "unreadable": unreadable}))
+        return 2
+    repo = args.repo or (counts.most_common(1)[0][0] if counts else "")
     platforms = {}
     for events_file in args.platforms_from:
         platforms.update(

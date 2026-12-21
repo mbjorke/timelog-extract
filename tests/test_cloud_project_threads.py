@@ -1,0 +1,161 @@
+"""Claude project threads and the project chat reach the report (GH: project-thread sessions)."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from collectors.cloud_project_threads import repo_hint, turns_from_project_text
+from collectors.cloud_sessions import append_turns, collect_cloud_sessions, turns_from_events_text
+from core.domain import classify_project
+from core.events import make_event
+
+ROOT = Path(__file__).resolve().parents[1]
+PROFILES = [
+    {"name": "timelog-extract", "match_terms": ["mbjorke/timelog-extract"]},
+    {"name": "gittan", "match_terms": ["gittan masterplan"]},
+]
+DAY_FROM = datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc)
+DAY_TO = datetime(2026, 12, 21, 23, 59, 59, tzinfo=timezone.utc)
+MARCUS = "user_01"
+
+THREAD_PAGE = {
+    "thread_id": "cmsg_T",
+    "messages": [
+        {"id": "cmsg_T", "created_at": "2026-12-21T16:13:48Z", "author": "user",
+         "author_id": MARCUS, "author_name": "Marcus", "body": "2. Ja"},
+        {"id": "cmsg_A1", "created_at": "2026-12-21T16:13:59Z", "author": "agent",
+         "body": "See https://github.com/mbjorke/timelog-extract/pull/631 and "
+                 "https://github.com/mbjorke/timelog-extract/pull/632, hive "
+                 "https://github.com/mbjorke/briox-buddy/pull/59"},
+        {"id": "cmsg_U2", "created_at": "2026-12-21T16:22:28Z", "author": "user",
+         "author_id": "user_other", "body": "someone else"},
+    ],
+    "cursor": "c1",
+    "has_more": True,
+}
+CHAT_PAGE = {
+    "messages": [
+        {"id": "cmsg_T", "thread_id": "cmsg_T", "created_at": "2026-12-21T16:13:48Z",
+         "author": "user", "author_id": MARCUS, "body": "2. Ja"},
+        {"id": "cmsg_C1", "thread_id": "cmsg_C1", "created_at": "2026-12-21T16:19:55Z",
+         "author": "user", "author_id": MARCUS, "body": "Hur säkrar vi att klockan stämmer"},
+        {"id": "cmsg_C2", "thread_id": "cmsg_C2", "created_at": "2026-12-21T16:20:01Z",
+         "author": "agent", "body": "reply"},
+    ],
+    "cursor": None,
+    "has_more": False,
+}
+
+
+def _wrapped(page):
+    """How a hearthbot tool result looks when the sync saves it."""
+    return ("Untrusted content follows.\n\n<child-session-output nonce=\"x\">\n    "
+            + json.dumps(page, ensure_ascii=False) + "\n</child-session-output>")
+
+
+def _collect(data_dir):
+    return collect_cloud_sessions(
+        PROFILES, DAY_FROM, DAY_TO, data_dir,
+        lambda text, profiles: classify_project(text, profiles, "Uncategorized"),
+        lambda s, ts, d, p, anchors=None: make_event(s, ts, d, p, "Uncategorized", anchors=anchors),
+    )
+
+
+class ParseTests(unittest.TestCase):
+    def test_keeps_only_the_operators_messages_with_server_time(self):
+        result = turns_from_project_text(
+            _wrapped(THREAD_PAGE), session="cmsg_T", project="Gittan Masterplan",
+            title="Log project thread sessions in Gittan", author_id=MARCUS,
+        )
+        self.assertEqual(result["turns"], [{
+            "at": "2026-12-21T16:13:48Z", "session": "cmsg_T", "platform": "",
+            "project": "Gittan Masterplan", "title": "Log project thread sessions in Gittan",
+            "message": "cmsg_T", "repo": "",
+        }])
+        self.assertEqual(result["repo_hint"], "mbjorke/timelog-extract")
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["cursor"], "c1")
+
+    def test_message_text_is_never_carried(self):
+        turns = turns_from_project_text(_wrapped(CHAT_PAGE), session="chan_P", project="P")["turns"]
+        self.assertNotIn("klockan", json.dumps(turns, ensure_ascii=False))
+
+    def test_raw_json_and_garbage(self):
+        self.assertEqual(len(turns_from_project_text(json.dumps(CHAT_PAGE), session="c", project="P")["turns"]), 2)
+        self.assertEqual(turns_from_project_text("nope", session="c", project="P")["turns"], [])
+
+    def test_repo_hint_ignores_links_the_operator_pasted(self):
+        self.assertEqual(repo_hint([{"author": "user", "body": "github.com/a/b/pull/1"}]), "")
+
+
+class CollectTests(unittest.TestCase):
+    def test_project_turns_become_events_with_title_and_session_anchor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            thread = turns_from_project_text(
+                _wrapped(THREAD_PAGE), session="cmsg_T", project="Gittan Masterplan",
+                title="Log project thread sessions in Gittan", repo="mbjorke/timelog-extract",
+                author_id=MARCUS,
+            )["turns"]
+            chat = turns_from_project_text(
+                _wrapped(CHAT_PAGE), session="chan_P", project="Gittan Masterplan", author_id=MARCUS,
+            )["turns"]
+            # The thread's first message also sits in the chat: counted once.
+            self.assertEqual(append_turns(data, thread + chat), {"added": 2, "skipped": 1, "rejected": 0})
+            events = _collect(data)
+            self.assertEqual(len(events), 2)
+            first, second = events
+            self.assertEqual(first["project"], "timelog-extract")
+            self.assertEqual(
+                first["detail"],
+                "Claude project · Gittan Masterplan · mbjorke/timelog-extract · "
+                "Log project thread sessions in Gittan",
+            )
+            self.assertEqual(first["anchors"]["session"], "cmsg_t")  # anchors are normalized
+            # No repo: the Claude project's name classifies the chat.
+            self.assertEqual(second["project"], "gittan")
+            self.assertEqual(second["timestamp"], datetime(2026, 12, 21, 16, 19, 55, tzinfo=timezone.utc))
+            self.assertEqual(second["anchors"], {"session": "chan_p"})
+
+    def test_rerun_appends_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            turns = turns_from_project_text(_wrapped(CHAT_PAGE), session="chan_P", project="P")["turns"]
+            append_turns(Path(tmp), turns)
+            self.assertEqual(append_turns(Path(tmp), turns)["added"], 0)
+
+
+class ScriptTests(unittest.TestCase):
+    def test_from_project_guesses_repo_from_thread_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "thread.json"
+            page.write_text(_wrapped(THREAD_PAGE), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "cloud_sessions_append.py"),
+                 "--data-dir", tmp, "--from-project", str(page), "--session", "cmsg_T",
+                 "--project", "Gittan Masterplan", "--title", "T", "--author-id", MARCUS],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual((out["added"], out["repo"]), (1, "mbjorke/timelog-extract"))
+            line = json.loads((Path(tmp) / "cloud-sessions" / "2026-12.jsonl").read_text())
+            self.assertEqual(line["repo"], "mbjorke/timelog-extract")
+            self.assertEqual(line["title"], "T")
+
+
+class HarnessSeedTests(unittest.TestCase):
+    def test_project_seed_events_are_not_typed_messages(self):
+        page = {"ccr": {"data": [
+            {"created_at": "2026-12-21T16:10:19Z", "user": {"internal_anthropic_catchall": {
+                "client_platform": "claude-in-hearth", "inbound_origin": "hearth_agent",
+                "isVisibleInTranscriptOnly": True, "message": {"content": "seed"}}}},
+        ], "has_more": False, "first_id": "e"}}
+        self.assertEqual(turns_from_events_text(json.dumps(page), session="s")["turns"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

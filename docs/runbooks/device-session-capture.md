@@ -197,8 +197,40 @@ yours to bill and is not counted.
 
 **Still not covered:** plain chats in the Claude mobile app (not Claude Code).
 They have no repo and no transcript this sync can read; see intent capture.
-Claude project threads (this kind of session, started from a project) are not in
-the session list the sync reads yet.
+
+### Claude project threads and the project chat
+
+A claude.ai project runs its chat and each thread as a cloud session too, but
+those sessions are hidden from the session list above and write no transcript
+for `gittan capture`. Measured 2026-12-21: the project itself is readable from
+any of its own threads (the chat and every thread, each message with the
+server's `created_at` and its author), so the scheduled sync, which runs as a
+thread of the project, reads it there:
+
+1. `list_threads` for the threads active since the last run, then `read_thread`
+   for each and `read_project_chat` for the chat, each page saved to a file.
+2. `scripts/cloud_sessions_append.py --from-project PAGE --session <thread id or
+   project id> --project "<project name>" --title "<thread title>"
+   --author-id <operator>` keeps one line per message the operator wrote:
+   `{"at", "session", "platform": "", "project", "title", "message", "repo"}`.
+   Message text is never written. The thread title is, because it is what an
+   invoice line needs to say what the time was for (operator decision,
+   2026-12-21). `repo` is `--repo`, else the repository the thread's own PR and
+   issue links point at most often; the chat usually has none.
+3. Threads go before the chat: a thread's first message also sits in the chat,
+   and the `message` id keeps it counted once, under the thread's title.
+
+`at` is always the server's timestamp in UTC, never the clock of the container
+running the sync, so a message sent at 18:19:55 Helsinki time is the event at
+16:19:55Z. The report shows `Claude project · <project> · <repo> · <title>`,
+classified by the repo, else by the Claude project's name, and every event
+carries its `session` anchor so `gittan intent` can rebind a thread that lands
+on the wrong customer. The project UI does not record which device a message
+came from, so these turns have no device label.
+
+The same harness stamps its own seed messages with `client_platform:
+"claude-in-hearth"`; `--from-events` ignores those, so a project session read
+that way never counts a message nobody typed.
 
 ### Behavior Contract
 
@@ -221,6 +253,18 @@ Feature: Phone and web Claude Code sessions reach the report
     Given the sync already appended a window
     When it runs again over the same window
     Then no new lines are written
+
+  Scenario: A message in a Claude project thread becomes an event with its title
+    Given the operator wrote in thread "Log project thread sessions in Gittan" of project "Gittan Masterplan" at 2026-12-21T16:13:48Z
+    And the thread's PR links point at "mbjorke/timelog-extract"
+    When the sync appends that thread and then the project chat
+    Then cloud-sessions/2026-12.jsonl holds one line for that message, with the title and no message text
+    And the report shows it as "Claude project · Gittan Masterplan · mbjorke/timelog-extract · Log project thread sessions in Gittan"
+
+  Scenario: Project time uses the server clock
+    Given the operator sent a chat message at 18:19:55 Europe/Helsinki
+    When the sync appends the project chat
+    Then the event is at 2026-12-21T16:19:55Z whatever the sync container's clock says
 
   Scenario: The Mac picks up synced turns without a local change
     Given the cloud sync pushed cloud-sessions/2026-12.jsonl

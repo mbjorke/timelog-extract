@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Feat: time spent in Claude project threads and the project chat reaches the
+  report through the `Claude Code (cloud)` source. The scheduled sync saves the
+  project's chat and thread pages and runs
+  `scripts/cloud_sessions_append.py --from-project`, which keeps one line per
+  message the operator wrote (server time, thread title, message id, repo from
+  the thread's PR links) and never the message text. Cloud events now carry a
+  `session` anchor, so `gittan intent` can rebind them. `--from-events` no
+  longer counts the project harness's own seed messages as typed turns.
+
 ## 0.6.0 - 2026-12-09
 
 - Feat: `gittan serve` installs the Gittan web view by itself for people

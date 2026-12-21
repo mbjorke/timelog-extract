@@ -18,9 +18,18 @@ Line shape (extra keys are ignored)::
     {"at": "2026-10-24T16:23:18Z", "session": "session_01…",
      "platform": "ios", "repo": "mbjorke/timelog-extract"}
 
-The detail line is built from the platform and repo only. Message text and
-session titles are never read into identity (GH-354's do-not-build rule): the
-repo is the structural anchor that classifies the work.
+Claude *project* threads and the project chat (claude.ai projects) add three
+optional keys: ``project`` (the Claude project's name), ``title`` (the thread's
+title, shown so an invoice line can say what the time was for) and ``message``
+(the server's message id, which keeps a message counted once even when it shows
+up both in the chat and as a thread's first message). See
+``collectors/cloud_project_threads.py`` for the writer side.
+
+Message text is never stored. A project thread's title is shown (a plain
+Claude Code session's title is not), never read into identity
+(GH-354's do-not-build rule): the repo, else the Claude project's name, is the
+anchor that classifies the work, and every event carries its ``session`` anchor
+so ``gittan intent`` can bind a session that classifies wrong.
 
 Missing directory, unreadable files and malformed lines never raise.
 """
@@ -34,6 +43,10 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 SOURCE = "Claude Code (cloud)"
 DIR_NAME = "cloud-sessions"
+
+#: ``client_platform`` values that are not a person typing: the project
+#: harness stamps its own seed/wake messages with this one.
+NON_HUMAN_PLATFORMS = {"claude-in-hearth"}
 
 #: ``client_platform`` values mapped to the words a report shows.
 PLATFORM_LABELS: Dict[str, str] = {
@@ -110,23 +123,48 @@ def collect_cloud_sessions(
         if ts is None or not (dt_from <= ts <= dt_to):
             continue
         session = str(row.get("session") or "").strip()
-        key = (ts.isoformat(), session)
+        key = _turn_key(row, ts, session)
         if key in seen:
             continue
         seen.add(key)
         repo = str(row.get("repo") or "").strip()
+        claude_project = str(row.get("project") or "").strip()
+        # Only Claude project threads show their title (the operator chose
+        # that, 2026-12-21); a plain cloud session's title stays out.
+        title = str(row.get("title") or "").strip() if claude_project else ""
         label = platform_label(row.get("platform"))
-        detail = f"Claude Code session from {label}"
+        if claude_project:
+            detail = "Claude project"
+            if row.get("platform"):
+                detail += f" from {label}"
+            detail += f" · {claude_project}"
+        else:
+            detail = f"Claude Code session from {label}"
         if repo:
             detail += f" · {repo}"
-        project = classify_project(repo, profiles) if repo else classify_project("", profiles)
-        anchors = {"repo": repo} if repo else None
-        event = make_event(SOURCE, ts, detail, project, anchors)
+        if title:
+            detail += f" · {title}"
+        anchor_text = repo or claude_project
+        project = classify_project(anchor_text, profiles)
+        anchors: Dict[str, str] = {}
+        if repo:
+            anchors["repo"] = repo
+        if session:
+            anchors["session"] = session
+        event = make_event(SOURCE, ts, detail, project, anchors or None)
         # Device provenance drives the report's "(Mac, iPhone)" label suffix.
         event["source_provenance"] = {"device": label, "session": session}
         results.append(event)
     results.sort(key=lambda e: e["timestamp"])
     return results
+
+
+def _turn_key(row: Dict[str, Any], ts: datetime, session: str) -> Tuple[str, str]:
+    """A turn's identity: the server message id when known, else time + session."""
+    message = str(row.get("message") or "").strip()
+    if message:
+        return ("message", message)
+    return (ts.isoformat(), session)
 
 
 def cloud_sessions_summary(data_dir: Path) -> Dict[str, Any]:
@@ -159,7 +197,9 @@ def append_turns(data_dir: Path, rows: List[Dict[str, Any]]) -> Dict[str, int]:
         for row in _iter_lines(directory):
             ts = _parse_at(row.get("at"))
             if ts is not None:
-                existing.add((ts.isoformat(), str(row.get("session") or "").strip()))
+                session = str(row.get("session") or "").strip()
+                existing.add(_turn_key(row, ts.astimezone(timezone.utc), session))
+                existing.add((ts.astimezone(timezone.utc).isoformat(), session))
     by_month: Dict[str, List[str]] = {}
     added = skipped = rejected = 0
     for row in rows:
@@ -169,17 +209,24 @@ def append_turns(data_dir: Path, rows: List[Dict[str, Any]]) -> Dict[str, int]:
             continue
         ts = ts.astimezone(timezone.utc)
         session = str(row.get("session") or "").strip()
-        key = (ts.isoformat(), session)
-        if key in existing:
+        key = _turn_key(row, ts, session)
+        if key in existing or (ts.isoformat(), session) in existing:
             skipped += 1
             continue
         existing.add(key)
+        existing.add((ts.isoformat(), session))
         clean = {
             "at": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "session": session,
             "platform": str(row.get("platform") or "").strip().lower(),
             "repo": str(row.get("repo") or "").strip(),
         }
+        # Claude project turns: the project's name, the thread title and the
+        # message id. Never message text.
+        for optional in ("project", "title", "message"):
+            value = str(row.get(optional) or "").strip()
+            if value:
+                clean[optional] = value
         by_month.setdefault(ts.strftime("%Y-%m"), []).append(
             json.dumps(clean, ensure_ascii=False, separators=(",", ":"))
         )
@@ -230,7 +277,9 @@ def turns_from_events_text(text: str, *, session: str, repo: str = "") -> Dict[s
         user = event.get("user") if isinstance(event.get("user"), dict) else {}
         inner = user.get("internal_anthropic_catchall")
         platform = inner.get("client_platform") if isinstance(inner, dict) else None
-        if not platform:
+        if not platform or str(platform).strip().lower() in NON_HUMAN_PLATFORMS:
+            continue
+        if inner.get("isVisibleInTranscriptOnly"):
             continue
         turns.append(
             {"at": event.get("created_at"), "session": session, "platform": platform, "repo": repo}

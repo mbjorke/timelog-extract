@@ -14,6 +14,15 @@ copied by hand (prints ``has_more`` / ``first_id`` for paging backwards)::
 
     python scripts/cloud_sessions_append.py --data-dir ~/.gittan \
         --from-events page.json --session session_01... --repo owner/name
+
+Claude project threads and the project chat, from saved ``read_thread`` /
+``read_project_chat`` pages (keeps the messages a person wrote; stores the
+thread title, never message text; guesses the repo from the thread's PR links
+when ``--repo`` is not given)::
+
+    python scripts/cloud_sessions_append.py --data-dir ~/.gittan \
+        --from-project thread.json --session cmsg_... \
+        --project "Gittan Masterplan" --title "Fix Safari export button"
 """
 
 from __future__ import annotations
@@ -25,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from collectors.cloud_project_threads import turns_from_project_text  # noqa: E402
 from collectors.cloud_sessions import append_turns, turns_from_events_text  # noqa: E402
 
 
@@ -34,9 +44,21 @@ def main(argv=None) -> int:
     parser.add_argument("--data-dir", required=True, help="clone of the private gittan data repo")
     parser.add_argument("--from-events", action="append", default=[], metavar="FILE",
                         help="saved list_events page (repeatable); needs --session")
-    parser.add_argument("--session", default="", help="session id for --from-events")
+    parser.add_argument("--from-project", action="append", default=[], metavar="FILE",
+                        help="saved read_thread / read_project_chat page (repeatable); "
+                             "needs --session and --project")
+    parser.add_argument("--session", default="",
+                        help="session id for --from-events; thread or chat id for --from-project")
     parser.add_argument("--repo", default="", help="owner/name the session worked in")
+    parser.add_argument("--project", default="", help="Claude project name (--from-project)")
+    parser.add_argument("--title", default="", help="thread title (--from-project)")
+    parser.add_argument("--author-id", default="",
+                        help="keep only this member's messages (--from-project)")
     args = parser.parse_args(argv)
+    if args.from_project:
+        if not args.session or not args.project:
+            parser.error("--from-project needs --session and --project")
+        return _from_project(args)
     if args.from_events:
         if not args.session:
             parser.error("--from-events needs --session")
@@ -62,6 +84,29 @@ def main(argv=None) -> int:
             print(f"line {number}: not JSON ({exc.msg}), skipped", file=sys.stderr)
     result = append_turns(Path(args.data_dir).expanduser(), rows)
     print(json.dumps(result))
+    return 0
+
+
+def _from_project(args) -> int:
+    rows, hints, paging = [], [], {}
+    for page_file in args.from_project:
+        page = turns_from_project_text(
+            Path(page_file).read_text(encoding="utf-8"),
+            session=args.session,
+            project=args.project,
+            title=args.title,
+            repo=args.repo,
+            author_id=args.author_id,
+        )
+        rows.extend(page["turns"])
+        if page["repo_hint"]:
+            hints.append(page["repo_hint"])
+        paging = {"has_more": page["has_more"], "cursor": page["cursor"]}
+    repo = args.repo or (max(set(hints), key=hints.count) if hints else "")
+    for row in rows:
+        row["repo"] = row.get("repo") or repo
+    result = append_turns(Path(args.data_dir).expanduser(), rows)
+    print(json.dumps({**result, "repo": repo, **paging}))
     return 0
 
 

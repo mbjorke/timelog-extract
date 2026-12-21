@@ -8,7 +8,12 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from collectors.cloud_project_threads import repo_hint, turns_from_project_text
+from collectors.cloud_project_threads import (
+    platform_from_note,
+    platforms_from_events_text,
+    repo_hint,
+    turns_from_project_text,
+)
 from collectors.cloud_sessions import append_turns, collect_cloud_sessions, turns_from_events_text
 from core.domain import classify_project
 from core.events import make_event
@@ -145,6 +150,51 @@ class ScriptTests(unittest.TestCase):
             line = json.loads((Path(tmp) / "cloud-sessions" / "2026-12.jsonl").read_text())
             self.assertEqual(line["repo"], "mbjorke/timelog-extract")
             self.assertEqual(line["title"], "T")
+
+
+EVENTS_PAGE = {"ccr": {"data": [
+    {"created_at": "2026-12-21T16:13:48.5Z", "user": {"internal_anthropic_catchall": {
+        "inbound_origin": "hearth_human", "message": {"content": "<wake>private words</wake>"},
+        "wake_envelope": {"messages": [
+            {"id": "cmsg_T", "from": "human", "author_id": MARCUS, "body": "2. Ja", "sent_at": "2026-12-21T16:13:48Z"},
+        ], "notes": ["The message text above is complete.", "Sent from: iOS app",
+                     "For the person it is now Monday 2026-12-21, 6:13 PM"]}}}},
+    {"created_at": "2026-12-21T16:10:19Z", "user": {"internal_anthropic_catchall": {
+        "inbound_origin": "hearth_agent", "client_platform": "claude-in-hearth",
+        "wake_envelope": {"messages": [{"id": "cmsg_X", "from": "human"}], "notes": ["Sent from: web"]}}}},
+], "has_more": False, "first_id": "e1"}}
+
+
+class PlatformTests(unittest.TestCase):
+    def test_note_words(self):
+        self.assertEqual(platform_from_note("Sent from: iOS app"), "ios")
+        self.assertEqual(platform_from_note("Sent from: web"), "web")
+        self.assertEqual(platform_from_note("Sent from: desktop app"), "desktop_app")
+        self.assertEqual(platform_from_note("Sent from: Android app"), "android")
+        self.assertEqual(platform_from_note("no note here"), "")
+
+    def test_only_wakes_a_person_caused_count(self):
+        result = platforms_from_events_text(_wrapped(EVENTS_PAGE))
+        self.assertEqual(result["platforms"], {"cmsg_T": "ios"})
+
+    def test_script_labels_the_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page, events = Path(tmp) / "thread.json", Path(tmp) / "events.json"
+            page.write_text(_wrapped(THREAD_PAGE), encoding="utf-8")
+            events.write_text(json.dumps([{"type": "text", "text": json.dumps(EVENTS_PAGE)}]), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "cloud_sessions_append.py"),
+                 "--data-dir", tmp, "--from-project", str(page), "--session", "cmsg_T",
+                 "--project", "Gittan Masterplan", "--title", "T", "--author-id", MARCUS,
+                 "--platforms-from", str(events)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            event = _collect(Path(tmp))[0]
+            self.assertTrue(event["detail"].startswith("Claude project from iPhone · Gittan Masterplan"))
+            self.assertEqual(event["source_provenance"]["device"], "iPhone")
+            stored = (Path(tmp) / "cloud-sessions" / "2026-12.jsonl").read_text()
+            self.assertNotIn("private words", stored)
 
 
 class HarnessSeedTests(unittest.TestCase):

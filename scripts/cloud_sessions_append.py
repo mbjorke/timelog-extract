@@ -22,7 +22,8 @@ when ``--repo`` is not given)::
 
     python scripts/cloud_sessions_append.py --data-dir ~/.gittan \
         --from-project thread.json --session cmsg_... \
-        --project "Gittan Masterplan" --title "Fix Safari export button"
+        --project "Gittan Masterplan" --title "Fix Safari export button" \
+        --platforms-from events.json   # optional: device per message
 """
 
 from __future__ import annotations
@@ -34,7 +35,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from collectors.cloud_project_threads import turns_from_project_text  # noqa: E402
+from collectors.cloud_project_threads import (  # noqa: E402
+    platforms_from_events_text,
+    turns_from_project_text,
+)
 from collectors.cloud_sessions import append_turns, turns_from_events_text  # noqa: E402
 
 
@@ -52,6 +56,9 @@ def main(argv=None) -> int:
     parser.add_argument("--repo", default="", help="owner/name the session worked in")
     parser.add_argument("--project", default="", help="Claude project name (--from-project)")
     parser.add_argument("--title", default="", help="thread title (--from-project)")
+    parser.add_argument("--platforms-from", action="append", default=[], metavar="FILE",
+                        help="saved list_events page of the thread's (or chat's) session: "
+                             "fills in which device each message came from (--from-project)")
     parser.add_argument("--author-id", default="",
                         help="keep only this member's messages (--from-project)")
     args = parser.parse_args(argv)
@@ -103,8 +110,14 @@ def _from_project(args) -> int:
             hints.append(page["repo_hint"])
         paging = {"has_more": page["has_more"], "cursor": page["cursor"]}
     repo = args.repo or (max(set(hints), key=hints.count) if hints else "")
+    platforms = {}
+    for events_file in args.platforms_from:
+        platforms.update(
+            platforms_from_events_text(Path(events_file).read_text(encoding="utf-8"))["platforms"]
+        )
     for row in rows:
         row["repo"] = row.get("repo") or repo
+        row["platform"] = row.get("platform") or platforms.get(row.get("message", ""), "")
     result = append_turns(Path(args.data_dir).expanduser(), rows)
     print(json.dumps({**result, "repo": repo, **paging}))
     return 0

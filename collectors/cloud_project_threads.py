@@ -16,6 +16,13 @@ turn carries only::
      "title": "Log project thread sessions in Gittan",
      "message": "cmsg_…", "repo": "mbjorke/timelog-extract"}
 
+``platform`` is the device the message was typed on. The chat UI does not
+show it, but the project session behind a thread (or the chat) does: each wake
+it receives lists the operator's messages by id with a note such as
+``Sent from: iOS app``. :func:`platforms_from_events_text` reads that from a
+saved ``list_events`` page into ``{message id: platform}``, and the script
+applies it to the turns; a message with no such note keeps ``platform: ""``.
+
 ``at`` is the server's timestamp, never the clock of the container that runs
 the sync. ``repo`` is the one the caller names, else the repository the thread's
 own pull-request and issue links point at most often (a hint, not a rule: a
@@ -29,8 +36,66 @@ import re
 from collections import Counter
 from typing import Any, Dict, List, Optional
 
+from collectors.cloud_sessions import events_page_from_text
+
 _REPO_LINK = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pull|issues)/\d+")
 _PAGE_STARTS = ('{"thread_id"', '{"messages"')
+_SENT_FROM = re.compile(r"Sent from:\s*([^\n.]+)", re.IGNORECASE)
+
+
+def platform_from_note(note: str) -> str:
+    """``Sent from: iOS app`` -> ``ios``; the same words the report maps."""
+    match = _SENT_FROM.search(str(note or ""))
+    if not match:
+        return ""
+    words = match.group(1).strip().lower()
+    if "ios" in words or "iphone" in words or "ipad" in words:
+        return "ios"
+    if "android" in words:
+        return "android"
+    if "desktop" in words or "mac" in words or "windows" in words:
+        return "desktop_app"
+    if "web" in words or "browser" in words:
+        return "web"
+    return words.replace(" app", "").strip()
+
+
+def platforms_from_events_text(text: str) -> Dict[str, Any]:
+    """``{message id: platform}`` from one saved ``list_events`` page.
+
+    Reads only the wakes a person caused (``inbound_origin: hearth_human``):
+    each lists its messages by id and says in a note which client sent them.
+    Returns ``{"platforms": {...}, "has_more": bool, "first_id": str | None}``.
+    """
+    page = events_page_from_text(text)
+    if page is None:
+        return {"platforms": {}, "has_more": False, "first_id": None}
+    platforms: Dict[str, str] = {}
+    for event in page.get("data") or []:
+        if not isinstance(event, dict):
+            continue
+        user = event.get("user") if isinstance(event.get("user"), dict) else {}
+        inner = user.get("internal_anthropic_catchall")
+        if not isinstance(inner, dict) or inner.get("inbound_origin") != "hearth_human":
+            continue
+        envelope = inner.get("wake_envelope")
+        if not isinstance(envelope, dict):
+            continue
+        platform = ""
+        for note in envelope.get("notes") or []:
+            platform = platform_from_note(note)
+            if platform:
+                break
+        if not platform:
+            continue
+        for message in envelope.get("messages") or []:
+            if isinstance(message, dict) and message.get("from") == "human" and message.get("id"):
+                platforms[str(message["id"])] = platform
+    return {
+        "platforms": platforms,
+        "has_more": bool(page.get("has_more")),
+        "first_id": page.get("first_id"),
+    }
 
 
 def _page_from_text(text: str) -> Optional[Dict[str, Any]]:

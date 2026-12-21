@@ -225,8 +225,16 @@ running the sync, so a message sent at 18:19:55 Helsinki time is the event at
 16:19:55Z. The report shows `Claude project · <project> · <repo> · <title>`,
 classified by the repo, else by the Claude project's name, and every event
 carries its `session` anchor so `gittan intent` can rebind a thread that lands
-on the wrong customer. The project UI does not record which device a message
-came from, so these turns have no device label.
+on the wrong customer.
+
+**Device.** The chat UI does not show which device a message came from, but the
+session behind a thread (and the chat's own session) does: each wake it receives
+lists the operator's messages by id with a note like `Sent from: iOS app`. Save
+that session's `list_events` pages (`kinds: ["user"]`) and pass them with
+`--platforms-from FILE` (repeatable): the turns then carry `platform: "ios"` and
+the report says `Claude project from iPhone`. The chat's session is rebuilt now
+and then (the current one is any thread session's `parent_session_id`), so a
+chat message older than the current chat session keeps an empty platform.
 
 The same harness stamps its own seed messages with `client_platform:
 "claude-in-hearth"`; `--from-events` ignores those, so a project session read

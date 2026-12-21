@@ -239,17 +239,11 @@ def append_turns(data_dir: Path, rows: List[Dict[str, Any]]) -> Dict[str, int]:
     return {"added": added, "skipped": skipped, "rejected": rejected}
 
 
-def turns_from_events_text(text: str, *, session: str, repo: str = "") -> Dict[str, Any]:
-    """Pull typed-message turns out of one saved ``list_events`` page.
+def events_page_from_text(text: str) -> Optional[Dict[str, Any]]:
+    """The ``list_events`` page inside a saved tool result (or ``None``).
 
-    The scheduled sync saves each transcript page it reads; this keeps the
-    message text out of the sync's own context. Accepts the raw page JSON, or a
-    tool result that wraps it (a list of ``{"type": "text", "text": ...}``
-    blocks, or text around the JSON). Only events that carry a
-    ``client_platform`` count: those are messages a person typed. Tool results,
-    hooks and wakes carry none.
-
-    Returns ``{"turns": [...], "has_more": bool, "first_id": str | None}``.
+    Accepts the raw page JSON, or a tool result that wraps it (a list of
+    ``{"type": "text", "text": ...}`` blocks, or text around the JSON).
     """
     body = text
     try:
@@ -264,12 +258,30 @@ def turns_from_events_text(text: str, *, session: str, repo: str = "") -> Dict[s
     if start < 0:
         start = body.find('{"data"')
     if start < 0:
-        return {"turns": [], "has_more": False, "first_id": None}
+        return None
     try:
         page, _end = json.JSONDecoder().raw_decode(body[start:])
     except json.JSONDecodeError:
+        return None
+    page = page.get("ccr", page) if isinstance(page, dict) else None
+    return page if isinstance(page, dict) else None
+
+
+def turns_from_events_text(text: str, *, session: str, repo: str = "") -> Dict[str, Any]:
+    """Pull typed-message turns out of one saved ``list_events`` page.
+
+    The scheduled sync saves each transcript page it reads; this keeps the
+    message text out of the sync's own context. Accepts the raw page JSON, or a
+    tool result that wraps it (a list of ``{"type": "text", "text": ...}``
+    blocks, or text around the JSON). Only events that carry a
+    ``client_platform`` count: those are messages a person typed. Tool results,
+    hooks and wakes carry none.
+
+    Returns ``{"turns": [...], "has_more": bool, "first_id": str | None}``.
+    """
+    page = events_page_from_text(text)
+    if page is None:
         return {"turns": [], "has_more": False, "first_id": None}
-    page = page.get("ccr", page) if isinstance(page, dict) else {}
     turns: List[Dict[str, Any]] = []
     for event in page.get("data") or []:
         if not isinstance(event, dict):

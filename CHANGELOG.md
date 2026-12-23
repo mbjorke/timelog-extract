@@ -5,8 +5,20 @@
 - Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has
   read them (30 days by default, while Gittan reads 90) and says which setting
   keeps them longer. Gittan never changes that setting.
+- Feat: `/__gittan/nocfo-invoice` takes `projects`, so one customer's page in
+  hive previews and creates only that customer's draft. Drafts stay whole per
+  contact and period. Each draft also carries `contactName`.
+- Feat: `/__gittan/nocfo-options` lists NoCFO contacts and products (read-only)
+  so a customer can be linked by name instead of by typing ids.
 - Perf: confirming hours in the web view no longer drops the cached report, so
   the next page load shows the hours at once instead of rebuilding them.
+- Feat: several GitHub accounts, each with its own token
+  (`/__gittan/github-accounts`, `~/.gittan/github.json`). With its own token an
+  account's private repos count too; before, only public activity was read, also
+  with `GITHUB_TOKEN` set. One account that fails no longer hides the others.
+- Feat: `/__gittan/connection-check` asks NoCFO, Jira, Toggl or GitHub whether
+  the saved key works.
+- Fix: GitHub pushes no longer say "0 commits"; GitHub stopped sending the count.
 - Feat: `collector_status` in the JSON report carries `seconds` per source.
 - Feat: `/__gittan/invoice-lines` on `gittan serve` suggests one invoice text per
   project and day with your own AI (`summarize.json`). It follows the customer's

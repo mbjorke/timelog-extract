@@ -20,7 +20,7 @@ def _run_collector(spec: Any, profiles, dt_from, dt_to) -> Tuple[List[Dict[str, 
     started = perf_counter()
     try:
         events = spec.collector(profiles, dt_from, dt_to)
-        status = {"enabled": True, "reason": spec.reason or "", "events": len(events)}
+        status = {"enabled": True, "reason": getattr(events, "note", "") or spec.reason or "", "events": len(events)}
     except Exception as exc:
         events = []
         status = {"enabled": False, "reason": f"collector error: {exc}", "events": 0}

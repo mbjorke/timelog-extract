@@ -20,6 +20,7 @@ from collectors.toggl import (
     toggl_source_enabled,
     toggl_sync_enabled,
 )
+from core.github_accounts import stored_token
 from core.setup_github_env import probe_gh_cli_auth
 from outputs.terminal_theme import NA_ICON, OK_ICON, STYLE_MUTED, WARN_ICON
 
@@ -92,7 +93,10 @@ def add_github_doctor_row(
             f"[{STYLE_MUTED}]Not configured ({gh_mode}); set --github-user or GITHUB_USER[/{STYLE_MUTED}]",
         )
     else:
-        if gh_token_present:
+        own = sum(1 for user in gh_users if stored_token(user))
+        if own:
+            token_note = f"{own} of {len(gh_users)} with their own token (private repos included)"
+        elif gh_token_present:
             token_note = "token present"
         elif offline:
             token_note = "no GITHUB_TOKEN env var (gh CLI auth check skipped: --offline)"

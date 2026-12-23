@@ -24,7 +24,8 @@ from typing import Any, Callable, Optional
 STORE_NAME = "integrations.json"
 STORE_DISPLAY = "~/.gittan/integrations.json"
 
-_TOKEN_RE = re.compile(r"[\x21-\x7e]{8,512}")
+TOKEN_RE = re.compile(r"[\x21-\x7e]{8,512}")
+TOKEN_ERROR = "The API key looks wrong: paste it without spaces (8–512 characters)."
 _EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}")
 _URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:\d{1,5})?(/[\x21-\x7e]*)?")
 _WORKSPACE_RE = re.compile(r"\d{1,15}")
@@ -34,10 +35,10 @@ FIELDS: dict[str, dict[str, tuple[re.Pattern, str, bool]]] = {
     "jira": {
         "base_url": (_URL_RE, "The Jira address must start with https://, e.g. https://yourteam.atlassian.net.", False),
         "email": (_EMAIL_RE, "The Jira email looks wrong.", False),
-        "api_token": (_TOKEN_RE, "The API key looks wrong: paste it without spaces (8–512 characters).", True),
+        "api_token": (TOKEN_RE, TOKEN_ERROR, True),
     },
     "toggl": {
-        "api_token": (_TOKEN_RE, "The API key looks wrong: paste it without spaces (8–512 characters).", True),
+        "api_token": (TOKEN_RE, TOKEN_ERROR, True),
         "workspace_id": (_WORKSPACE_RE, "The Toggl workspace id is a number.", False),
     },
 }
@@ -61,26 +62,32 @@ def store_path(data_dir: Optional[Path] = None) -> Optional[Path]:
         return None
 
 
-def _load(path: Path) -> tuple[dict, Optional[str]]:
-    """(contents, warning). A file we must not trust reads as empty with a warning."""
+def read_private_json(path: Path, display: str) -> tuple[dict, Optional[str]]:
+    """(contents, warning). A key file we must not trust reads as empty with a warning."""
     try:
         st = path.lstat()
     except FileNotFoundError:
         return {}, None
     except OSError as exc:
-        return {}, f"{STORE_DISPLAY} could not be read: {exc.strerror or exc}"
+        return {}, f"{display} could not be read: {exc.strerror or exc}"
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        return {}, f"{STORE_DISPLAY} is not a regular file"
+        return {}, f"{display} is not a regular file"
     if st.st_mode & 0o077:
-        return {}, f"{STORE_DISPLAY} is readable by others; run chmod 600 on it"
+        return {}, f"{display} is readable by others; run chmod 600 on it"
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
-        return {}, f"{STORE_DISPLAY} belongs to another user"
+        return {}, f"{display} belongs to another user"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}, f"{STORE_DISPLAY} is not valid JSON"
+        return {}, f"{display} is not valid JSON"
     if not isinstance(data, dict):
-        return {}, f"{STORE_DISPLAY} is not a JSON object"
+        return {}, f"{display} is not a JSON object"
+    return data, None
+
+
+def _load(path: Path) -> tuple[dict, Optional[str]]:
+    """The stored fields per service, and why nothing was read if so."""
+    data, warning = read_private_json(path, STORE_DISPLAY)
     out: dict = {}
     for service, fields in FIELDS.items():
         raw = data.get(service)
@@ -90,7 +97,7 @@ def _load(path: Path) -> tuple[dict, Optional[str]]:
         kept = {k: v for k, v in kept.items() if fields[k][0].fullmatch(v)}
         if kept:
             out[service] = kept
-    return out, None
+    return out, warning
 
 
 def stored_value(service: str, field: str, data_dir: Optional[Path] = None) -> str:
@@ -102,11 +109,12 @@ def stored_value(service: str, field: str, data_dir: Optional[Path] = None) -> s
     return str(data.get(service, {}).get(field, ""))
 
 
-def _write(path: Path, payload: dict) -> None:
+def write_private_json(path: Path, payload: dict, display: str) -> None:
+    """Write atomically with mode 0600; refuses to follow a symbolic link."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
-        raise StoreError(f"{STORE_DISPLAY} is a symbolic link; remove it first.")
-    fd, tmp = tempfile.mkstemp(prefix=".integrations-", suffix=".json", dir=str(path.parent))
+        raise StoreError(f"{display} is a symbolic link; remove it first.")
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".json", dir=str(path.parent))
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -137,7 +145,7 @@ def save(path: Path, service: str, values: dict[str, str]) -> None:
             raise StoreError(error)
         entry[name] = value
     current[service] = entry
-    _write(path, current)
+    write_private_json(path, current, STORE_DISPLAY)
 
 
 def clear(path: Path, service: str) -> None:
@@ -148,7 +156,7 @@ def clear(path: Path, service: str) -> None:
         return
     del current[service]
     if current:
-        _write(path, current)
+        write_private_json(path, current, STORE_DISPLAY)
     else:
         path.unlink(missing_ok=True)
 

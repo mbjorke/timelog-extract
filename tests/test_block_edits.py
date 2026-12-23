@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,6 +63,7 @@ class BlockEditsTests(unittest.TestCase):
             {"ref": "2026-12-02T0900", "start": "9:00", "end": "24:00"},
             {"ref": "2026-12-02T0900", "text": "two\nlines"},
             {"ref": "2026-12-02T0900", "text": 5},
+            {"ref": "2026-12-02T0900", "text": "\ud800"},
             {"ref": REF, "text": "same ref twice"},
         ):
             with self.subTest(bad=bad):
@@ -74,16 +76,41 @@ class BlockEditsTests(unittest.TestCase):
         append_block_edits([BlockEdit(REF, text="Search page")], data_dir=self.home)
         self.assertEqual(load_block_edits(self.home)[REF].text, "Search page")
 
+    def test_a_pasted_line_separator_stays_inside_its_record(self):
+        for mark in ("\u2028", "\u2029", "\u0085"):
+            with self.subTest(mark=mark):
+                self.call(action="set", edits=[{"ref": REF, "text": f"Search{mark}page"}])
+                self.assertEqual(load_block_edits(self.home)[REF].text, f"Search{mark}page")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_the_file_is_private_also_when_it_was_not_before(self):
+        path = self.home / BLOCK_EDITS_FILE
+        path.touch(mode=0o644)
+        append_block_edits([BlockEdit(REF, text="Search page")], data_dir=self.home)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_text_two_projects_could_own_reaches_neither(self):
+        append_block_edits([BlockEdit(REF, text="Search page")], data_dir=self.home)
+        self.confirm("alpha", [REF])
+        self.confirm("beta", [REF])
+        self.assertEqual(invoice_texts(self.home), {})
+
+    def test_text_follows_the_records_the_hours_came_from(self):
+        append_block_edits([BlockEdit(REF, text="Search page")], data_dir=self.home)
+        self.confirm("alpha", [REF])
+        self.assertEqual(invoice_texts(self.home, records=[]), {})
+
     def test_invoice_row_uses_the_text_of_confirmed_blocks(self):
         append_block_edits(
-            [BlockEdit(REF, text="Search page"), BlockEdit("2026-12-01T1300", text="Filters")], data_dir=self.home
+            [BlockEdit(REF, text="Search page"), BlockEdit("2026-12-01T1300", text="Filters"),
+             BlockEdit("2026-12-01T1000", text="Menu")], data_dir=self.home
         )
         self.confirm("alpha", [REF, "2026-12-01T1300"])
-        self.confirm("beta", [REF, "2026-12-01T1500"])
+        self.confirm("beta", ["2026-12-01T1000", "2026-12-01T1500"])
         self.confirm("gamma", [REF], state="dismissed")
         day = "2026-12-01"
         texts = invoice_texts(self.home)
-        self.assertEqual(texts, {("alpha", day): "Search page, Filters", ("beta", day): "beta: Search page"})
+        self.assertEqual(texts, {("alpha", day): "Search page, Filters", ("beta", day): "beta: Menu"})
         drafts, _ = build_drafts({("alpha", day): 2.0, ("delta", day): 1.0},
                                  {"alpha": NocfoMapping(1, 2), "delta": NocfoMapping(1, 2)}, day, day, texts=texts)
         rows = drafts[0].payload({2: {}})["rows"]

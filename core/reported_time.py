@@ -329,13 +329,15 @@ def reported_hours_by_project_day(
     states: Optional[set] = None,
     *,
     data_dir: Optional[Path] = None,
+    records: Optional[List[ReportedTimeRecord]] = None,
 ) -> Dict[Tuple[str, str], float]:
     """Project+day granularity at the read layer: sum reported (confirmed/edited)
-    hours per ``(project, date)``. This is what sync/invoice consume."""
+    hours per ``(project, date)``. This is what sync/invoice consume. Pass
+    ``records`` already loaded to read other things from the same moment."""
     if states is None:
         states = REPORTED_STATES
     totals: Dict[Tuple[str, str], float] = {}
-    for rec in latest_by_id(load_records(home, data_dir=data_dir)).values():
+    for rec in latest_by_id(load_records(home, data_dir=data_dir) if records is None else records).values():
         if rec.state not in states:
             continue
         key = (rec.project, rec.date)

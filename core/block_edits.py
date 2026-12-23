@@ -22,13 +22,17 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from core.config import gittan_data_dir
+
+if TYPE_CHECKING:
+    from core.reported_time import ReportedTimeRecord
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +71,10 @@ class BlockEdit:
                 raise ValueError("text must be a single line")
             if not 1 <= len(self.text) <= MAX_TEXT or self.text != self.text.strip():
                 raise ValueError(f"text must be 1-{MAX_TEXT} characters without spaces around it")
+            try:
+                self.text.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("text must be valid UTF-8") from None
 
     @property
     def day(self) -> str:
@@ -102,9 +110,11 @@ def append_block_edits(edits: Sequence[BlockEdit], *, via: str = "hive", data_di
         )
         for e in edits
     ]
-    with path.open("ab+") as handle:
+    # Customer names and hours: readable by this account only, also when the file is older.
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), "ab+") as handle:
+        os.chmod(path, 0o600)
         # A line cut off by a crash must not swallow the next one.
-        if handle.tell() > 0:
+        if handle.seek(0, os.SEEK_END) > 0:
             handle.seek(-1, 2)
             if handle.read(1) != b"\n":
                 handle.write(b"\n")
@@ -122,7 +132,7 @@ def load_block_edits(data_dir: Optional[Path] = None) -> Dict[str, BlockEdit]:
         _LOGGER.warning("Could not read %s: %s", path, exc)
         return {}
     latest: Dict[str, BlockEdit] = {}
-    for line in raw.splitlines():
+    for line in raw.split("\n"):  # splitlines() would also break on U+2028 inside a text
         if not line.strip():
             continue
         try:
@@ -135,12 +145,19 @@ def load_block_edits(data_dir: Optional[Path] = None) -> Dict[str, BlockEdit]:
     return {ref: edit for ref, edit in latest.items() if not edit.empty}
 
 
-def invoice_texts(data_dir: Optional[Path] = None) -> Dict[Tuple[str, str], str]:
+def invoice_texts(
+    data_dir: Optional[Path] = None, *, records: Optional[Sequence["ReportedTimeRecord"]] = None
+) -> Dict[Tuple[str, str], str]:
     """Invoice text per ``(project, day)`` of confirmed time, for days where someone wrote one.
 
     One invoice row covers a project's whole day, so texts from several blocks are
     joined. When only some of them have a text the project name stays in front, so
     the row does not claim that all its hours were that one thing.
+
+    A ref names a start minute, so two projects can share one. Then nobody can tell
+    whose text it is, and it stays off both rows rather than reach the wrong customer.
+
+    Pass the ``records`` the hours came from, so text and hours describe the same moment.
     """
     from core.reported_time import REPORTED_STATES, latest_by_id, load_records
 
@@ -149,16 +166,20 @@ def invoice_texts(data_dir: Optional[Path] = None) -> Dict[Tuple[str, str], str]
         return {}
     refs: Dict[Tuple[str, str], List[str]] = {}
     uncovered: set[Tuple[str, str]] = set()
-    for rec in latest_by_id(load_records(data_dir=data_dir)).values():
+    for rec in latest_by_id(load_records(data_dir=data_dir) if records is None else list(records)).values():
         if rec.state not in REPORTED_STATES:
             continue
         key = (rec.project, rec.date)
         if not rec.origin_ref:
             uncovered.add(key)  # manual time has no block to carry a text
         refs.setdefault(key, []).extend(rec.origin_ref)
+    owners: Dict[str, set[str]] = {}
+    for (project, _day), own in refs.items():
+        for ref in own:
+            owners.setdefault(ref, set()).add(project)
     out: Dict[Tuple[str, str], str] = {}
     for key, own in refs.items():
-        written = [edits[r].text if r in edits else None for r in sorted(set(own))]
+        written = [edits[r].text if r in edits and len(owners[r]) == 1 else None for r in sorted(set(own))]
         texts = list(dict.fromkeys(t for t in written if t))
         if not texts:
             continue

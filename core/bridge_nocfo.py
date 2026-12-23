@@ -54,7 +54,7 @@ from core.nocfo_invoice import (
     skip_reason,
 )
 from core.nocfo_timesheet import attach_timesheet_to_draft, build_timesheet_spec
-from core.reported_time import reported_hours_by_project_day
+from core.reported_time import load_records, reported_hours_by_project_day
 
 _FORBIDDEN_NOCFO_KEYS = frozenset({
     "nocfoApiToken",
@@ -229,14 +229,15 @@ def run_nocfo_invoice(
         )
 
     mapping = build_mapping(config_payload.get("projects", []))
-    approved = reported_hours_by_project_day(data_dir=data_dir)
+    records = load_records(data_dir=data_dir)
+    approved = reported_hours_by_project_day(data_dir=data_dir, records=records)
     drafts, unmapped = build_drafts(
         approved,
         mapping,
         req.date_from,
         req.date_to,
         project_filter=req.project,
-        texts=invoice_texts(data_dir),
+        texts=invoice_texts(data_dir, records=records),
     )
 
     lines: List[str] = [

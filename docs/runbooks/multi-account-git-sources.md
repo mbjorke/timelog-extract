@@ -1,6 +1,6 @@
 # Multiple Git accounts and GitHub API hosts
 
-Gittan’s **GitHub source** reads the public events API (`/users/{login}/events/public`). This runbook explains how to combine **several GitHub identities** in one report and how to point the client at **GitHub Enterprise Server** instead of github.com.
+Gittan’s **GitHub source** reads each login’s events (`/users/{login}/events` with a token, `/users/{login}/events/public` without). This runbook explains how to combine **several GitHub identities** in one report and how to point the client at **GitHub Enterprise Server** instead of github.com.
 
 ## Several GitHub logins (same API host)
 
@@ -9,9 +9,11 @@ Use a **comma-separated** list:
 - **Environment:** `GITHUB_USER=workuser,personaluser` (or `GITHUB_LOGIN` with the same shape).
 - **CLI:** `--github-user workuser,personaluser`
 
-Each login is queried separately; overlapping events are **deduplicated** by GitHub’s event id. One `GITHUB_TOKEN` is usually enough for authenticated requests and rate limits (the token identifies the API client; the URL path selects whose public events are listed).
+Each login is queried separately; overlapping events are **deduplicated** by GitHub’s event id.
 
-**Limits:** GitHub only retains roughly the **300 most recent** public events per user; older ranges stay sparse.
+**Private repos** need a token per account: GitHub lists private events only to the user they belong to, so one `GITHUB_TOKEN` covers at most the login that owns it and gives public events for the others. Save each account with its own token in hive (Inställningar, GitHub), stored in `~/.gittan/github.json`. Accounts there are read together with `GITHUB_USER`; `--github-user` still limits a run to the logins you name. A fine-grained token needs the account permission *Events: read*; a customer’s organization may also have to approve the token.
+
+**Limits:** GitHub only retains roughly the **300 most recent** events per user, 30 days back; older ranges stay sparse.
 
 ## GitHub Enterprise Server (custom hostname)
 

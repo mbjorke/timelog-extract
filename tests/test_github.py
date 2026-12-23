@@ -11,6 +11,12 @@ from core.events import make_event as core_make_event
 
 
 class GithubCollectorTests(unittest.TestCase):
+    def setUp(self):
+        # Never the developer's own saved accounts.
+        patcher = patch("core.github_accounts.store_path", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_resolve_github_user_prefers_cli(self):
         class Args:
             github_user = "cliuser"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Optional
 
@@ -351,7 +352,7 @@ class RuntimeCollectors:
         return merged
 
     def collect_github(self, profiles, dt_from, dt_to):
-        """Collect public GitHub activity for configured usernames."""
+        """GitHub activity for every configured login, each with its own token when it has one."""
         from collectors.github import (
             merge_github_public_events,
             resolve_github_api_base,
@@ -361,20 +362,31 @@ class RuntimeCollectors:
         users = resolve_github_usernames(self.cli_args) if self.cli_args is not None else []
         if not users:
             return []
+        from core.github_accounts import stored_token
+
         api_base = resolve_github_api_base()
-        batches = [
-            self.github.collect_public_events(
-                profiles,
-                dt_from,
-                dt_to,
-                username=u,
-                token=self.github_token,
-                classify_project=self.classify_project,
-                make_event=self.make_event,
-                api_base=api_base,
-            )
-            for u in users
-        ]
+        batches = []
+        failures = []
+        for u in users:
+            try:
+                batches.append(
+                    self.github.collect_public_events(
+                        profiles,
+                        dt_from,
+                        dt_to,
+                        username=u,
+                        token=stored_token(u) or self.github_token,
+                        classify_project=self.classify_project,
+                        make_event=self.make_event,
+                        api_base=api_base,
+                    )
+                )
+            except RuntimeError as exc:
+                failures.append(f"{u}: {exc}")
+        if failures and not batches:
+            raise RuntimeError("; ".join(failures))
+        for failure in failures:  # one expired token must not hide the other account
+            logging.warning("GitHub account skipped, %s", failure)
         return merge_github_public_events(batches)
 
     def collect_toggl(self, profiles, dt_from, dt_to):

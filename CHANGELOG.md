@@ -4,6 +4,13 @@
 
 - Perf: confirming hours in the web view no longer drops the cached report, so
   the next page load shows the hours at once instead of rebuilding them.
+- Feat: several GitHub accounts, each with its own token
+  (`/__gittan/github-accounts`, `~/.gittan/github.json`). With its own token an
+  account's private repos count too; before, only public activity was read, also
+  with `GITHUB_TOKEN` set. One account that fails no longer hides the others.
+- Feat: `/__gittan/connection-check` asks NoCFO, Jira, Toggl or GitHub whether
+  the saved key works.
+- Fix: GitHub pushes no longer say "0 commits"; GitHub stopped sending the count.
 - Feat: `collector_status` in the JSON report carries `seconds` per source.
 - Feat: `/__gittan/invoice-lines` on `gittan serve` suggests one invoice text per
   project and day with your own AI (`summarize.json`). It follows the customer's

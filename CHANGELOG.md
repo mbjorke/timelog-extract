@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `/__gittan/invoice-lines` on `gittan serve` suggests one invoice text per
+  project and day with your own AI (`summarize.json`). It follows the customer's
+  optional `invoice/customers/<slug>.style.md` and the texts you accepted before
+  for that customer. The AI never sees hours or prices, and nothing is saved
+  until you accept a text.
 - Feat: `/__gittan/block-edits` on `gittan serve` saves a corrected start and end
   time and an invoice text for one block of time (`~/.gittan/block-edits.jsonl`,
   append-only). The text is used on `gittan nocfo-invoice` draft rows instead of

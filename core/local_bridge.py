@@ -484,6 +484,15 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         from core.bridge_block_edits import handle_block_edits
 
         return handle_block_edits(body, data_dir=config.data_dir, lock=config.lock)
+    if route == "invoice-lines":
+        from core.bridge_invoice_lines import handle_invoice_lines
+
+        return handle_invoice_lines(
+            body,
+            billing=lambda: build_billing(config.projects_config, config.data_dir),
+            data_dir=config.data_dir,
+            lock=config.lock,
+        )
     if route == "nocfo-invoice":
         try:
             req = parse_nocfo_request(body)

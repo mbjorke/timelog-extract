@@ -36,7 +36,7 @@ def _parse_edits(value: object) -> List[BlockEdit]:
     return out
 
 
-def _snapshot(data_dir: Optional[Path], start: Optional[str], end: Optional[str]) -> Dict[str, Any]:
+def edits_snapshot(data_dir: Optional[Path], start: Optional[str] = None, end: Optional[str] = None) -> Dict[str, Any]:
     edits = [
         {"ref": e.ref, "start": e.start, "end": e.end, "text": e.text}
         for _ref, e in sorted(load_block_edits(data_dir).items())
@@ -51,12 +51,12 @@ def handle_block_edits(body: dict, *, data_dir: Optional[Path], lock: threading.
         if action == "show":
             start = parse_day(body["from"], "from") if body.get("from") is not None else None
             end = parse_day(body["to"], "to") if body.get("to") is not None else None
-            return 200, {"ok": True, "data": _snapshot(data_dir, start, end), "output": ""}
+            return 200, {"ok": True, "data": edits_snapshot(data_dir, start, end), "output": ""}
         if action == "set":
             edits = _parse_edits(body.get("edits"))
             with lock:
                 append_block_edits(edits, data_dir=data_dir)
-            return 200, {"ok": True, "data": _snapshot(data_dir, None, None), "output": ""}
+            return 200, {"ok": True, "data": edits_snapshot(data_dir), "output": ""}
     except BadRequest as exc:
         return 400, {"error": str(exc)}
     except OSError as exc:

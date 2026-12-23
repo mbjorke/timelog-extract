@@ -132,6 +132,9 @@ def run_statuslines(env: dict[str, str], root: Path) -> dict[str, str]:
 def render(payload: dict, statuslines: dict[str, str], root: Path) -> str:
     for key in VOLATILE_KEYS:
         payload.pop(key, None)
+    # How long each source took to read differs on every run.
+    for status in payload.get("collector_status", {}).values():
+        status.pop("seconds", None)
     # Mask the temp root first, then the clock: commit times are wall time, so
     # every timestamp the hook wrote is "now". The plugin reads hours, not times.
     text = json.dumps(payload, indent=2, sort_keys=True).replace(str(root), MOCK_ROOT)

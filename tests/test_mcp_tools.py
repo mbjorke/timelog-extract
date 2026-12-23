@@ -162,6 +162,28 @@ class McpToolsTests(unittest.TestCase):
         self.confirm((row["tool_handle"], "approve", None))
         self.assertEqual(self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["total_hours"], 3.5)
 
+    def test_leaving_out_a_partly_approved_day_covers_the_whole_day(self):
+        append_record(ReportedTimeRecord(MON, "alpha-web", 2.0, "session", "confirmed", [f"{MON}T0900"]), data_dir=self.home)
+        self.confirm((f"alpha-web@{MON}=3.50", "leave_out", None))
+        out = self.call("gittan_reported_proposals", period=WEEK, name="alpha-web", include_decided=True)
+        self.assertEqual((out["waiting"], out["decided"][0]["state"]), ([], "left_out"))
+        self.assertEqual(self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["rows"], [])
+
+    def test_work_that_came_in_after_the_list_was_shown_stops_the_approval(self):
+        handle = self.call("gittan_reported_proposals", period=MON, name="alpha-web")["waiting"][0]["tool_handle"]
+        self.days[MON][1]["hours_estimated"] = 2.5
+        out = self.call("gittan_reported_confirm", fails=True, answer_quote="yes", targets=[{"tool_handle": handle, "action": "approve"}])
+        self.assertIn("4.5 h now, not 3.5 h", out["problems"][0]["reason"])
+
+    def test_today_can_be_approved_while_it_goes_on_and_the_rest_is_asked_about_later(self):
+        now = date.today().isoformat()
+        self.days = {now: [_session(now, "00:00", 1.0, {"beta-one": 1.0})]}
+        handle = self.call("gittan_reported_proposals", period="today")["waiting"][0]["tool_handle"]
+        self.days[now][0]["hours_estimated"] = 1.5
+        self.assertEqual(self.confirm((handle, "approve", None))["approved_hours"], 1.0)
+        [row] = self.call("gittan_reported_proposals", period="today")["waiting"]
+        self.assertEqual((row["state"], row["approved_hours"], row["observed_hours"]), ("partly_approved", 1.0, 1.5))
+
     def test_one_bad_target_rejects_the_whole_call(self):
         out = self.call(
             "gittan_reported_confirm", fails=True, answer_quote="yes",

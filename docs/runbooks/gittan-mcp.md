@@ -69,6 +69,7 @@ record; nothing is overwritten.
   under System Settings > Privacy & Security > Full Disk Access, or approve those
   days in the web view.
 - **The first question is slow:** Gittan reads all sources for the period, which can
-  take a minute. Follow-up questions about the same period are quick.
+  take a minute. Follow-up questions about the same period are quick. Saving an
+  answer reads those days again, so that hours that changed meanwhile are not approved.
 - **"This app does not tell Gittan which chat it is in":** only Claude Code does.
   Elsewhere, ask for chats without a project and point at the one you mean.

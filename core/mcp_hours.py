@@ -22,6 +22,8 @@ from core.sources import AI_SOURCES
 UNCATEGORIZED = "Uncategorized"
 MAX_DAYS = 92
 MAX_TITLES = 8
+# A day that grew by more than this since the person answered is asked about again.
+GROWTH_HOURS = 0.1
 _DAY = r"\d{4}-\d{2}-\d{2}"
 PERIOD_HELP = (
     "today, yesterday, this week, last week, this month, last month, "
@@ -190,6 +192,10 @@ class ProjectDay:
         return f"{self.project}@{self.day}={self.hours:.2f}"
 
 
+def _grew(row: ProjectDay, seen: float) -> bool:
+    return row.hours - seen > GROWTH_HOURS
+
+
 def project_days(blocks: Sequence[Block], latest: Iterable[ReportedTimeRecord]) -> List[ProjectDay]:
     """One row per project and day, with how far its approval has come."""
     grouped: Dict[Tuple[str, str], List[Block]] = {}
@@ -217,15 +223,26 @@ def project_days(blocks: Sequence[Block], latest: Iterable[ReportedTimeRecord]) 
             covered: Set[str] = {ref for r in active for ref in r.origin_ref}
             # No shared ref: the evidence was regrouped since. The approval still stands for the day.
             regrouped = not covered & set(row.refs)
-            row.state = "approved" if regrouped or set(row.refs) <= covered else "partly_approved"
-        elif any(r.state == "dismissed" and set(row.refs) <= set(r.origin_ref) for r in theirs):
+            # What was observed when they answered: a block can go on after that, under the same ref.
+            seen = sum(float(r.hours if r.edited_from_hours is None else r.edited_from_hours) for r in active)
+            complete = (regrouped or set(row.refs) <= covered) and not _grew(row, seen)
+            row.state = "approved" if complete else "partly_approved"
+        elif any(
+            r.state == "dismissed" and set(row.refs) <= set(r.origin_ref) and not _grew(row, float(r.hours))
+            for r in theirs
+        ):
             row.state = "left_out"
         out.append(row)
     return out
 
 
-def load_report(runner: Any, projects_config: Path, data_dir: Path, start: str, end: str) -> Dict[str, Any]:
-    """The report the web view would get for these days, reused for a while within one chat."""
+def load_report(
+    runner: Any, projects_config: Path, data_dir: Path, start: str, end: str, *, fresh: bool = False
+) -> Dict[str, Any]:
+    """The report the web view would get for these days.
+
+    Questions reuse it for a while within one chat; ``fresh`` reads the sources again.
+    """
     from core import bridge_report_cache as cache
     from core.bridge_sync import resolve_calendar_names
     from core.local_bridge import report_args
@@ -233,7 +250,8 @@ def load_report(runner: Any, projects_config: Path, data_dir: Path, start: str, 
     args = report_args({"from": start, "to": end}, calendar_names=resolve_calendar_names(projects_config, data_dir))
     args = [args[0], "--projects-config", str(projects_config), *args[1:]]
     # No data_dir: a chat's odd periods must not push the web view's own report off the disk.
-    answer = cache.cached_report(runner, None, args, default_range=False)
+    fetch = cache.fresh_report if fresh else cache.cached_report
+    answer = fetch(runner, None, args, default_range=False)
     try:
         report = json.loads(answer.output) if answer.ok else None
     except ValueError:

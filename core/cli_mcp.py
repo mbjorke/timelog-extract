@@ -43,7 +43,11 @@ def mcp_setup(
     """Connect Gittan to Claude Desktop, Claude Code or Cursor, so you can ask about your hours there."""
     from core import mcp_setup as setup
 
-    entry = setup.server_entry(sys.argv[0])
+    try:
+        entry = setup.server_entry(sys.argv[0])
+    except setup.McpSetupError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
     apps = setup.json_apps(Path.home())
     snippet = json.dumps({"mcpServers": {setup.SERVER_NAME: entry}}, indent=2, ensure_ascii=False)
     if app_name is None:

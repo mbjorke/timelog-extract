@@ -49,6 +49,15 @@ def json_apps(home: Path, *, platform: str = sys.platform, env: Mapping[str, str
     return {app.key: app for app in apps}
 
 
+def _importable_anywhere() -> bool:
+    """Whether this Python finds Gittan from another folder too, as an app would start it."""
+    root = Path(sys.executable).anchor or os.sep
+    done = subprocess.run(
+        [sys.executable, "-c", "import timelog_extract"], cwd=root, capture_output=True, timeout=60, check=False
+    )
+    return done.returncode == 0
+
+
 def server_entry(argv0: str, *, env: Mapping[str, str] = os.environ) -> Dict[str, Any]:
     """How an app starts this Gittan, whatever its PATH or working directory."""
     found = shutil.which(argv0) if Path(argv0).stem.lower() in ("gittan", "timelog-extract") else None
@@ -57,8 +66,18 @@ def server_entry(argv0: str, *, env: Mapping[str, str] = os.environ) -> Dict[str
         # Not resolved: a Homebrew link outlives the versioned folder it points to.
         entry: Dict[str, Any] = {"command": os.path.abspath(found), "args": ["mcp"]}
     else:
+        if not _importable_anywhere():
+            raise McpSetupError(
+                "Gittan is not installed, so an app could not start it. Install it first "
+                "(from a source checkout: `python -m pip install -e .`)."
+            )
         entry = {"command": sys.executable, "args": ["-m", "timelog_extract", "mcp"]}
-    keep = {name: env[name] for name in (ENV_GITTAN_HOME, ENV_PROJECTS_CONFIG) if env.get(name)}
+    # A relative path means this folder here, but some other folder once the app starts Gittan.
+    keep = {
+        name: os.path.abspath(os.path.expanduser(env[name].strip()))
+        for name in (ENV_GITTAN_HOME, ENV_PROJECTS_CONFIG)
+        if env.get(name, "").strip()
+    }
     if keep:
         entry["env"] = keep
     return entry

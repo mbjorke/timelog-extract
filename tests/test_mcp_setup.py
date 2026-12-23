@@ -77,8 +77,16 @@ class McpSetupTests(unittest.TestCase):
     def test_the_app_gets_an_absolute_command_and_the_data_folder_in_use(self):
         with patch("core.mcp_setup.shutil.which", return_value="/opt/bin/gittan"):
             entry = server_entry("gittan", env={"GITTAN_HOME": "/data"})
+            relative = server_entry("gittan", env={"GITTAN_PROJECTS_CONFIG": "./sandbox/projects.json"})
         self.assertEqual(entry, {**ENTRY, "env": {"GITTAN_HOME": "/data"}})
-        with patch("core.mcp_setup.shutil.which", return_value=None):
+        self.assertEqual(relative["env"], {"GITTAN_PROJECTS_CONFIG": str(Path.cwd() / "sandbox" / "projects.json")})
+        with patch("core.mcp_setup.shutil.which", return_value=None), patch(
+            "core.mcp_setup._importable_anywhere", return_value=False
+        ), self.assertRaisesRegex(McpSetupError, "not installed"):
+            server_entry("timelog_extract.py", env={})
+        with patch("core.mcp_setup.shutil.which", return_value=None), patch(
+            "core.mcp_setup._importable_anywhere", return_value=True
+        ):
             fallback = server_entry("timelog_extract.py", env={})
         self.assertTrue(Path(fallback["command"]).is_absolute())
         self.assertEqual(fallback["args"], ["-m", "timelog_extract", "mcp"])
@@ -89,7 +97,9 @@ class McpSetupTests(unittest.TestCase):
 
     def test_the_command(self):
         run = CliRunner().invoke
-        with patch("pathlib.Path.home", return_value=self.home):
+        with patch("pathlib.Path.home", return_value=self.home), patch(
+            "core.mcp_setup.shutil.which", return_value="/opt/bin/gittan"
+        ):
             self.assertIn("gittan mcp-setup claude-desktop", run(app, ["mcp-setup"]).output)
             self.assertEqual(run(app, ["mcp-setup", "cursor", "--dry-run"]).exit_code, 0)
             self.assertFalse(self.cursor.config.exists())

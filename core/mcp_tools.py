@@ -118,10 +118,10 @@ class GittanTools:
         billing = build_billing(self.config.projects_config, self.config.data_dir)
         return Directory.from_billing(billing, dict.fromkeys(n for n in names if n and n != UNCATEGORIZED))
 
-    def _rows(self, args: Dict[str, Any]) -> Tuple[str, str, List[ProjectDay], Directory]:
+    def _rows(self, args: Dict[str, Any], *, fresh: bool = False) -> Tuple[str, str, List[ProjectDay], Directory]:
         start, end = parse_period(args["period"])
         blocks = blocks_from_report(
-            load_report(self.config.runner, self.config.projects_config, self.config.data_dir, start, end)
+            load_report(self.config.runner, self.config.projects_config, self.config.data_dir, start, end, fresh=fresh)
         )
         latest = latest_by_id(load_records(data_dir=self.config.data_dir)).values()
         rows = project_days(blocks, latest)
@@ -311,8 +311,8 @@ class GittanTools:
             raise ToolError("each project and day may appear once. Nothing was saved.")
 
         days = sorted(day for _, day, *_ in wanted)
-        # One report for the whole span the days came from; same cache as the list they were read in.
-        _s, _e, rows, _d = self._rows({"period": args.get("period") or f"{days[0]}..{days[-1]}"})
+        # Read again, not from the list that was shown: work may have come in while the person thought.
+        _s, _e, rows, _d = self._rows({"period": f"{days[0]}..{days[-1]}"}, fresh=True)
         by_key = {(row.project, row.day): row for row in rows if row.project != UNCATEGORIZED}
         latest = latest_by_id(load_records(data_dir=self.config.data_dir))
         planned: List[ReportedTimeRecord] = []
@@ -323,22 +323,25 @@ class GittanTools:
             if row is None:
                 problems.append({"target": handle, "reason": f"Gittan has no observed time for {project} on {day}"})
                 continue
-            if round(row.hours * 100) != round(shown * 100):
+            # Today keeps growing, by this very chat if nothing else. What was shown is saved,
+            # and the rest of the day is asked about later (project_days).
+            still_going = day == today().isoformat() and row.hours > shown
+            if round(row.hours * 100) != round(shown * 100) and not still_going:
                 problems.append(
                     {"target": handle, "reason": f"{project} on {day} is {row.hours} h now, not {shown} h. Show the person the new hours."}
                 )
                 continue
-            final = hours if hours is not None else row.hours
-            item = ReportedApprovalItem(project, day, approve, final if approve else None, row.hours, row.refs)
+            final = hours if hours is not None else shown
+            item = ReportedApprovalItem(project, day, approve, final if approve else None, shown, row.refs)
             try:
                 records, _counts = plan_reported([item], latest)
             except BadRequest as exc:
                 problems.append({"target": handle, "reason": str(exc)})
                 continue
-            if not approve and not records and row.state != "left_out":
-                # Never approved, so there is nothing to take back: remember the "no" itself.
-                records = [ReportedTimeRecord(day, project, row.hours, "session", "dismissed", list(row.refs))]
             planned.extend(records)
+            if not approve and row.state != "left_out":
+                # Taking back an approval covers only its own blocks: remember the "no" to the whole day.
+                planned.append(ReportedTimeRecord(day, project, shown, "session", "dismissed", list(row.refs)))
             saved.append({"day": day, "project": project, "hours": final if approve else 0.0, "state": "approved" if approve else "left_out"})
         if problems:
             raise ToolError("Nothing was saved.", problems=problems)
@@ -459,7 +462,6 @@ class GittanTools:
                         },
                     },
                     "answer_quote": _QUOTE,
-                    "period": {"type": "string", "description": "The period the list was asked for; makes the answer faster."},
                 },
                 ("targets", "answer_quote"), writes=True,
             ),

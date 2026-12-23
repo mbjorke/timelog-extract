@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has
+  read them (30 days by default, while Gittan reads 90) and says which setting
+  keeps them longer. Gittan never changes that setting.
 - Perf: confirming hours in the web view no longer drops the cached report, so
   the next page load shows the hours at once instead of rebuilding them.
 - Feat: `collector_status` in the JSON report carries `seconds` per source.

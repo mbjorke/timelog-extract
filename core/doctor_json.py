@@ -39,6 +39,10 @@ FIXES: dict[str, str] = {
     "capture_errors": "Run `gittan doctor` in a terminal to see the capture error, then reinstall Gittan's hooks with `gittan setup`.",
     "cli_shadow": "Another, older Gittan install runs instead of this one. Reinstall with `curl -fsSL https://gittan.sh/install | bash`, then open a new terminal.",
     "git_repo_missing": "A project's git_repo path no longer exists. Update git_repo in timelog_projects.json to the repository's current path.",
+    "claude_retention": (
+        "Claude Code deletes old chats, and their hours go with them. To keep a year, add "
+        '"cleanupPeriodDays": 365 to ~/.claude/settings.json. Gittan never changes that file.'
+    ),
 }
 
 _PERMISSION_MARKERS = ("full disk access", "no read permission", "operation not permitted", "permission denied")
@@ -83,6 +87,8 @@ def fix_for(name: str, status: str, detail: str) -> Optional[dict[str, str]]:
         key = "cli_shadow" if ("shadows" in low or "also on path" in low or "additional installs" in low) else "cli_path"
     elif name == "Evidence store" and "shadow log: off" in low:
         key = "shadow_log"
+    elif name == "Claude Code history":
+        key = "claude_retention"
     elif name == "Capture errors":
         key = "capture_errors"
     elif name == "Git commits" and "not found" in low:

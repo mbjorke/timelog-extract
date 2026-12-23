@@ -1,0 +1,55 @@
+"""Doctor row for Claude Code's own clean-up of old chats.
+
+Claude Code deletes transcripts under ``~/.claude/projects`` once they are older
+than ``cleanupPeriodDays`` (default 30, minimum 1; documented at
+https://code.claude.com/docs/en/claude-directory#cleaned-up-automatically).
+Gittan reads 90 days back, so on a default install two of those three months can
+be gone. This row says so. It only reads the setting; changing it is the
+person's own choice, since keeping chats longer also keeps their content longer.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+CLAUDE_DEFAULT_CLEANUP_DAYS = 30
+# How far back `gittan serve` reads on its first run.
+GITTAN_READS_BACK_DAYS = 90
+
+ROW_NAME = "Claude Code history"
+
+
+def claude_cleanup_days(home: Path) -> int:
+    """Days Claude Code keeps chats, from the user's own settings file, else its default."""
+    try:
+        settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return CLAUDE_DEFAULT_CLEANUP_DAYS
+    value = settings.get("cleanupPeriodDays") if isinstance(settings, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1:
+        return CLAUDE_DEFAULT_CLEANUP_DAYS
+    return int(value)
+
+
+def add_claude_retention_row(
+    table: Any,
+    home: Path,
+    *,
+    ok_icon: str,
+    warn_icon: str,
+    style_muted: str,
+) -> None:
+    """Warn when Claude Code deletes chats sooner than Gittan reads back."""
+    days = claude_cleanup_days(home)
+    if days >= GITTAN_READS_BACK_DAYS:
+        table.add_row(ROW_NAME, ok_icon, f"[{style_muted}]Claude Code keeps chats for {days} days[/{style_muted}]")
+        return
+    table.add_row(
+        ROW_NAME,
+        warn_icon,
+        f"[{style_muted}]Claude Code deletes chats after {days} days, and their hours go with them. "
+        'To keep a year, set "cleanupPeriodDays": 365 in ~/.claude/settings.json. '
+        f"Gittan never changes that file.[/{style_muted}]",
+    )

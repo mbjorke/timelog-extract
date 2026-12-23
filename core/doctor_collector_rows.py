@@ -16,6 +16,7 @@ from collectors.lovable_desktop import (
 )
 from collectors.zed import _find_zed_db
 from core.cache_evidence_health import codec_missing_reason
+from core.doctor_claude_retention_row import add_claude_retention_row
 from core.doctor_copilot_cli_row import add_copilot_cli_doctor_row
 from core.doctor_table_checks import (
     DoctorCheckStyle,
@@ -281,6 +282,7 @@ def add_collector_doctor_rows(
     claude_projects = home / ".claude" / "projects"
     if claude_projects.exists() and os.access(claude_projects, os.R_OK):
         _row(ctx, "Claude Code CLI", ctx.ok_icon, "Readable")
+        add_claude_retention_row(table, home, ok_icon=ok_icon, warn_icon=warn_icon, style_muted=style_muted)
     else:
         _row(ctx, "Claude Code CLI", ctx.na_icon, "Not installed")
 

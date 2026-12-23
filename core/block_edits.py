@@ -174,8 +174,8 @@ def with_customers(
 ) -> List[BlockEdit]:
     """``edits`` with the customer each text is written for, from the confirmed time it covers.
 
-    A text that is saved again unchanged keeps the customer it had, also when its
-    project has moved since. Unknown, or shared by two projects: no customer.
+    A text that is saved again unchanged keeps the customer it had, also when that
+    is unknown: its project may have moved since. Shared by two projects: no customer.
     """
     from core.reported_time import load_records
 
@@ -187,7 +187,7 @@ def with_customers(
     for edit in edits:
         before = now.get(edit.ref)
         customer = None
-        if edit.text and before is not None and before.text == edit.text and before.customer:
+        if edit.text and before is not None and before.text == edit.text:
             customer = before.customer
         elif edit.text and len(projects.get(edit.ref, ())) == 1:
             customer = project_to_customer.get(next(iter(projects[edit.ref])))

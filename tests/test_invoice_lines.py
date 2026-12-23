@@ -134,6 +134,11 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
         append_block_edits([BlockEdit(ref, text="Gammal rad")], data_dir=self.home)
         self.use_ai("1: x")
         self.assertEqual(self.call(action="suggest", rows=ROWS)[1]["data"]["learnedFrom"]["earlierLines"], 0)
+        # Nor after a move, when it is saved again unchanged.
+        self.move("kettu-api", "saimaa.fi")
+        self.call(action="save", lines=[{"refs": [ref], "text": "Gammal rad"}])
+        row = dict(ROWS[1], project="saimaa-site")
+        self.assertEqual(self.call(action="suggest", rows=[row])[1]["data"]["learnedFrom"]["earlierLines"], 0)
         self.assertEqual(invoice_texts(self.home), {("kettu-api", "2026-11-03"): "Gammal rad"})
 
     def test_one_customer_with_two_keys_is_one_customer(self):

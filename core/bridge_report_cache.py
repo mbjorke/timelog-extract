@@ -11,7 +11,8 @@ view should not wait for that on every load, nor after every restart of
 - The last report is also written to ``<gittan data dir>/cache/serve/`` (mode
   600, never leaves the machine), so the first load after a restart, or on a
   new day, shows the last known hours at once instead of a minute's wait.
-- Saving projects or reported hours clears both, so an edit never shows stale.
+- Saving projects, bindings or calendars clears both, so an edit never shows
+  stale. Confirming hours does not: the report holds observed hours only.
 """
 
 from __future__ import annotations

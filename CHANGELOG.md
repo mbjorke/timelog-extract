@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Perf: confirming hours in the web view no longer drops the cached report, so
+  the next page load shows the hours at once instead of rebuilding them.
+- Feat: `collector_status` in the JSON report carries `seconds` per source.
 - Feat: `/__gittan/invoice-lines` on `gittan serve` suggests one invoice text per
   project and day with your own AI (`summarize.json`). It follows the customer's
   optional `invoice/customers/<slug>.style.md` and the texts you accepted before

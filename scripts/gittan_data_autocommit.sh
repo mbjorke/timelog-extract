@@ -93,13 +93,19 @@ put_keys_back() {
   local name part failed=0
   for name in "${KEY_FILES[@]}"; do
     [ -f "$keys_aside/$name" ] || continue
-    if [ -e "$name" ]; then
+    if [ -d "$name" ]; then
+      failed=1
+      continue
+    elif [ -e "$name" ]; then
       cmp -s "$keys_aside/$name" "$name" && continue
       git_wrote "$name" || continue
     fi
-    part=".${name%.*}.restore"
-    if ! { cp -p "$keys_aside/$name" "$part" && mv -f "$part" "$name"; }; then
-      rm -f "$part"
+    # A fresh file from mktemp, never a fixed name: the pull could have brought
+    # a link with that name, and the key would be written where it points.
+    part=""
+    if ! { part="$(mktemp ".${name%.*}.restore.XXXXXX")" &&
+      cp -p "$keys_aside/$name" "$part" && mv -f "$part" "$name"; }; then
+      [ -z "$part" ] || rm -f "$part"
       failed=1
     fi
   done

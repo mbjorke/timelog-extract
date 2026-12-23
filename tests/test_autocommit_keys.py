@@ -99,9 +99,14 @@ class AutocommitKeysTests(unittest.TestCase):
         self.pull_that_replays_the_removal(hook="printf new-key > nocfo.json")
         self.assertEqual((self.data / "nocfo.json").read_text(encoding="utf-8"), "new-key")
 
+    def test_a_link_from_the_pull_does_not_get_the_key(self):
+        self.pull_that_replays_the_removal(hook="ln -s note.md .nocfo.restore; ln -s note.md nocfo.json")
+        self.assertNotIn("not-a-real-key", (self.data / "note.md").read_text(encoding="utf-8"))
+        self.assertNotIn("not-a-real-key", _git(self.remote, "show", "main:note.md").stdout)
+
     def test_a_key_that_cannot_be_put_back_keeps_its_copy(self):
-        # A folder in the way of the temporary file makes the copy back fail.
-        result = self.pull_that_replays_the_removal(hook="mkdir -p .nocfo.restore/nocfo.json")
+        # A folder in the way makes the copy back fail.
+        result = self.pull_that_replays_the_removal(hook="mkdir nocfo.json")
         self.assertIn("could not put a key back", result.stderr)
         kept = Path(result.stderr.split("the copy is kept in ")[1].splitlines()[0])
         self.addCleanup(shutil.rmtree, kept, True)

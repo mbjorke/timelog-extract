@@ -24,9 +24,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.reported_time import (
     REPORTED_STATES,
     ReportedTimeRecord,
-    append_records,
     latest_by_id,
     load_records,
+    update_records,
 )
 
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -439,10 +439,19 @@ def plan_reported(
 def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str, Any], bool]:
     items = parse_reported_items(body.get("items"))
     dry_run = parse_bool(body, "dryRun", False)
-    planned, counts = plan_reported(items, latest_by_id(load_records(data_dir=data_dir)))
+    planned: List[ReportedTimeRecord] = []
+    counts: Dict[str, int] = {}
+
+    def plan(latest: Dict[str, ReportedTimeRecord]) -> List[ReportedTimeRecord]:
+        nonlocal planned, counts
+        planned, counts = plan_reported(items, latest)
+        return planned
+
+    if dry_run:
+        plan(latest_by_id(load_records(data_dir=data_dir)))
+    else:
+        update_records(plan, data_dir=data_dir)
     written = len(planned)
-    if not dry_run and planned:
-        append_records(planned, data_dir=data_dir)
 
     days = sorted(item.day for item in items)
     snapshot = _read_reported_snapshot(data_dir, days[0], days[-1])

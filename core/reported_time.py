@@ -31,7 +31,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 try:
     import fcntl
@@ -221,6 +221,39 @@ def append_record(
     return path
 
 
+def _append_locked(base: Path, records: Sequence[ReportedTimeRecord]) -> List[Path]:
+    """Write a batch; the caller holds ``_reported_lock(base)``."""
+    by_month: Dict[str, List[ReportedTimeRecord]] = {}
+    for rec in records:
+        month = (rec.date or "")[:7] or "unknown"
+        by_month.setdefault(month, []).append(rec)
+
+    written: List[Path] = []
+    for month, batch in by_month.items():
+        path = _month_path(base, month)
+        existing = path.read_bytes() if path.is_file() else b""
+        if existing and not existing.endswith(b"\n"):
+            existing += b"\n"
+        addition = "".join(rec.to_json() + "\n" for rec in batch).encode("utf-8")
+        fd, tmp_name = tempfile.mkstemp(dir=base, prefix=f".{month}.", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(existing)
+                fh.write(addition)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, path)
+        except BaseException:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        written.append(path)
+    return written
+
+
 def append_records(
     records: Sequence[ReportedTimeRecord],
     home: Optional[Path] = None,
@@ -236,36 +269,26 @@ def append_records(
     if not records:
         return []
     base = _resolve_reported_dir(home, data_dir)
-    by_month: Dict[str, List[ReportedTimeRecord]] = {}
-    for rec in records:
-        month = (rec.date or "")[:7] or "unknown"
-        by_month.setdefault(month, []).append(rec)
-
-    written: List[Path] = []
     with _reported_lock(base):
-        for month, batch in by_month.items():
-            path = _month_path(base, month)
-            existing = path.read_bytes() if path.is_file() else b""
-            if existing and not existing.endswith(b"\n"):
-                existing += b"\n"
-            addition = "".join(rec.to_json() + "\n" for rec in batch).encode("utf-8")
-            fd, tmp_name = tempfile.mkstemp(dir=base, prefix=f".{month}.", suffix=".tmp")
-            tmp_path = Path(tmp_name)
-            try:
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(existing)
-                    fh.write(addition)
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                os.replace(tmp_path, path)
-            except BaseException:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                raise
-            written.append(path)
-    return written
+        return _append_locked(base, records)
+
+
+def update_records(
+    plan: Callable[[Dict[str, ReportedTimeRecord]], Sequence[ReportedTimeRecord]],
+    home: Optional[Path] = None,
+    *,
+    data_dir: Optional[Path] = None,
+) -> List[Path]:
+    """Write what ``plan`` makes of the current records (latest per id), as one step.
+
+    The lock is held from reading to writing, so two processes that answer about the
+    same day cannot both build on the state before the other. ``plan`` must be quick
+    and must not write to the store itself; if it raises, nothing is written.
+    """
+    base = _resolve_reported_dir(home, data_dir)
+    with _reported_lock(base):
+        planned = plan(latest_by_id(load_records(home, data_dir=data_dir)))
+        return _append_locked(base, planned)
 
 
 def load_records(

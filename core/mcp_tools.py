@@ -28,6 +28,7 @@ from core.bridge_reported import BadRequest, ReportedApprovalItem, plan_reported
 from core.mcp_hours import (
     PERIOD_HELP,
     UNCATEGORIZED,
+    Block,
     Directory,
     ProjectDay,
     blocks_from_report,
@@ -40,10 +41,10 @@ from core.mcp_protocol import McpServer, Tool, ToolError
 from core.reported_time import (
     REPORTED_STATES,
     ReportedTimeRecord,
-    append_records,
     latest_by_id,
     load_records,
     reported_hours_by_project_day,
+    update_records,
 )
 
 VIA = "mcp"
@@ -51,6 +52,10 @@ MAX_TARGETS = 100
 MAX_SESSIONS = 40
 MAX_QUOTE = 1000
 THIS_CHAT = "this_chat"
+_LISTED_CHATS = (
+    "Only coding chats can be listed and given a project: Claude Code, the Code tab in Claude Desktop, and Cursor. "
+    "Other chats get their project from its match terms."
+)
 
 INSTRUCTIONS = """\
 Gittan knows the hours this person worked, from traces on their own computer. Use it when they ask \
@@ -118,11 +123,14 @@ class GittanTools:
         billing = build_billing(self.config.projects_config, self.config.data_dir)
         return Directory.from_billing(billing, dict.fromkeys(n for n in names if n and n != UNCATEGORIZED))
 
-    def _rows(self, args: Dict[str, Any], *, fresh: bool = False) -> Tuple[str, str, List[ProjectDay], Directory]:
-        start, end = parse_period(args["period"])
-        blocks = blocks_from_report(
+    def _blocks(self, start: str, end: str, *, fresh: bool = False) -> List[Block]:
+        return blocks_from_report(
             load_report(self.config.runner, self.config.projects_config, self.config.data_dir, start, end, fresh=fresh)
         )
+
+    def _rows(self, args: Dict[str, Any]) -> Tuple[str, str, List[ProjectDay], Directory]:
+        start, end = parse_period(args["period"])
+        blocks = self._blocks(start, end)
         latest = latest_by_id(load_records(data_dir=self.config.data_dir)).values()
         rows = project_days(blocks, latest)
         directory = self._directory(*(row.project for row in rows))
@@ -205,7 +213,7 @@ class GittanTools:
             "projects": data["projects"],
         }
         if not sessions:
-            return {**out, **_next(None, "Every chat in this period has a project.")}
+            return {**out, **_next(None, f"Every chat Gittan can list has a project. {_LISTED_CHATS}")}
         return {**out, **_next("gittan_bind_session", "Ask the person which project each chat was for, by its title and time.")}
 
     def bind_session(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -312,42 +320,46 @@ class GittanTools:
 
         days = sorted(day for _, day, *_ in wanted)
         # Read again, not from the list that was shown: work may have come in while the person thought.
-        _s, _e, rows, _d = self._rows({"period": f"{days[0]}..{days[-1]}"}, fresh=True)
-        by_key = {(row.project, row.day): row for row in rows if row.project != UNCATEGORIZED}
-        latest = latest_by_id(load_records(data_dir=self.config.data_dir))
-        planned: List[ReportedTimeRecord] = []
-        saved = []
-        for project, day, shown, approve, hours in wanted:
-            handle = f"{project}@{day}={shown:.2f}"
-            row = by_key.get((project, day))
-            if row is None:
-                problems.append({"target": handle, "reason": f"Gittan has no observed time for {project} on {day}"})
-                continue
-            # Today keeps growing, by this very chat if nothing else. What was shown is saved,
-            # and the rest of the day is asked about later (project_days).
-            still_going = day == today().isoformat() and row.hours > shown
-            if round(row.hours * 100) != round(shown * 100) and not still_going:
-                problems.append(
-                    {"target": handle, "reason": f"{project} on {day} is {row.hours} h now, not {shown} h. Show the person the new hours."}
-                )
-                continue
-            final = hours if hours is not None else shown
-            item = ReportedApprovalItem(project, day, approve, final if approve else None, shown, row.refs)
-            try:
-                records, _counts = plan_reported([item], latest)
-            except BadRequest as exc:
-                problems.append({"target": handle, "reason": str(exc)})
-                continue
-            planned.extend(records)
-            if not approve and row.state != "left_out":
-                # Taking back an approval covers only its own blocks: remember the "no" to the whole day.
-                planned.append(ReportedTimeRecord(day, project, shown, "session", "dismissed", list(row.refs)))
-            saved.append({"day": day, "project": project, "hours": final if approve else 0.0, "state": "approved" if approve else "left_out"})
-        if problems:
-            raise ToolError("Nothing was saved.", problems=problems)
-        for rec in planned:
-            rec.via, rec.answer_quote = VIA, quote
-        append_records(planned, data_dir=self.config.data_dir)
+        blocks = [b for b in self._blocks(days[0], days[-1], fresh=True) if b.project != UNCATEGORIZED]
+        saved: List[Dict[str, Any]] = []
+
+        def plan(latest: Dict[str, ReportedTimeRecord]) -> List[ReportedTimeRecord]:
+            by_key = {(row.project, row.day): row for row in project_days(blocks, latest.values())}
+            planned: List[ReportedTimeRecord] = []
+            for project, day, shown, approve, hours in wanted:
+                handle = f"{project}@{day}={shown:.2f}"
+                row = by_key.get((project, day))
+                if row is None:
+                    problems.append({"target": handle, "reason": f"Gittan has no observed time for {project} on {day}"})
+                    continue
+                # Today keeps growing, by this very chat if nothing else. What was shown is saved,
+                # and the rest of the day is asked about later (project_days).
+                still_going = day == today().isoformat() and row.hours > shown
+                if round(row.hours * 100) != round(shown * 100) and not still_going:
+                    problems.append(
+                        {"target": handle, "reason": f"{project} on {day} is {row.hours} h now, not {shown} h. Show the person the new hours."}
+                    )
+                    continue
+                final = hours if hours is not None else shown
+                item = ReportedApprovalItem(project, day, approve, final if approve else None, shown, row.refs)
+                try:
+                    records, _counts = plan_reported([item], latest)
+                except BadRequest as exc:
+                    problems.append({"target": handle, "reason": str(exc)})
+                    continue
+                planned.extend(records)
+                if not approve and row.state != "left_out":
+                    # Taking back an approval covers only its own blocks: remember the "no" to the whole day.
+                    planned.append(ReportedTimeRecord(day, project, shown, "session", "dismissed", list(row.refs)))
+                saved.append({"day": day, "project": project, "hours": final if approve else 0.0, "state": "approved" if approve else "left_out"})
+            if problems:
+                raise ToolError("Nothing was saved.", problems=problems)
+            for rec in planned:
+                rec.via, rec.answer_quote = VIA, quote
+            return planned
+
+        # Two chats may answer at once: what is approved is read and changed in one step.
+        update_records(plan, data_dir=self.config.data_dir)
         return {
             "saved": saved,
             "approved_hours": _hours(sum(s["hours"] for s in saved)),
@@ -398,7 +410,13 @@ class GittanTools:
     def _billed_before(self, directory: Directory, projects: List[str], months: Set[str], start: str, end: str) -> List[str]:
         """Signs that these hours were billed: a period marked invoiced, or a draft Gittan made."""
         from core.config import load_projects_config_payload
-        from core.nocfo_invoice import NocfoOplogError, build_mapping, load_ops, parse_marker
+        from core.nocfo_invoice import (
+            NocfoOplogError,
+            blocking_markers,
+            build_mapping,
+            load_ops,
+            parse_marker,
+        )
 
         out = []
         for key in sorted({directory.projects[p] for p in projects}):
@@ -408,11 +426,12 @@ class GittanTools:
         try:
             mapping = build_mapping(load_projects_config_payload(self.config.projects_config).get("projects") or [])
             contacts = {mapping[p].contact_id for p in projects if p in mapping}
-            # A draft that was made stays made, also when a later attempt was turned down.
-            ops = {row.marker: row for row in load_ops(data_dir=self.config.data_dir) if row.status != "rejected"}
+            # Drafts that were made, and attempts NoCFO never answered; not the ones it turned down.
+            businesses = sorted({row.business for row in load_ops(data_dir=self.config.data_dir)})
+            ops = [op for name in businesses for op in blocking_markers(name, data_dir=self.config.data_dir).items()]
         except (OSError, ValueError, NocfoOplogError) as exc:
             return [*out, f"Gittan could not check for earlier drafts: {exc}"]
-        for marker, row in ops.items():
+        for marker, row in ops:
             parsed = parse_marker(marker)
             if parsed and parsed[0] in contacts and parsed[1] <= end and parsed[2] >= start:
                 made = "made" if row.status == "created" else "may have made"
@@ -475,7 +494,8 @@ class GittanTools:
             ),
             Tool(
                 "gittan_pending_sessions", "Chats without a project",
-                "AI chats Gittan could not match to a project, with title and time. Without a period: the last 7 days.",
+                "AI chats Gittan could not match to a project, with title and time. Without a period: the last 7 days. "
+                f"{_LISTED_CHATS}",
                 self.pending_sessions, {"period": _PERIOD},
             ),
             Tool(

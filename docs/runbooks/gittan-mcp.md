@@ -73,3 +73,6 @@ record; nothing is overwritten.
   answer reads those days again, so that hours that changed meanwhile are not approved.
 - **"This app does not tell Gittan which chat it is in":** only Claude Code does.
   Elsewhere, ask for chats without a project and point at the one you mean.
+- **A chat without a project is not in the list:** only coding chats can be given a
+  project here (Claude Code, the Code tab in Claude Desktop, Cursor). An ordinary
+  chat in Claude Desktop gets its project from the project's match terms.

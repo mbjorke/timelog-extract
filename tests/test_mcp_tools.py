@@ -6,18 +6,27 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 from core import bridge_report_cache
+from core.bridge_reported import plan_reported
 from core.intent_store import read_intents
-from core.mcp_hours import parse_period
+from core.mcp_hours import Block, parse_period
 from core.mcp_protocol import ToolError
 from core.mcp_tools import McpConfig, build_server
 from core.nocfo_invoice import NocfoOpRow, record_op
-from core.reported_time import ReportedTimeRecord, append_record, load_records
+from core.reported_time import (
+    ReportedTimeRecord,
+    append_record,
+    load_records,
+    reported_hours_by_project_day,
+)
 
 MON, TUE = "2026-11-02", "2026-11-03"
 WEEK = f"{MON}..2026-11-08"
@@ -184,6 +193,29 @@ class McpToolsTests(unittest.TestCase):
         [row] = self.call("gittan_reported_proposals", period="today")["waiting"]
         self.assertEqual((row["state"], row["approved_hours"], row["observed_hours"]), ("partly_approved", 1.0, 1.5))
 
+    def test_two_chats_answering_at_once_leave_one_approval(self):
+        now = date.today().isoformat()
+        both_read = threading.Barrier(2, timeout=10)
+        sizes = iter((1, 2))
+
+        def blocks(_tools, *_args, **_kwargs):
+            # The second chat reads later, when the day has one more block.
+            found = [Block(now, "beta-one", 1.0, f"{now}T0{n}00") for n in range(next(sizes))]
+            both_read.wait()
+            return found
+
+        def slow_plan(items, latest):
+            time.sleep(0.05)
+            return plan_reported(items, latest)
+
+        target = {"tool_handle": f"beta-one@{now}=1.00", "action": "approve"}
+        with patch("core.mcp_tools.GittanTools._blocks", blocks), patch("core.mcp_tools.plan_reported", slow_plan):
+            with ThreadPoolExecutor(2) as pool:
+                answers = [pool.submit(self.call, "gittan_reported_confirm", targets=[target], answer_quote="yes") for _ in range(2)]
+                for answer in answers:
+                    answer.result()
+        self.assertEqual(reported_hours_by_project_day(data_dir=self.home), {("beta-one", now): 1.0})
+
     def test_one_bad_target_rejects_the_whole_call(self):
         out = self.call(
             "gittan_reported_confirm", fails=True, answer_quote="yes",
@@ -227,6 +259,22 @@ class McpToolsTests(unittest.TestCase):
         self.assertEqual(october, ["2026-10 is marked as invoiced for Client A Ltd"])
         november = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["warnings"]
         self.assertIn("already made a NoCFO draft for 2026-11-01 to 2026-11-30", november[0])
+
+    def test_a_draft_that_was_turned_down_gives_no_warning(self):
+        append_record(ReportedTimeRecord(MON, "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
+        ask = {"customer": "client-a", "period": "2026-11"}
+
+        def op(status, key):
+            record_op(NocfoOpRow("gittan:7:2026-11-01:2026-11-30", "biz", "", 7, status, 1.0, "h", key), data_dir=self.home)
+
+        op("pending", "k1")
+        self.assertIn("may have made", self.call("gittan_invoice_basis", **ask)["warnings"][0])
+        op("rejected", "k1")
+        self.assertNotIn("warnings", self.call("gittan_invoice_basis", **ask))
+        op("created", "k2")
+        op("pending", "k3")
+        op("rejected", "k3")
+        self.assertIn("already made", self.call("gittan_invoice_basis", **ask)["warnings"][0])
 
     # --- chats ---
 

@@ -40,6 +40,9 @@ from typing import Callable, Optional
 RELEASE_REPO = "mbjorke/gittan-hive-releases"
 MANIFEST_NAME = "gittan-hive.json"
 VERSION_FILE = "hive-version.json"
+# The oldest web view this engine can serve: 0.2.0 is the first that sends the
+# serve token (core/serve_token.py), so an older one gets 401 on every request.
+MIN_HIVE_VERSION = "0.2.0"
 MAX_ARCHIVE_BYTES = 60 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -203,6 +206,21 @@ def installed_version(ui_dir: Path) -> Optional[str]:
         return None
     version = data.get("version") if isinstance(data, dict) else None
     return version if isinstance(version, str) else None
+
+
+def too_old(ui_dir: Path) -> Optional[str]:
+    """The installed release's version when it is older than ``MIN_HIVE_VERSION``; else None.
+
+    None too when the version is unknown: a build from a clone carries no version file.
+    """
+    version = installed_version(ui_dir)
+    if version is None or not _VERSION_RE.match(version):
+        return None
+
+    def numbers(text: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in text.partition("-")[0].split("."))
+
+    return version if numbers(version) < numbers(MIN_HIVE_VERSION) else None
 
 
 def install_release(ui_dir: Path, *, location: str, fetcher: Fetcher = fetch,

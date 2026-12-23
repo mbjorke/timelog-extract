@@ -17,6 +17,14 @@ away from recovery.
 **Commit-only by default** (everything stays local). Best-effort and non-fatal: a
 concurrent git op just means it retries next tick.
 
+**Keys are left out.** `nocfo.json`, `integrations.json`, `github.json`,
+`lovable.json`, `serve-token` and `open-hive.html` are added to the clone's
+`.git/info/exclude`. If one was committed before, the next run stops tracking it
+(the file stays on this computer) and says so in the log. The old commits still
+hold the key, so make a new one at the service and save it in Gittan. A second
+computer that pulls the change loses its copy of the file unless it runs this
+script; enter the key again there.
+
 - `GITTAN_HOME` — data dir (default `~/.gittan`).
 - `GITTAN_AUTOCOMMIT_PUSH=1` — also `git push` to the remote. Off by default. Only
   enable this if the remote is **private** (the dir holds customer/invoice data).

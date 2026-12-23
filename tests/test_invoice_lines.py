@@ -185,7 +185,15 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
     def test_save_writes_nothing_when_earlier_corrections_cannot_be_read(self):
         ref = "2026-12-01T0905"
         append_block_edits([BlockEdit(ref, "09:00", "10:00")], data_dir=self.home)
-        with patch("pathlib.Path.read_text", side_effect=OSError("disk")):
+        real, failed = Path.read_text, []
+
+        def fails_once(path, *args, **kwargs):
+            if path.name == "block-edits.jsonl" and not failed:
+                failed.append(path)
+                raise OSError("disk")
+            return real(path, *args, **kwargs)
+
+        with patch("pathlib.Path.read_text", fails_once):
             answer = self.call(action="save", lines=[{"refs": [ref], "text": "Sökning"}])[1]
         self.assertFalse(answer["ok"])
         self.assertEqual(load_block_edits(self.home)[ref], BlockEdit(ref, "09:00", "10:00"))

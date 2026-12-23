@@ -119,6 +119,8 @@ class ReportedTimeRecord:
     confirmed_at: Optional[str] = None
     issue_key: Optional[str] = None  # Phase 3b: the Jira issue this time posts to
     id: str = ""
+    via: str = ""  # the surface that wrote it when that is worth knowing ("mcp")
+    answer_quote: str = ""  # what the person said when an assistant wrote it for them
 
     def __post_init__(self) -> None:
         if self.state not in VALID_STATES:
@@ -149,7 +151,11 @@ class ReportedTimeRecord:
             )
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
+        data = asdict(self)
+        for key in ("via", "answer_quote"):
+            if not data[key]:
+                del data[key]
+        return json.dumps(data, ensure_ascii=False, sort_keys=True)
 
 
 def record_from_dict(data: dict) -> ReportedTimeRecord:
@@ -167,6 +173,8 @@ def record_from_dict(data: dict) -> ReportedTimeRecord:
         confirmed_at=data.get("confirmed_at"),
         issue_key=data.get("issue_key"),
         id=str(data.get("id", "")),
+        via=str(data.get("via") or ""),
+        answer_quote=str(data.get("answer_quote") or ""),
     )
 
 

@@ -1,0 +1,260 @@
+"""What an assistant can do through `gittan mcp`, on a fixed report. Behavior from
+docs/task-prompts/gittan-mcp-chat-to-invoice-task.md."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from core import bridge_report_cache
+from core.intent_store import read_intents
+from core.mcp_hours import parse_period
+from core.mcp_protocol import ToolError
+from core.mcp_tools import McpConfig, build_server
+from core.nocfo_invoice import NocfoOpRow, record_op
+from core.reported_time import ReportedTimeRecord, append_record, load_records
+
+MON, TUE = "2026-11-02", "2026-11-03"
+WEEK = f"{MON}..2026-11-08"
+CONFIG = {
+    "projects": [
+        {"name": "alpha-web", "customer": "client-a", "match_terms": ["a"], "nocfo_contact_id": 7, "nocfo_product_id": 8},
+        {"name": "alpha-support", "customer": "client-a", "match_terms": ["b"]},
+        {"name": "beta-one", "customer": "client-b", "match_terms": ["c"]},
+        {"name": "beta-two", "match_terms": ["d"]},
+    ]
+}
+CUSTOMER = "display_name: Client A Ltd\ngittan_customer_keys:\n  - client-a\ninvoiced_ledger_ids:\n  - inv-2026-10\n"
+
+
+def _session(day, clock, hours, split, title="", source="Claude Code CLI"):
+    lead = max(split, key=split.get)
+    return {
+        "id": f"{day}-{clock}", "day": day, "start_local": f"{day}T{clock}:00+02:00",
+        "hours_estimated": hours, "projects": list(split), "project_hours": split,
+        "events": [{"source": source, "project": lead, "detail": "secret detail", "anchors": {"label": title}}],
+    }
+
+
+class McpToolsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        env = patch.dict(os.environ, {"GITTAN_HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        config = self.home / "timelog_projects.json"
+        config.write_text(json.dumps(CONFIG), encoding="utf-8")
+        customers = self.home / "invoice" / "customers"
+        customers.mkdir(parents=True)
+        (customers / "client-a.yaml").write_text(CUSTOMER, encoding="utf-8")
+        self.days = {
+            MON: [
+                _session(MON, "09:00", 2.0, {"alpha-web": 1.5, "beta-one": 0.5}, "Search page"),
+                _session(MON, "13:00", 1.5, {"alpha-web": 1.5}, "Inbox subject", source="Apple Mail"),
+            ],
+            TUE: [_session(TUE, "10:00", 1.0, {"beta-one": 1.0}), _session(TUE, "15:00", 0.5, {"Uncategorized": 0.5})],
+        }
+        self.runs = []
+
+        def runner(args):
+            self.runs.append(args)
+            start, end = args[args.index("--from") + 1], args[args.index("--to") + 1]
+            days = {d: {"sessions": s} for d, s in self.days.items() if start <= d <= end}
+            return True, json.dumps({"days": days})
+
+        def collector(_profiles, _start, _end):
+            return [{
+                "source": "Claude Desktop", "timestamp": datetime.now(timezone.utc) - timedelta(hours=1),
+                "detail": "x", "project": "Uncategorized", "anchors": {"session": "chat-1", "label": "A quote"},
+            }]
+
+        bridge_report_cache.clear(None)
+        self.addCleanup(bridge_report_cache.clear, None)
+        self.config = McpConfig(config, self.home, runner, collector)
+        self.server = build_server(self.config)
+
+    def call(self, tool, /, fails=False, **args):
+        answer = self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+        self.assertEqual(answer["result"]["isError"], fails, answer)
+        return answer["result"]["structuredContent"]
+
+    def confirm(self, *targets, quote="yes, that is right", **kwargs):
+        rows = [{"tool_handle": h, "action": a, **({"hours": hours} if hours else {})} for h, a, hours in targets]
+        return self.call("gittan_reported_confirm", targets=rows, answer_quote=quote, **kwargs)
+
+    # --- reading ---
+
+    def test_report_counts_a_session_for_its_lead_project_like_the_web_view(self):
+        out = self.call("gittan_report", period=WEEK)
+        self.assertEqual({p["project"]: p["hours"] for p in out["projects"]}, {"alpha-web": 3.5, "beta-one": 1.0, "Uncategorized": 0.5})
+        self.assertEqual(out["observed_hours"], 5.0)
+        self.assertEqual(out["next_action"], "gittan_reported_proposals")
+        self.assertNotIn("secret detail", json.dumps(out))
+        self.assertNotIn("Search page", json.dumps(out))
+
+    def test_titles_come_on_request_and_never_from_mail(self):
+        out = self.call("gittan_report", period=WEEK, name="alpha-web", include_titles=True)
+        self.assertEqual(out["projects"][0]["days"][0]["titles"], ["Search page"])
+
+    def test_a_customer_is_found_by_its_display_name_and_covers_its_projects(self):
+        out = self.call("gittan_report", period=WEEK, name="client a ltd")
+        self.assertEqual([p["project"] for p in out["projects"]], ["alpha-web"])
+        self.assertEqual(out["projects"][0]["customer"], "Client A Ltd")
+
+    def test_a_name_that_fits_two_projects_returns_both_and_writes_nothing(self):
+        out = self.call("gittan_invoice_basis", fails=True, customer="beta", period="2026-11")
+        self.assertEqual(out["candidates"], ["beta-one", "beta-two"])
+        self.assertEqual(load_records(data_dir=self.home), [])
+
+    def test_the_same_period_is_read_once(self):
+        self.call("gittan_report", period=WEEK)
+        self.call("gittan_reported_proposals", period=WEEK)
+        self.assertEqual(len(self.runs), 1)
+
+    # --- approving ---
+
+    def test_unapproved_hours_never_reach_the_basis(self):
+        out = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")
+        self.assertEqual((out["rows"], out["next_action"]), ([], "gittan_reported_proposals"))
+
+    def test_approved_in_chat_reaches_the_basis_with_the_persons_words(self):
+        handle = self.call("gittan_reported_proposals", period=WEEK, name="client-a")["waiting"][0]["tool_handle"]
+        self.confirm((handle, "approve", None), quote="yes, 3.5 h is right")
+        [record] = load_records(data_dir=self.home)
+        self.assertEqual((record.state, record.hours, record.via, record.answer_quote), ("confirmed", 3.5, "mcp", "yes, 3.5 h is right"))
+        self.assertEqual(record.origin_ref, [f"{MON}T0900", f"{MON}T1300"])
+        out = self.call("gittan_invoice_basis", customer="Client A Ltd", period="2026-11")
+        self.assertEqual(out["rows"], [{"date": MON, "project": "alpha-web", "description": "alpha-web", "hours": 3.5}])
+        self.assertNotIn("price", json.dumps(out["rows"]))
+        self.assertIsNone(out["next_action"])
+        self.assertNotIn("warnings", out)
+
+    def test_other_hours_and_a_changed_mind(self):
+        handle = f"alpha-web@{MON}=3.50"
+        self.confirm((handle, "approve", 3))
+        self.assertEqual(self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["total_hours"], 3.0)
+        decided = self.call("gittan_reported_proposals", period=WEEK, include_decided=True)["decided"]
+        self.assertEqual((decided[0]["state"], decided[0]["approved_hours"], decided[0]["tool_handle"]), ("approved", 3.0, handle))
+        self.confirm((handle, "leave_out", None), quote="no, skip it")
+        self.assertEqual(self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["rows"], [])
+
+    def test_a_day_left_out_stops_asking_until_there_is_more_work(self):
+        handle = f"beta-one@{TUE}=1.00"
+        self.confirm((handle, "leave_out", None))
+        projects = [w["project"] for w in self.call("gittan_reported_proposals", period=WEEK)["waiting"]]
+        self.assertEqual(projects, ["alpha-web"])
+        self.days[TUE].append(_session(TUE, "20:00", 1.0, {"beta-one": 1.0}))
+        bridge_report_cache.clear(None)
+        projects = [w["project"] for w in self.call("gittan_reported_proposals", period=WEEK)["waiting"]]
+        self.assertEqual(projects, ["alpha-web", "beta-one"])
+
+    def test_one_block_approved_elsewhere_leaves_the_day_partly_open(self):
+        append_record(ReportedTimeRecord(MON, "alpha-web", 2.0, "session", "confirmed", [f"{MON}T0900"]), data_dir=self.home)
+        [row] = self.call("gittan_reported_proposals", period=WEEK, name="alpha-web")["waiting"]
+        self.assertEqual((row["state"], row["approved_hours"]), ("partly_approved", 2.0))
+        self.confirm((row["tool_handle"], "approve", None))
+        self.assertEqual(self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["total_hours"], 3.5)
+
+    def test_one_bad_target_rejects_the_whole_call(self):
+        out = self.call(
+            "gittan_reported_confirm", fails=True, answer_quote="yes",
+            targets=[{"tool_handle": f"alpha-web@{MON}=3.50", "action": "approve"}, {"tool_handle": f"alpha-web@{TUE}=1.00", "action": "approve"}],
+        )
+        self.assertEqual(len(out["problems"]), 1)
+        self.assertIn(f"no observed time for alpha-web on {TUE}", out["problems"][0]["reason"])
+        self.assertEqual(load_records(data_dir=self.home), [])
+
+    def test_hours_that_changed_since_they_were_shown_are_not_approved(self):
+        out = self.call("gittan_reported_confirm", fails=True, answer_quote="yes", targets=[{"tool_handle": f"alpha-web@{MON}=2.00", "action": "approve"}])
+        self.assertIn("3.5 h now, not 2.0 h", out["problems"][0]["reason"])
+
+    def test_without_the_persons_words_nothing_is_written(self):
+        for quote in ("", "  \n"):
+            out = self.call("gittan_reported_confirm", fails=True, answer_quote=quote, targets=[{"tool_handle": f"alpha-web@{MON}=3.50", "action": "approve"}])
+            self.assertIn("own words", out["error"])
+        self.call("gittan_bind_session", fails=True, sessions=["this_chat"], project="alpha-web", answer_quote="")
+        self.assertEqual((load_records(data_dir=self.home), read_intents(path=self.home / "intent-capture.jsonl")), ([], []))
+
+    def test_malformed_targets_are_refused(self):
+        for target in ("x", {"tool_handle": "alpha-web", "action": "approve"}, {"tool_handle": f"alpha-web@{MON}=3.50", "action": "yes"},
+                       {"tool_handle": f"alpha-web@{MON}=3.50", "action": "approve", "hours": 0}, None):
+            with self.subTest(target=target):
+                self.call("gittan_reported_confirm", fails=True, answer_quote="yes", targets=[target])
+        twice = {"tool_handle": f"alpha-web@{MON}=3.50", "action": "approve"}
+        self.call("gittan_reported_confirm", fails=True, answer_quote="yes", targets=[twice, twice])
+
+    # --- invoice basis ---
+
+    def test_manual_time_carries_its_note(self):
+        append_record(ReportedTimeRecord(TUE, "alpha-web", 1.0, "manual", "confirmed", note="Meeting on site"), data_dir=self.home)
+        [row] = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["rows"]
+        self.assertEqual(row["description"], "alpha-web, Meeting on site")
+
+    def test_hours_that_may_be_billed_already_come_with_a_warning(self):
+        append_record(ReportedTimeRecord("2026-10-05", "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
+        append_record(ReportedTimeRecord(MON, "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
+        record_op(NocfoOpRow("gittan:7:2026-11-01:2026-11-30", "biz", "99", 7, "created", 1.0, "h"), data_dir=self.home)
+        october = self.call("gittan_invoice_basis", customer="client-a", period="2026-10")["warnings"]
+        self.assertEqual(october, ["2026-10 is marked as invoiced for Client A Ltd"])
+        november = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["warnings"]
+        self.assertIn("already made a NoCFO draft for 2026-11-01 to 2026-11-30", november[0])
+
+    # --- chats ---
+
+    def test_a_chat_is_bound_with_the_persons_answer_once_it_was_listed(self):
+        args = {"sessions": ["chat-1"], "project": "Beta-One", "answer_quote": "that was beta"}
+        self.call("gittan_bind_session", fails=True, **args)
+        listed = self.call("gittan_pending_sessions")["sessions"]
+        self.assertEqual([(s["tool_handle"], s["title"]) for s in listed], [("chat-1", "A quote")])
+        self.call("gittan_bind_session", **args)
+        [record] = read_intents(path=self.home / "intent-capture.jsonl")
+        self.assertEqual((record["project"], record["via"], record["answer_quote"]), ("beta-one", "mcp", "that was beta"))
+
+    def test_this_chat_works_only_where_the_app_says_which_chat_it_is(self):
+        args = {"sessions": ["this_chat"], "project": "beta-one", "answer_quote": "beta"}
+        self.assertIn("does not tell", self.call("gittan_bind_session", fails=True, **args)["error"])
+        self.config.session_id = "ABC-1"
+        self.call("gittan_bind_session", **args)
+        self.assertEqual(read_intents(path=self.home / "intent-capture.jsonl")[0]["key"], "abc-1")
+
+    def test_an_unknown_project_is_refused_with_the_known_ones(self):
+        self.config.session_id = "abc"
+        out = self.call("gittan_bind_session", fails=True, sessions=["this_chat"], project="gamma", answer_quote="gamma")
+        self.assertIn("beta-one", out["known_projects"])
+
+    def test_every_answer_says_what_comes_next(self):
+        for name, args in (("gittan_list_projects", {}), ("gittan_report", {"period": WEEK}), ("gittan_reported_proposals", {"period": WEEK}),
+                           ("gittan_pending_sessions", {}), ("gittan_invoice_basis", {"customer": "client-a", "period": WEEK})):
+            out = self.call(name, **args)
+            self.assertTrue(out["next_action_hint"], name)
+            self.assertIn(out["next_action"], [None, *self.server.tools], name)
+
+
+class PeriodTests(unittest.TestCase):
+    def test_periods(self):
+        now = date(2026, 12, 23)  # a Wednesday
+        for text, expected in {
+            "today": ("2026-12-23", "2026-12-23"), "Yesterday": ("2026-12-22", "2026-12-22"),
+            "this week": ("2026-12-21", "2026-12-23"), "last  week": ("2026-12-14", "2026-12-20"),
+            "last month": ("2026-11-01", "2026-11-30"), "2026-02": ("2026-02-01", "2026-02-28"),
+            "2026-12": ("2026-12-01", "2026-12-23"), "2026-11-20": ("2026-11-20", "2026-11-20"),
+            "2026-11-01..2026-11-15": ("2026-11-01", "2026-11-15"),
+        }.items():
+            self.assertEqual(parse_period(text, now=now), expected, text)
+        self.assertEqual(parse_period("last month", now=date(2027, 1, 31)), ("2026-12-01", "2026-12-31"))
+
+    def test_bad_periods_explain_themselves(self):
+        for text in ("recently", "2026-13", "2026-02-30", None, "2026-11-15..2026-11-01", "2027-01", "2026-01-01..2026-12-01"):
+            with self.subTest(text=text), self.assertRaises(ToolError):
+                parse_period(text, now=date(2026, 12, 23))
+
+
+if __name__ == "__main__":
+    unittest.main()

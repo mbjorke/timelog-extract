@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Feat: `gittan mcp` lets Claude Desktop, Claude Code, Cursor and other MCP apps
+  ask about your hours, save your answer about days waiting for approval, sort
+  chats without a project and collect a customer's invoice basis. It runs on your
+  computer, holds no accounting keys, and saves nothing without your own answer,
+  which is stored with the record. Connect an app with `gittan mcp-setup`. See
+  `docs/runbooks/gittan-mcp.md`.
 - Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has
   read them (30 days by default, while Gittan reads 90) and says which setting
   keeps them longer. Gittan never changes that setting.

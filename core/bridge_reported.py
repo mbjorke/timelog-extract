@@ -333,11 +333,14 @@ def reported_show(body: dict, data_dir: Optional[Path] = None) -> Dict[str, Any]
     return {"ok": True, "data": _read_reported_snapshot(data_dir, start, end), "output": ""}
 
 
-def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str, Any], bool]:
-    items = parse_reported_items(body.get("items"))
-    dry_run = parse_bool(body, "dryRun", False)
+def plan_reported(
+    items: List[ReportedApprovalItem], latest: Dict[str, ReportedTimeRecord]
+) -> Tuple[List[ReportedTimeRecord], Dict[str, int]]:
+    """The records that would make ``items`` true, and how many of each kind. Writes nothing.
 
-    latest = latest_by_id(load_records(data_dir=data_dir))
+    ``latest`` (the current record per id) is updated as if they were written.
+    Raises ``BadRequest`` for the first item that cannot be done.
+    """
     confirmed = edited = dismissed = already = 0
     planned: List[ReportedTimeRecord] = []
 
@@ -430,6 +433,13 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
         else:
             confirmed += 1
 
+    return planned, {"confirmed": confirmed, "edited": edited, "dismissed": dismissed, "already": already}
+
+
+def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str, Any], bool]:
+    items = parse_reported_items(body.get("items"))
+    dry_run = parse_bool(body, "dryRun", False)
+    planned, counts = plan_reported(items, latest_by_id(load_records(data_dir=data_dir)))
     written = len(planned)
     if not dry_run and planned:
         append_records(planned, data_dir=data_dir)
@@ -442,10 +452,7 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
             "ok": True,
             "data": {
                 "dryRun": dry_run,
-                "confirmed": confirmed,
-                "edited": edited,
-                "dismissed": dismissed,
-                "already": already,
+                **counts,
                 "written": written,
                 **snapshot,
             },

@@ -568,6 +568,36 @@ def get_contact(
     return parsed
 
 
+_LIST_PAGE_SIZE = 100
+_LIST_MAX_PAGES = 20
+
+
+def _list_all(creds: NocfoCredentials, path: str, *, timeout: Optional[float] = None) -> Tuple[list, bool]:
+    """Every record of a paginated NoCFO list, and whether some were left out (read-only)."""
+    records: list = []
+    for page in range(1, _LIST_MAX_PAGES + 1):
+        parsed = _request(creds, "GET", f"{path}?page={page}&page_size={_LIST_PAGE_SIZE}", timeout=timeout)
+        if isinstance(parsed, list):  # not paginated
+            return [r for r in parsed if isinstance(r, dict)], False
+        results = parsed.get("results") if isinstance(parsed, dict) else None
+        if not isinstance(results, list):
+            raise RuntimeError("NoCFO returned an unexpected response for a list")
+        records.extend(r for r in results if isinstance(r, dict))
+        if not parsed.get("next"):
+            return records, False
+    return records, True
+
+
+def list_contacts(creds: NocfoCredentials, *, timeout: Optional[float] = None) -> Tuple[list, bool]:
+    """``GET /v1/business/{business}/contacts/`` (NoCFO Contact - List)."""
+    return _list_all(creds, f"/v1/business/{quote(creds.business, safe='')}/contacts/", timeout=timeout)
+
+
+def list_products(creds: NocfoCredentials, *, timeout: Optional[float] = None) -> Tuple[list, bool]:
+    """``GET /v1/invoicing/{business}/product/`` (NoCFO Product - List)."""
+    return _list_all(creds, f"/v1/invoicing/{quote(creds.business, safe='')}/product/", timeout=timeout)
+
+
 def get_draft_invoice(
     creds: NocfoCredentials,
     invoice_id: int | str,

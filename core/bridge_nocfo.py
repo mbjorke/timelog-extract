@@ -82,6 +82,11 @@ class NocfoBridgeRequest:
     attach_timesheet: bool = True
     # businessKey from the preview: create refuses if the business changed since.
     expect_business_key: Optional[str] = None
+    # Only drafts that bill these projects (one customer's page in hive). None = everything approved.
+    projects: Optional[Tuple[str, ...]] = None
+
+
+_MAX_PROJECTS = 200
 
 
 def business_key(business: Optional[str]) -> Optional[str]:
@@ -108,6 +113,12 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
     attach_timesheet = parse_bool(body, "attachTimesheet", True)
     raw_project = body.get("project")
     project = parse_text(raw_project, "project") if raw_project is not None else None
+    raw_projects = body.get("projects")
+    projects: Optional[Tuple[str, ...]] = None
+    if raw_projects is not None:
+        if not isinstance(raw_projects, list) or not 1 <= len(raw_projects) <= _MAX_PROJECTS:
+            raise BadRequest(f"projects must be a list of 1-{_MAX_PROJECTS} names")
+        projects = tuple(parse_text(name, "projects") for name in raw_projects)
     raw_key = body.get("expectBusinessKey")
     expect_key = parse_text(raw_key, "expectBusinessKey") if raw_key is not None else None
     if expect_key is not None and len(expect_key) > 64:
@@ -129,6 +140,7 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
         check_receiver=check_receiver,
         attach_timesheet=attach_timesheet,
         expect_business_key=expect_key,
+        projects=projects,
     )
 
 
@@ -181,9 +193,27 @@ def _error_response(
     return {"ok": False, "dryRun": dry_run, "data": data, "output": output}
 
 
-def _draft_base_dict(draft: DraftInvoice) -> Dict[str, Any]:
+def _only_projects(
+    drafts: List[DraftInvoice], unmapped: Dict[str, float], projects: Optional[Tuple[str, ...]]
+) -> Tuple[List[DraftInvoice], Dict[str, float]]:
+    """Keep the drafts that bill one of ``projects``.
+
+    Always whole drafts: a draft is claimed per contact and period, so one that left
+    out the contact's other projects would stop their hours from being invoiced.
+    """
+    if projects is None:
+        return drafts, unmapped
+    wanted = set(projects)
+    return (
+        [d for d in drafts if any(row.project in wanted for row, _ in d.rows)],
+        {name: hours for name, hours in unmapped.items() if name in wanted},
+    )
+
+
+def _draft_base_dict(draft: DraftInvoice, contact_name: Optional[str] = None) -> Dict[str, Any]:
     return {
         "contactId": draft.contact_id,
+        "contactName": contact_name or draft.customer_name or None,
         "dateFrom": draft.date_from,
         "dateTo": draft.date_to,
         "totalHours": draft.total_hours,
@@ -239,6 +269,7 @@ def run_nocfo_invoice(
         project_filter=req.project,
         texts=invoice_texts(data_dir, records=records),
     )
+    drafts, unmapped = _only_projects(drafts, unmapped, req.projects)
 
     lines: List[str] = [
         f"Not invoiced (no nocfo_contact_id/nocfo_product_id): {name} {hours:.2f} h"
@@ -391,9 +422,9 @@ def _run_nocfo_dry_run(
     results: List[Dict[str, Any]] = []
     previewed = skipped = blocked = 0
     for draft in drafts:
-        entry = _draft_base_dict(draft)
         payload = draft.payload(products, req.payment_days)
         contact_name = str((contacts.get(draft.contact_id) or {}).get("name") or "").strip() or None
+        entry = _draft_base_dict(draft, contact_name)
         spec = build_timesheet_spec(draft, customer_name=contact_name)
         entry["payload"] = payload
         entry["receiverChecked"] = receiver_checked and draft.contact_id in contacts
@@ -498,8 +529,8 @@ def _run_nocfo_create(
     results: List[Dict[str, Any]] = []
     created = skipped = blocked = failed = attached = attachment_failed = 0
     for draft in drafts:
-        entry = _draft_base_dict(draft)
         contact_name = str((contacts.get(draft.contact_id) or {}).get("name") or "").strip() or None
+        entry = _draft_base_dict(draft, contact_name)
         spec = build_timesheet_spec(draft, customer_name=contact_name)
         lines.append(_draft_header_line(draft))
         for row, _ in draft.rows:

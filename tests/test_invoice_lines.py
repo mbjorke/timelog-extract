@@ -152,12 +152,12 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
         self.accept("kettu-api", "2026-11-03", "Integration 7,5 h")
         self.accept("kettu-api", "2026-11-04", "Uppstart integration")
         self.use_ai("1: x")
-        rows = [dict(ROWS[0], title="Offert 4 500 €", evidence=["Commit: quote for SEK 900"])]
+        rows = [dict(ROWS[0], title="Offert 4 500 €", evidence=["Commit: quote for SEK 900", "Budget 640 euros", "82 timmars arbete"])]
         self.assertEqual(self.call(action="suggest", rows=rows)[0], 200)
         prompt = self.prompt()
         for text in ("Skriv kort", "- Uppstart integration", "Offert …", "quote for …"):
             self.assertIn(text, prompt)
-        for text in ("100", "300", "7,5", "500", "900"):
+        for text in ("100", "300", "7,5", "500", "900", "640", "82"):
             self.assertNotIn(text, prompt)
 
     def test_amounts_are_masked_in_project_names_and_before_long_text_is_cut(self):
@@ -180,7 +180,7 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
     def test_save_writes_nothing_when_earlier_corrections_cannot_be_read(self):
         ref = "2026-12-01T0905"
         append_block_edits([BlockEdit(ref, "09:00", "10:00")], data_dir=self.home)
-        with patch("pathlib.Path.read_bytes", side_effect=OSError("disk")):
+        with patch("pathlib.Path.read_text", side_effect=OSError("disk")):
             answer = self.call(action="save", lines=[{"refs": [ref], "text": "Sökning"}])[1]
         self.assertFalse(answer["ok"])
         self.assertEqual(load_block_edits(self.home)[ref], BlockEdit(ref, "09:00", "10:00"))

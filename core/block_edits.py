@@ -125,14 +125,20 @@ def append_block_edits(edits: Sequence[BlockEdit], *, via: str = "hive", data_di
         handle.write(("\n".join(lines) + "\n").encode("utf-8"))
 
 
-def load_block_edits(data_dir: Optional[Path] = None) -> Dict[str, BlockEdit]:
-    """Corrections in force, by ref. Unreadable lines are skipped, never raised."""
+def load_block_edits(data_dir: Optional[Path] = None, *, strict: bool = False) -> Dict[str, BlockEdit]:
+    """Corrections in force, by ref. Unreadable lines are skipped, never raised.
+
+    A file that cannot be read counts as empty, unless ``strict``: use that before
+    writing a record that carries over what the earlier ones said.
+    """
     path = block_edits_path(data_dir)
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return {}
     except OSError as exc:
+        if strict:
+            raise
         _LOGGER.warning("Could not read %s: %s", path, exc)
         return {}
     latest: Dict[str, BlockEdit] = {}
@@ -175,7 +181,7 @@ def with_customers(
 
     if not any(e.text for e in edits):
         return list(edits)
-    now = load_block_edits(data_dir)
+    now = load_block_edits(data_dir, strict=True)
     projects = _ref_projects(load_records(data_dir=data_dir))
     out = []
     for edit in edits:

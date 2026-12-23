@@ -15,7 +15,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.block_edits import (
     BlockEdit,
     append_block_edits,
-    block_edits_path,
     load_block_edits,
     with_customers,
 )
@@ -101,10 +100,7 @@ def handle_invoice_lines(
             texts_by_ref = _parse_lines(body.get("lines"))
             customers = billing().get("projectToCustomer") or {}
             with lock:
-                # load_block_edits treats an unreadable store as empty, which would drop corrected times here.
-                if block_edits_path(data_dir).exists():
-                    block_edits_path(data_dir).read_bytes()
-                now = load_block_edits(data_dir)
+                now = load_block_edits(data_dir, strict=True)
                 edits = [
                     BlockEdit(ref, now[ref].start if ref in now else None, now[ref].end if ref in now else None, text)
                     for ref, text in texts_by_ref.items()

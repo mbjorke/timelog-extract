@@ -12,7 +12,13 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core.block_edits import BlockEdit, append_block_edits, block_edits_path, load_block_edits
+from core.block_edits import (
+    BlockEdit,
+    append_block_edits,
+    block_edits_path,
+    load_block_edits,
+    with_customers,
+)
 from core.bridge_block_edits import edits_snapshot
 from core.bridge_reported import MAX_ORIGIN_REFS, BadRequest, parse_day, parse_text
 from core.invoice_lines import (
@@ -93,6 +99,7 @@ def handle_invoice_lines(
             return 200, {"ok": True, "data": {**status, "lines": lines, "learnedFrom": learned}, "output": ""}
         if action == "save":
             texts_by_ref = _parse_lines(body.get("lines"))
+            customers = billing().get("projectToCustomer") or {}
             with lock:
                 # load_block_edits treats an unreadable store as empty, which would drop corrected times here.
                 if block_edits_path(data_dir).exists():
@@ -102,7 +109,7 @@ def handle_invoice_lines(
                     BlockEdit(ref, now[ref].start if ref in now else None, now[ref].end if ref in now else None, text)
                     for ref, text in texts_by_ref.items()
                 ]
-                append_block_edits(edits, data_dir=data_dir)
+                append_block_edits(with_customers(edits, customers, data_dir=data_dir), data_dir=data_dir)
             return 200, {"ok": True, "data": edits_snapshot(data_dir), "output": ""}
     except (BadRequest, InvoiceLinesError, SummarizeError) as exc:
         return 400, {"error": str(exc)}

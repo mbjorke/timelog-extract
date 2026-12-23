@@ -122,7 +122,10 @@ things about that one customer, never about another:
 - `~/.gittan/invoice/customers/<slug>.style.md`, next to the customer's `.yaml`.
   Optional free text: wording rules, words to avoid, lines from old invoices. The
   first 6,000 characters are used. Lines that state hours or money are left out.
-- The latest 20 texts you accepted for that customer's confirmed time.
+- The latest 20 texts you accepted for that customer's confirmed time. A text keeps
+  the customer it was written for: move the project to another customer, and its
+  old texts are not shown to the AI for the new one. Texts saved before Gittan
+  kept the customer, or before the time was confirmed, are not used as examples.
 
 ### Serve token
 

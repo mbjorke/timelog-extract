@@ -483,7 +483,12 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
     if route == "block-edits":
         from core.bridge_block_edits import handle_block_edits
 
-        return handle_block_edits(body, data_dir=config.data_dir, lock=config.lock)
+        return handle_block_edits(
+            body,
+            billing=lambda: build_billing(config.projects_config, config.data_dir),
+            data_dir=config.data_dir,
+            lock=config.lock,
+        )
     if route == "invoice-lines":
         from core.bridge_invoice_lines import handle_invoice_lines
 

@@ -9,7 +9,9 @@ about *that block*, so it is stored next to the evidence and never changes it:
 
 ``ref`` is the observed start (``YYYY-MM-DDTHHMM``), the same provenance ref that
 confirmed hours carry in ``origin_ref`` (``core/reported_sync.py``). ``start`` /
-``end`` / ``text`` are ``null`` when that part was not corrected.
+``end`` / ``text`` are ``null`` when that part was not corrected. ``customer`` is
+the customer key the text was written for, or ``null`` when that is not known: a
+project can move to another customer later, and the text must not move with it.
 
 Append-only JSONL at ``~/.gittan/block-edits.jsonl``. The latest record for a ref
 wins; a record with nothing corrected undoes the earlier ones.
@@ -24,10 +26,10 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.config import gittan_data_dir
 
@@ -49,6 +51,7 @@ class BlockEdit:
     start: Optional[str] = None
     end: Optional[str] = None
     text: Optional[str] = None
+    customer: Optional[str] = None
 
     def __post_init__(self) -> None:
         match = _REF_RE.fullmatch(self.ref) if isinstance(self.ref, str) else None
@@ -104,6 +107,7 @@ def append_block_edits(edits: Sequence[BlockEdit], *, via: str = "hive", data_di
                 "start": e.start,
                 "end": e.end,
                 "text": e.text,
+                "customer": e.customer,
                 "via": via,
             },
             ensure_ascii=False,
@@ -138,6 +142,8 @@ def load_block_edits(data_dir: Optional[Path] = None) -> Dict[str, BlockEdit]:
         try:
             row: Any = json.loads(line)
             edit = BlockEdit(row["ref"], row.get("start"), row.get("end"), row.get("text"))
+            if edit.text and isinstance(row.get("customer"), str):
+                edit = replace(edit, customer=row["customer"])
         except (ValueError, KeyError, TypeError, AttributeError):
             _LOGGER.warning("Skipping unreadable line in %s", path.name)
             continue
@@ -145,8 +151,49 @@ def load_block_edits(data_dir: Optional[Path] = None) -> Dict[str, BlockEdit]:
     return {ref: edit for ref, edit in latest.items() if not edit.empty}
 
 
+def _ref_projects(records: Sequence["ReportedTimeRecord"]) -> Dict[str, set[str]]:
+    """The projects whose confirmed time names each block."""
+    from core.reported_time import REPORTED_STATES, latest_by_id
+
+    out: Dict[str, set[str]] = {}
+    for rec in latest_by_id(list(records)).values():
+        if rec.state in REPORTED_STATES:
+            for ref in rec.origin_ref:
+                out.setdefault(ref, set()).add(rec.project)
+    return out
+
+
+def with_customers(
+    edits: Sequence[BlockEdit], project_to_customer: Mapping[str, str], *, data_dir: Optional[Path] = None
+) -> List[BlockEdit]:
+    """``edits`` with the customer each text is written for, from the confirmed time it covers.
+
+    A text that is saved again unchanged keeps the customer it had, also when its
+    project has moved since. Unknown, or shared by two projects: no customer.
+    """
+    from core.reported_time import load_records
+
+    if not any(e.text for e in edits):
+        return list(edits)
+    now = load_block_edits(data_dir)
+    projects = _ref_projects(load_records(data_dir=data_dir))
+    out = []
+    for edit in edits:
+        before = now.get(edit.ref)
+        customer = None
+        if edit.text and before is not None and before.text == edit.text and before.customer:
+            customer = before.customer
+        elif edit.text and len(projects.get(edit.ref, ())) == 1:
+            customer = project_to_customer.get(next(iter(projects[edit.ref])))
+        out.append(replace(edit, customer=customer or None))
+    return out
+
+
 def invoice_texts(
-    data_dir: Optional[Path] = None, *, records: Optional[Sequence["ReportedTimeRecord"]] = None
+    data_dir: Optional[Path] = None,
+    *,
+    records: Optional[Sequence["ReportedTimeRecord"]] = None,
+    written_for: Optional[Collection[str]] = None,
 ) -> Dict[Tuple[str, str], str]:
     """Invoice text per ``(project, day)`` of confirmed time, for days where someone wrote one.
 
@@ -158,25 +205,26 @@ def invoice_texts(
     whose text it is, and it stays off both rows rather than reach the wrong customer.
 
     Pass the ``records`` the hours came from, so text and hours describe the same moment.
+    ``written_for`` keeps only texts written for one of those customer keys.
     """
     from core.reported_time import REPORTED_STATES, latest_by_id, load_records
 
     edits = load_block_edits(data_dir)
+    if written_for is not None:
+        edits = {ref: e for ref, e in edits.items() if e.customer in written_for}
     if not any(e.text for e in edits.values()):
         return {}
+    records = load_records(data_dir=data_dir) if records is None else list(records)
     refs: Dict[Tuple[str, str], List[str]] = {}
     uncovered: set[Tuple[str, str]] = set()
-    for rec in latest_by_id(load_records(data_dir=data_dir) if records is None else list(records)).values():
+    for rec in latest_by_id(records).values():
         if rec.state not in REPORTED_STATES:
             continue
         key = (rec.project, rec.date)
         if not rec.origin_ref:
             uncovered.add(key)  # manual time has no block to carry a text
         refs.setdefault(key, []).extend(rec.origin_ref)
-    owners: Dict[str, set[str]] = {}
-    for (project, _day), own in refs.items():
-        for ref in own:
-            owners.setdefault(ref, set()).add(project)
+    owners = _ref_projects(records)
     out: Dict[Tuple[str, str], str] = {}
     for key, own in refs.items():
         written = [edits[r].text if r in edits and len(owners[r]) == 1 else None for r in sorted(set(own))]

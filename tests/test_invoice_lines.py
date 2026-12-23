@@ -79,7 +79,12 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
     def accept(self, project: str, day: str, text: str):
         ref = f"{day}T0900"
         append_records([ReportedTimeRecord(day, project, 1.0, "session", "confirmed", origin_ref=[ref])], data_dir=self.home)
-        append_block_edits([BlockEdit(ref, text=text)], data_dir=self.home)
+        self.assertTrue(self.call(action="save", lines=[{"refs": [ref], "text": text}])[1]["ok"])
+
+    def move(self, project: str, customer: str):
+        config = json.loads(self.config.projects_config.read_text())
+        next(p for p in config["projects"] if p["name"] == project)["customer"] = customer
+        self.config.projects_config.write_text(json.dumps(config))
 
     def test_status_says_whether_an_ai_is_configured(self):
         self.assertEqual(self.call(action="status")[1]["data"]["configured"], False)
@@ -105,6 +110,31 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
             self.assertIn(text, prompt)
         for text in ("saimaa", "Hemlig rad"):
             self.assertNotIn(text, prompt)
+
+    def test_a_moved_project_does_not_take_its_texts_to_the_new_customer(self):
+        self.accept("kettu-api", "2026-11-03", "Hemlig rad")
+        self.move("kettu-api", "saimaa.fi")
+        # Saved again unchanged, from the draft and from the block: still the first customer's text.
+        ref = "2026-11-03T0900"
+        self.call(action="save", lines=[{"refs": [ref], "text": "Hemlig rad"}])
+        handle("block-edits", {"action": "set", "edits": [{"ref": ref, "start": "09:00", "end": "10:00", "text": "Hemlig rad"}]}, self.config)
+        self.accept("kettu-api", "2026-11-05", "Ny rad")
+        self.use_ai("1: x")
+        self.assertEqual(self.call(action="suggest", rows=[dict(ROWS[1], id="s", project="saimaa-site")])[0], 200)
+        self.assertIn("- Ny rad", self.prompt())
+        self.assertNotIn("Hemlig rad", self.prompt())
+        # The first customer's other project still learns from it.
+        self.call(action="suggest", rows=[ROWS[0]])
+        self.assertIn("- Hemlig rad", self.prompt())
+        self.assertNotIn("Ny rad", self.prompt())
+
+    def test_a_text_without_a_known_customer_is_no_example(self):
+        ref = "2026-11-03T0900"
+        append_records([ReportedTimeRecord("2026-11-03", "kettu-api", 1.0, "session", "confirmed", origin_ref=[ref])], data_dir=self.home)
+        append_block_edits([BlockEdit(ref, text="Gammal rad")], data_dir=self.home)
+        self.use_ai("1: x")
+        self.assertEqual(self.call(action="suggest", rows=ROWS)[1]["data"]["learnedFrom"]["earlierLines"], 0)
+        self.assertEqual(invoice_texts(self.home), {("kettu-api", "2026-11-03"): "Gammal rad"})
 
     def test_one_customer_with_two_keys_is_one_customer(self):
         (self.customers / "kettu.yaml").write_text("gittan_customer_keys:\n  - kettu.fi\n  - own.fi\n")
@@ -177,7 +207,7 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
         append_block_edits([BlockEdit(refs[0], "09:00", "10:00", "gammal")], data_dir=self.home)
         status, answer = self.call(action="save", lines=[{"refs": refs, "text": " Sökning "}])
         self.assertEqual((status, len(answer["data"]["edits"])), (200, 2))
-        self.assertEqual(load_block_edits(self.home)[refs[0]], BlockEdit(refs[0], "09:00", "10:00", "Sökning"))
+        self.assertEqual(load_block_edits(self.home)[refs[0]], BlockEdit(refs[0], "09:00", "10:00", "Sökning", "kettu.fi"))
         # Both blocks say the same thing, so the invoice row says it once.
         self.assertEqual(invoice_texts(self.home), {("kettu-portal", "2026-12-01"): "Sökning"})
 

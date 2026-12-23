@@ -10,7 +10,8 @@ What the AI learns from, for the one customer the lines are for and no other:
 
 - ``<gittan data dir>/invoice/customers/<slug>.style.md``: optional free text the
   person keeps next to the customer file, with wording rules and old invoice lines.
-- Lines already accepted for that customer, newest first.
+- Lines already accepted for that customer, newest first. A line keeps the customer
+  it was written for (``block_edits.with_customers``), also when its project moves.
 
 The prompt goes to the command in ``summarize.json`` / ``GITTAN_SUMMARIZE_CMD``
 (``core/summarize.py``), never to a command named in the request.
@@ -108,6 +109,13 @@ def _masked(text: str) -> str:
     return _AMOUNT_RE.sub("…", " ".join(text.split()))
 
 
+def _customer_keys(billing: Dict[str, Any], owner: tuple[Optional[str], str]) -> List[str]:
+    slug, key = owner
+    if slug is None:
+        return [key]
+    return [k for c in billing.get("customers") or [] if c.get("slug") == slug for k in c.get("customer_keys") or []]
+
+
 def _without_amounts(text: str) -> str:
     """Lines that state hours or money are left out: they must not reach the AI."""
     return "\n".join(line for line in text.splitlines() if not _AMOUNT_RE.search(line)).strip()
@@ -128,10 +136,10 @@ def style_notes(slug: Optional[str], data_dir: Optional[Path] = None) -> str:
         return ""
 
 
-def earlier_lines(projects: Sequence[str], data_dir: Optional[Path] = None) -> List[str]:
-    """Accepted texts on this customer's confirmed time, newest first, without repeats."""
-    own = set(projects)
-    dated = [(day, text) for (project, day), text in invoice_texts(data_dir).items() if project in own and not _AMOUNT_RE.search(text)]
+def earlier_lines(customer_keys: Sequence[str], data_dir: Optional[Path] = None) -> List[str]:
+    """Accepted texts written for this customer, newest first, without repeats."""
+    texts = invoice_texts(data_dir, written_for=set(customer_keys))
+    dated = [(day, text) for (_project, day), text in texts.items() if not _AMOUNT_RE.search(text)]
     return list(dict.fromkeys(text for _day, text in sorted(dated, reverse=True)))[:MAX_EXAMPLES]
 
 
@@ -198,8 +206,7 @@ def suggest_prompt(
     if len(owners) != 1:
         raise InvoiceLinesError("all lines must be for the same customer")
     owner = owners.pop()
-    projects = [name for name in billing["projectToCustomer"] if _owner(billing, name) == owner]
     style = style_notes(owner[0], data_dir)
-    examples = earlier_lines(projects, data_dir)
+    examples = earlier_lines(_customer_keys(billing, owner), data_dir)
     prompt = build_lines_prompt(items, language=language, style=style, examples=examples)
     return prompt, {"style": bool(style), "earlierLines": len(examples)}

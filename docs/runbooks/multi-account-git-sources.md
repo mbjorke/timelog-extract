@@ -11,7 +11,24 @@ Use a **comma-separated** list:
 
 Each login is queried separately; overlapping events are **deduplicated** by GitHub’s event id.
 
-**Private repos** need a token per account: GitHub lists private events only to the user they belong to, so one `GITHUB_TOKEN` covers at most the login that owns it and gives public events for the others. Save each account with its own token in hive (Inställningar, GitHub), stored in `~/.gittan/github.json`. Accounts there are read together with `GITHUB_USER`; `--github-user` still limits a run to the logins you name. A fine-grained token needs the account permission *Events: read*; a customer’s organization may also have to approve the token.
+**Private repos** need a token per account: GitHub lists private events only to the user they belong to, so one `GITHUB_TOKEN` covers at most the login that owns it and gives public events for the others. Save each account with its own token in hive (Inställningar, GitHub), stored in `~/.gittan/github.json`. Accounts there are read together with `GITHUB_USER`; `--github-user` still limits a run to the logins you name. A fine-grained token needs the account permission *Events: read*, and the repository permission *Pull requests: read* for the texts below; a customer’s organization may also have to approve the token.
+
+## What you wrote on GitHub
+
+Pull request titles and descriptions, comments and reviews say best what the time went to, so each GitHub event carries them in `text` in the JSON report:
+
+- The description counts on the day the pull request was opened. Later events carry the title.
+- Code, quotes, check lists, test plans, links and footers are left out, and the text is cut at 600 characters.
+- GitHub’s events hold no pull request titles or descriptions, so Gittan reads the pull request list once per repository. Without a token that covers at most 5 repositories. A repository it could not read is named in `collector_status`.
+- The text is attached only when the repository itself decides which project the event belongs to. A title that happens to name another customer does not move the text there.
+- `text` stays out of the evidence store, which can be synced between devices through git. It is in the report, and in the report cache of `gittan serve` on the same computer. It leaves the computer only if you ask an AI for invoice text and that AI is not local (see [gittan-serve.md](gittan-serve.md)).
+
+```gherkin
+Scenario: One customer's words stay with that customer
+  Given a pull request in a repository that belongs to Norrsken
+  When invoice text is suggested for Kettu
+  Then nothing from that pull request is in the prompt
+```
 
 **Limits:** GitHub only retains roughly the **300 most recent** events per user, 30 days back; older ranges stay sparse.
 

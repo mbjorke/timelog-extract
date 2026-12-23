@@ -12,6 +12,7 @@ import stat
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from http.client import IncompleteRead
 from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
@@ -168,6 +169,16 @@ class GithubCollectTests(HomeCase):
         web.answers["users/sara-kund/events"] = http_error(401)
         with self.assertRaises(RuntimeError):
             self.collect(web)
+
+    def test_a_lost_connection_costs_only_its_own_account(self):
+        self.accounts(action="set", login="sara-dev", apiToken=OWN)
+        self.accounts(action="set", login="sara-kund", apiToken=CUSTOMER)
+        for lost in (TimeoutError("timed out"), ConnectionResetError("reset"), IncompleteRead(b"[")):
+            web = FakeWeb({"users/sara-dev/events": [push("1", "sara/site")], "users/sara-kund/events": lost})
+            with self.subTest(type(lost).__name__), self.assertLogs(level="WARNING"):
+                events, status = self.run_source(web)
+                self.assertEqual([e["detail"] for e in events], ["push to sara/site (ref main)"])
+                self.assertIn("GitHub account skipped, sara-kund", status["reason"])
 
 
 class ConnectionCheckTests(HomeCase):

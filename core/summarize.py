@@ -36,7 +36,7 @@ MAX_ROWS = 400
 # Per row: what the session's events say (commit messages, AI chat titles, page
 # titles). Capped so a busy week cannot blow the prompt up.
 MAX_EVIDENCE_PER_ROW = 12
-MAX_EVIDENCE_CHARS = 160
+MAX_EVIDENCE_CHARS = 400  # room for the first sentences of a pull request description
 MAX_EVIDENCE_TOTAL = 600
 URL_RE = re.compile(r"https?://\S+")
 TIMEOUT_S = 180
@@ -95,13 +95,13 @@ INVOICE_PROMPTS = {
 
 EVIDENCE_NOTE = {
     "sv": (
-        "Under vissa rader står 'Underlag:' med vad som syntes i arbetet (commit-meddelanden, AI-chattarnas "
-        "titlar, sidtitlar). Använd underlaget för att beskriva vad som gjordes; citera det inte rakt av och "
+        "Under vissa rader står 'Underlag:' med vad som syntes i arbetet (commit-meddelanden, texter från "
+        "GitHub, AI-chattarnas titlar, sidtitlar). Använd underlaget för att beskriva vad som gjordes; citera det inte rakt av och "
         "skriv aldrig ut länkar, id:n eller tekniska fragment."
     ),
     "en": (
-        "Some rows have 'Evidence:' lines with what was seen during the work (commit messages, AI chat titles, "
-        "page titles). Use them to describe what was done; do not quote them verbatim and never print links, ids "
+        "Some rows have 'Evidence:' lines with what was seen during the work (commit messages, text from "
+        "GitHub, AI chat titles, page titles). Use them to describe what was done; do not quote them verbatim and never print links, ids "
         "or technical fragments."
     ),
 }

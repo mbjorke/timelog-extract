@@ -18,6 +18,11 @@
   with `GITHUB_TOKEN` set. One account that fails no longer hides the others.
 - Feat: `/__gittan/connection-check` asks NoCFO, Jira, Toggl or GitHub whether
   the saved key works.
+- Feat: the GitHub source keeps what you wrote: pull request titles and
+  descriptions, comments and reviews. GitHub stopped sending the titles in October
+  2025, so they are read from each repository's pull request list. The text is in
+  an event's own `text` field in the JSON report and is not saved in the evidence
+  store. Invoice text suggestions can use up to 400 characters per evidence line.
 - Fix: GitHub pushes no longer say "0 commits"; GitHub stopped sending the count.
 - Feat: `collector_status` in the JSON report carries `seconds` per source.
 - Feat: `/__gittan/invoice-lines` on `gittan serve` suggests one invoice text per

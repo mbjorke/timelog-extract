@@ -77,6 +77,11 @@ def _serialize_event(
         kept = {str(k): str(v) for k, v in anchors.items() if k and v}
         if kept:
             out["anchors"] = kept
+    # What the person wrote themselves (a pull request description, a comment), when
+    # the collector keeps it apart from `detail`. Optional, like `anchors`.
+    text = event.get("text")
+    if isinstance(text, str) and text:
+        out["text"] = text
     if local_ts is not None:
         out["local_time"] = local_ts.isoformat()
     return out

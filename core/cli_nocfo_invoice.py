@@ -21,6 +21,7 @@ from typing import Annotated, Optional
 
 import typer
 
+from core.block_edits import invoice_texts
 from core.cli_app import app
 from core.config import default_projects_config_option, load_projects_config_payload
 from core.nocfo_client import (
@@ -52,7 +53,7 @@ from core.nocfo_invoice import (
     record_op,
 )
 from core.nocfo_timesheet import attach_timesheet_to_draft, build_timesheet_spec
-from core.reported_time import reported_hours_by_project_day
+from core.reported_time import load_records, reported_hours_by_project_day
 
 
 def _print_draft(draft, *, customer_name: Optional[str] = None, attach_timesheet: bool = True) -> None:
@@ -61,7 +62,7 @@ def _print_draft(draft, *, customer_name: Optional[str] = None, attach_timesheet
         f"{draft.total_hours:.2f} h ({draft.date_from} – {draft.date_to})"
     )
     for row, _product in draft.rows:
-        typer.echo(f"  {row.day}  {row.project}  {row.hours:.2f} h")
+        typer.echo(f"  {row.day}  {row.project}  {row.hours:.2f} h" + (f"  {row.text}" if row.text else ""))
     if attach_timesheet:
         spec = build_timesheet_spec(draft, customer_name=customer_name)
         typer.echo(f"  Attachment: {spec.summary_line()}")
@@ -125,8 +126,9 @@ def nocfo_invoice(
 
     payload = load_projects_config_payload(Path(projects_config).expanduser())
     mapping = build_mapping(payload.get("projects", []))
-    approved = reported_hours_by_project_day()
-    drafts, unmapped = build_drafts(approved, mapping, start, end, project_filter=project)
+    records = load_records()
+    approved = reported_hours_by_project_day(records=records)
+    drafts, unmapped = build_drafts(approved, mapping, start, end, project_filter=project, texts=invoice_texts(records=records))
 
     for name, hours in sorted(unmapped.items()):
         typer.echo(f"Not invoiced (no nocfo_contact_id/nocfo_product_id): {name} {hours:.2f} h")

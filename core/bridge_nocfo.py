@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.block_edits import invoice_texts
 from core.bridge_reported import BadRequest, parse_bool, parse_day, parse_text
 from core.config import load_projects_config_payload
 from core.nocfo_client import (
@@ -53,7 +54,7 @@ from core.nocfo_invoice import (
     skip_reason,
 )
 from core.nocfo_timesheet import attach_timesheet_to_draft, build_timesheet_spec
-from core.reported_time import reported_hours_by_project_day
+from core.reported_time import load_records, reported_hours_by_project_day
 
 _FORBIDDEN_NOCFO_KEYS = frozenset({
     "nocfoApiToken",
@@ -187,7 +188,10 @@ def _draft_base_dict(draft: DraftInvoice) -> Dict[str, Any]:
         "dateTo": draft.date_to,
         "totalHours": draft.total_hours,
         "marker": draft.marker,
-        "rows": [{"day": r.day, "project": r.project, "hours": r.hours} for r, _ in draft.rows],
+        "rows": [
+            {"day": r.day, "project": r.project, "hours": r.hours, **({"text": r.text} if r.text else {})}
+            for r, _ in draft.rows
+        ],
     }
 
 
@@ -225,8 +229,16 @@ def run_nocfo_invoice(
         )
 
     mapping = build_mapping(config_payload.get("projects", []))
-    approved = reported_hours_by_project_day(data_dir=data_dir)
-    drafts, unmapped = build_drafts(approved, mapping, req.date_from, req.date_to, project_filter=req.project)
+    records = load_records(data_dir=data_dir)
+    approved = reported_hours_by_project_day(data_dir=data_dir, records=records)
+    drafts, unmapped = build_drafts(
+        approved,
+        mapping,
+        req.date_from,
+        req.date_to,
+        project_filter=req.project,
+        texts=invoice_texts(data_dir, records=records),
+    )
 
     lines: List[str] = [
         f"Not invoiced (no nocfo_contact_id/nocfo_product_id): {name} {hours:.2f} h"

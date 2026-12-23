@@ -101,9 +101,9 @@ class IntegrationKeysTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
-        def post(body, origin):
+        def post(body, origin, route="integration-keys"):
             conn = http.client.HTTPConnection("127.0.0.1", config.port, timeout=10)
-            conn.request("POST", "/__gittan/integration-keys", body=json.dumps(body), headers={
+            conn.request("POST", f"/__gittan/{route}", body=json.dumps(body), headers={
                 "Host": f"127.0.0.1:{config.port}", "Origin": origin, "Content-Type": "application/json"})
             res = conn.getresponse()
             res.read()
@@ -115,6 +115,9 @@ class IntegrationKeysTests(unittest.TestCase):
         body = {"action": "set", "service": "toggl", "apiToken": SAMPLE_VALUE}
         self.assertEqual(post(body, other), 403)
         self.assertEqual(post({"action": "clear", "service": "toggl"}, other), 403)
+        for action in ("set", "clear"):
+            self.assertEqual(post({"action": action, "login": "a"}, other, "github-accounts"), 403)
+        self.assertEqual(post({"action": "show"}, other, "github-accounts"), 200)
         self.assertEqual(post({"action": "show"}, other), 200)
         self.assertEqual(post(body, own), 200)
 

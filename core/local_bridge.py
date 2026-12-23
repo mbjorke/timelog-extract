@@ -554,6 +554,16 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return handle_integration_keys(
             body, data_dir=_data_dir(config), lock=config.lock, on_saved=lambda: clear_report_cache(config)
         )
+    if route == "github-accounts":
+        from core.github_accounts import handle_github_accounts
+
+        return handle_github_accounts(
+            body, data_dir=_data_dir(config), lock=config.lock, on_saved=lambda: clear_report_cache(config)
+        )
+    if route == "connection-check":
+        from core.connection_check import handle_connection_check
+
+        return handle_connection_check(body, data_dir=_data_dir(config))
     if route == "project-totals":
         from core.project_totals import project_totals
 
@@ -767,7 +777,7 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 self._send(400, {"error": "body must be a JSON object"})
                 return
             if (
-                route in ("nocfo-credentials", "integration-keys")
+                route in ("nocfo-credentials", "integration-keys", "github-accounts")
                 and body.get("action") in ("set", "clear")
                 and not credential_origin_allowed(self.headers.get("Origin"), config.allowed_origins, config.port)
             ):

@@ -1,4 +1,7 @@
-"""GitHub public activity via REST API (optional; requires username)."""
+"""GitHub activity via REST API (optional; requires username).
+
+Public events for any login; private ones too for a login whose own token is known.
+"""
 
 from __future__ import annotations
 
@@ -52,12 +55,16 @@ def _split_logins(raw: str) -> List[str]:
 
 
 def resolve_github_usernames(args: Any) -> List[str]:
-    """CLI `--github-user` (comma-separated) overrides `GITHUB_USER` / `GITHUB_LOGIN` (comma-separated)."""
+    """CLI `--github-user` (comma-separated) overrides `GITHUB_USER` / `GITHUB_LOGIN` plus accounts saved in hive."""
     explicit = getattr(args, "github_user", None)
     if explicit is not None and str(explicit).strip():
         return _split_logins(str(explicit))
-    env = (os.environ.get("GITHUB_USER") or os.environ.get("GITHUB_LOGIN") or "").strip()
-    return _split_logins(env)
+    from core.github_accounts import env_logins, stored_accounts
+
+    by_key: Dict[str, str] = {}
+    for login in [*env_logins(), *(account["login"] for account in stored_accounts())]:
+        by_key.setdefault(login.casefold(), login)
+    return list(by_key.values())
 
 
 def resolve_github_username(args: Any) -> str:
@@ -96,7 +103,8 @@ def _detail_for_event(ev: Dict[str, Any]) -> str:
         commits = payload.get("commits") or []
         n = len(commits) if commits else payload.get("size") or 0
         ref = (payload.get("ref") or "").split("/")[-1] or "default"
-        return f"push to {repo} ({n} commits, ref {ref})"
+        # Since October 2025 GitHub leaves the commits out; "0 commits" would be wrong.
+        return f"push to {repo} ({n} commits, ref {ref})" if n else f"push to {repo} (ref {ref})"
 
     if et == "PullRequestEvent":
         pr = payload.get("pull_request") or {}
@@ -138,6 +146,14 @@ def _detail_for_event(ev: Dict[str, Any]) -> str:
     return f"{et} ({repo})"
 
 
+def _fetch_page(url: str, token: Optional[str]) -> List[Dict[str, Any]]:
+    req = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def collect_public_events(
     profiles: List[Dict[str, Any]],
     dt_from: datetime,
@@ -150,7 +166,11 @@ def collect_public_events(
     api_base: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Fetch `/users/{username}/events/public` (newest first; GitHub retains ~300 recent events).
+    Fetch a login's events (newest first; GitHub retains ~300 recent events).
+
+    With a token this asks `/users/{username}/events`, which adds private events when the
+    token belongs to `username` and is public-only otherwise. A token that may not read it
+    falls back to `/events/public`, the only path used without a token.
 
     Events outside the API window will not appear — sparse for old ranges.
     """
@@ -172,20 +192,22 @@ def collect_public_events(
     dt_from_utc = dt_from.astimezone(timezone.utc)
     dt_to_utc = dt_to.astimezone(timezone.utc)
 
+    feed = "events" if token else "events/public"
     for page in range(1, MAX_PAGES + 1):
-        url = f"{base}/users/{username}/events/public?per_page={PER_PAGE}&page={page}"
-        req = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
-        if token:
-            req.add_header("Authorization", f"Bearer {token}")
+        query = f"per_page={PER_PAGE}&page={page}"
         try:
-            with urlopen(req, timeout=30) as resp:
-                raw = resp.read().decode("utf-8")
+            try:
+                batch = _fetch_page(f"{base}/users/{username}/{feed}?{query}", token)
+            except HTTPError as exc:
+                if page > 1 or feed == "events/public" or exc.code not in (403, 404):
+                    raise
+                feed = "events/public"
+                batch = _fetch_page(f"{base}/users/{username}/{feed}?{query}", token)
         except HTTPError as exc:
             raise RuntimeError(f"GitHub API HTTP {exc.code}: {exc.reason}") from exc
         except URLError as exc:
             raise RuntimeError(f"GitHub API network error: {exc.reason}") from exc
 
-        batch = json.loads(raw)
         if not batch:
             break
 

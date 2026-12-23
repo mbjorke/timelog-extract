@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Optional
 
 from collectors import calendar as calendar_collector, lovable_desktop as lovable_desktop_collector
 from core.noise_profiles import DEFAULT_LOVABLE_NOISE_PROFILE, DEFAULT_NOISE_PROFILE
+
+
+class NotedEvents(list):
+    """Collected events plus what the person should know about them (shown in ``collector_status``)."""
+
+    def __init__(self, events, note: str = "") -> None:
+        super().__init__(events)
+        self.note = note
 
 
 class RuntimeCollectors:
@@ -351,7 +360,7 @@ class RuntimeCollectors:
         return merged
 
     def collect_github(self, profiles, dt_from, dt_to):
-        """Collect public GitHub activity for configured usernames."""
+        """GitHub activity for every configured login, each with its own token when it has one."""
         from collectors.github import (
             merge_github_public_events,
             resolve_github_api_base,
@@ -361,21 +370,34 @@ class RuntimeCollectors:
         users = resolve_github_usernames(self.cli_args) if self.cli_args is not None else []
         if not users:
             return []
+        from core.github_accounts import stored_token
+
         api_base = resolve_github_api_base()
-        batches = [
-            self.github.collect_public_events(
-                profiles,
-                dt_from,
-                dt_to,
-                username=u,
-                token=self.github_token,
-                classify_project=self.classify_project,
-                make_event=self.make_event,
-                api_base=api_base,
-            )
-            for u in users
-        ]
-        return merge_github_public_events(batches)
+        batches = []
+        failures = []
+        for u in users:
+            try:
+                batches.append(
+                    self.github.collect_public_events(
+                        profiles,
+                        dt_from,
+                        dt_to,
+                        username=u,
+                        token=stored_token(u) or self.github_token,
+                        classify_project=self.classify_project,
+                        make_event=self.make_event,
+                        api_base=api_base,
+                    )
+                )
+            except RuntimeError as exc:
+                failures.append(f"{u}: {exc}")
+        if failures and not batches:
+            raise RuntimeError("; ".join(failures))
+        # One expired token must not hide the other account, nor go unnoticed.
+        note = "GitHub account skipped, " + "; ".join(failures) if failures else ""
+        if note:
+            logging.warning(note)
+        return NotedEvents(merge_github_public_events(batches), note)
 
     def collect_toggl(self, profiles, dt_from, dt_to):
         return self.toggl.collect_workspace_events(

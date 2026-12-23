@@ -116,6 +116,9 @@ def parse_nocfo_request(body: dict) -> NocfoBridgeRequest:
     raw_projects = body.get("projects")
     projects: Optional[Tuple[str, ...]] = None
     if raw_projects is not None:
+        if project is not None:
+            # `project` drops rows from a draft; the marker would then hide the contact's other hours.
+            raise BadRequest("give project or projects, not both")
         if not isinstance(raw_projects, list) or not 1 <= len(raw_projects) <= _MAX_PROJECTS:
             raise BadRequest(f"projects must be a list of 1-{_MAX_PROJECTS} names")
         projects = tuple(parse_text(name, "projects") for name in raw_projects)

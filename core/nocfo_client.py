@@ -28,6 +28,7 @@ import errno
 import json
 import os
 import stat
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -572,11 +573,17 @@ _LIST_PAGE_SIZE = 100
 _LIST_MAX_PAGES = 20
 
 
-def _list_all(creds: NocfoCredentials, path: str, *, timeout: Optional[float] = None) -> Tuple[list, bool]:
-    """Every record of a paginated NoCFO list, and whether some were left out (read-only)."""
+def _list_all(creds: NocfoCredentials, path: str, *, deadline: Optional[float] = None) -> Tuple[list, bool]:
+    """Every record of a paginated NoCFO list, and whether some were left out (read-only).
+
+    ``deadline`` is a ``time.monotonic()`` value shared by all pages.
+    """
     records: list = []
     for page in range(1, _LIST_MAX_PAGES + 1):
-        parsed = _request(creds, "GET", f"{path}?page={page}&page_size={_LIST_PAGE_SIZE}", timeout=timeout)
+        left = None if deadline is None else deadline - time.monotonic()
+        if left is not None and left <= 0:
+            raise RuntimeError("NoCFO took too long to answer")
+        parsed = _request(creds, "GET", f"{path}?page={page}&page_size={_LIST_PAGE_SIZE}", timeout=left)
         if isinstance(parsed, list):  # not paginated
             return [r for r in parsed if isinstance(r, dict)], False
         results = parsed.get("results") if isinstance(parsed, dict) else None
@@ -588,14 +595,14 @@ def _list_all(creds: NocfoCredentials, path: str, *, timeout: Optional[float] = 
     return records, True
 
 
-def list_contacts(creds: NocfoCredentials, *, timeout: Optional[float] = None) -> Tuple[list, bool]:
+def list_contacts(creds: NocfoCredentials, *, deadline: Optional[float] = None) -> Tuple[list, bool]:
     """``GET /v1/business/{business}/contacts/`` (NoCFO Contact - List)."""
-    return _list_all(creds, f"/v1/business/{quote(creds.business, safe='')}/contacts/", timeout=timeout)
+    return _list_all(creds, f"/v1/business/{quote(creds.business, safe='')}/contacts/", deadline=deadline)
 
 
-def list_products(creds: NocfoCredentials, *, timeout: Optional[float] = None) -> Tuple[list, bool]:
+def list_products(creds: NocfoCredentials, *, deadline: Optional[float] = None) -> Tuple[list, bool]:
     """``GET /v1/invoicing/{business}/product/`` (NoCFO Product - List)."""
-    return _list_all(creds, f"/v1/invoicing/{quote(creds.business, safe='')}/product/", timeout=timeout)
+    return _list_all(creds, f"/v1/invoicing/{quote(creds.business, safe='')}/product/", deadline=deadline)
 
 
 def get_draft_invoice(

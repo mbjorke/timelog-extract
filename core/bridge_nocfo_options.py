@@ -9,6 +9,7 @@ still lacks, never with addresses or business ids.
 from __future__ import annotations
 
 from pathlib import Path
+from time import monotonic
 from typing import Any, Dict, Optional
 
 from core.nocfo_client import (
@@ -19,7 +20,8 @@ from core.nocfo_client import (
 )
 from core.nocfo_invoice import missing_receiver_fields
 
-_TIMEOUT_SECONDS = 10.0
+# For both lists together: the person is waiting in front of an empty picker.
+_TIMEOUT_SECONDS = 20.0
 
 
 def _name(record: Dict[str, Any]) -> str:
@@ -49,8 +51,9 @@ def nocfo_options(data_dir: Optional[Path]) -> Dict[str, Any]:
     if creds is None:
         return {"ok": False, "data": {"code": "missing_credentials"}}
     try:
-        contacts, more_contacts = list_contacts(creds, timeout=_TIMEOUT_SECONDS)
-        products, more_products = list_products(creds, timeout=_TIMEOUT_SECONDS)
+        deadline = monotonic() + _TIMEOUT_SECONDS
+        contacts, more_contacts = list_contacts(creds, deadline=deadline)
+        products, more_products = list_products(creds, deadline=deadline)
     except NocfoHttpError as exc:
         return {"ok": False, "data": {"code": "nocfo_read_error", "httpStatus": exc.status}}
     except (RuntimeError, OSError, ValueError):

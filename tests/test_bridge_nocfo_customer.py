@@ -75,6 +75,11 @@ class NocfoCustomerTests(unittest.TestCase):
             with self.assertRaises(BadRequest):
                 parse_nocfo_request({**WEEK, "projects": bad})
 
+    def test_project_and_projects_together_are_refused(self):
+        # Together they would leave a contact's hours off a draft that claims the whole period.
+        with self.assertRaises(BadRequest):
+            parse_nocfo_request({**WEEK, "project": "kettu-portal", "projects": ["kettu-portal", "kettu-app"]})
+
 
 class NocfoOptionsTests(unittest.TestCase):
     def setUp(self):
@@ -101,6 +106,14 @@ class NocfoOptionsTests(unittest.TestCase):
         self.assertEqual(result["data"]["products"], [{"id": 7, "name": "Hour", "unit": "h", "price": 95.0}])
         self.assertNotIn("S 1", json.dumps(result))
         self.assertFalse(result["data"]["truncated"])
+
+    def test_a_slow_nocfo_does_not_hold_the_picker_page_after_page(self):
+        clock = iter(range(0, 1000, 8))  # every look at the clock is 8 s later
+        with patch.object(nocfo_client, "_request", return_value={"results": [], "next": "more"}) as request:
+            with patch("time.monotonic", side_effect=lambda: next(clock)), patch.object(bridge_nocfo_options, "monotonic", side_effect=lambda: next(clock)):
+                answer = bridge_nocfo_options.nocfo_options(None)
+        self.assertEqual(answer["data"], {"code": "nocfo_read_error"})
+        self.assertLess(request.call_count, 4)
 
     def test_says_why_it_could_not_list(self):
         with patch.object(nocfo_client, "_request", side_effect=NocfoHttpError("no", 401)):

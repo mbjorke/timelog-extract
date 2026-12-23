@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Install: the one-line installer no longer stops when Python is missing or too
+  old, as on a new Mac. It then uses uv, which brings its own Python, and ends
+  by saying how to start Gittan.
+
 ## 0.7.0 - 2026-12-24
 
 - Security: every data route on `gittan serve` needs a per-machine token

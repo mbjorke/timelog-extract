@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `/__gittan/nocfo-invoice` takes `projects`, so one customer's page in
+  hive previews and creates only that customer's draft. Drafts stay whole per
+  contact and period. Each draft also carries `contactName`.
+- Feat: `/__gittan/nocfo-options` lists NoCFO contacts and products (read-only)
+  so a customer can be linked by name instead of by typing ids.
 - Perf: confirming hours in the web view no longer drops the cached report, so
   the next page load shows the hours at once instead of rebuilding them.
 - Feat: several GitHub accounts, each with its own token

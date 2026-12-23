@@ -544,6 +544,10 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         from core.nocfo_store import handle_nocfo_credentials
 
         return handle_nocfo_credentials(body, data_dir=_data_dir(config), lock=config.lock)
+    if route == "nocfo-options":
+        from core.bridge_nocfo_options import nocfo_options
+
+        return 200, nocfo_options(_data_dir(config))
     if route == "integration-keys":
         from core.integration_keys import handle_integration_keys
 

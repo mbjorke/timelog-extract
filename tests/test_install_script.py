@@ -1,6 +1,7 @@
 """packaging/install/gittan-install.sh, with stand-ins for every program it calls."""
 
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -28,7 +29,7 @@ class InstallScriptTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         self.bin = self.root / "bin"
-        self.home = self.root / "home"
+        self.home = self.root / "my home"  # a space, as some people have
         self.bin.mkdir()
         self.home.mkdir()
         for tool in TOOLS:
@@ -54,7 +55,10 @@ class InstallScriptTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("tool install --quiet --force --managed-python timelog-extract", calls)
         # The new command is not on this shell's PATH yet, so the full path is given.
-        self.assertIn(f"Start Gittan now:  {self.home}/.local/bin/gittan serve", done.stdout)
+        # It is quoted, so it can be copied as it is.
+        line = next(x for x in done.stdout.splitlines() if "Start Gittan now:" in x)
+        command = shlex.split(line.split("now:", 1)[1])
+        self.assertEqual(command, [f"{self.home}/.local/bin/gittan", "serve"])
 
     def test_too_old_python_uses_uv_and_not_pipx(self):
         self.fake("python3", "#!/bin/sh\necho 3.9\n")

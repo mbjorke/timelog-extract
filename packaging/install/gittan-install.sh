@@ -354,7 +354,7 @@ fi
 echo
 if [[ "$DRY_RUN" -eq 0 && -n "$INSTALLED_BIN" && -x "$INSTALLED_BIN" ]] && ! command -v "$COMMAND" >/dev/null 2>&1; then
   # This shell started before the install, so the plain command is not found here yet.
-  note "Start Gittan now:  ${INSTALLED_BIN} serve"
+  note "Start Gittan now:  $(printf '%q' "$INSTALLED_BIN") serve"
   note "In a new terminal window it is just:  ${COMMAND} serve"
 else
   note "Start Gittan:  ${COMMAND} serve"

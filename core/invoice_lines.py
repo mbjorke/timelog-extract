@@ -105,7 +105,8 @@ def style_notes(slug: Optional[str], data_dir: Optional[Path] = None) -> str:
     except FileNotFoundError:
         return ""
     except (OSError, UnicodeDecodeError) as exc:
-        _LOGGER.warning("Could not read %s: %s", path.name, exc)
+        # The file name and the error text name the customer, so neither is logged.
+        _LOGGER.warning("Could not read a customer style file (%s)", type(exc).__name__)
         return ""
 
 

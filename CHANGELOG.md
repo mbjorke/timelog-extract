@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has
+  read them (30 days by default, while Gittan reads 90) and says which setting
+  keeps them longer. Gittan never changes that setting.
 - Feat: `/__gittan/nocfo-invoice` takes `projects`, so one customer's page in
   hive previews and creates only that customer's draft. Drafts stay whole per
   contact and period. Each draft also carries `contactName`.

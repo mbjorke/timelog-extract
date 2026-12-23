@@ -20,7 +20,9 @@ which commit the build came from; a build without it (a manual
 once when a clone is found.
 
 With no clone (a pilot user), it downloads the prebuilt release instead and
-checks its sha256 (``core/hive_release.py``). With a clone, nothing is
+checks its sha256 (``core/hive_release.py``). A downloaded web view that is too
+old for this engine (``MIN_HIVE_VERSION``) is replaced the same way, so
+upgrading Gittan alone never leaves a page that cannot talk to it. With a clone, nothing is
 downloaded by Gittan itself; npm installs the clone's own dependencies, as
 ``npm install`` would by hand. Neither holds personal data.
 """
@@ -32,6 +34,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -221,7 +224,7 @@ class HiveInstaller:
         return True
 
     def _download(self, ui_dir: Path, location: str, fetcher) -> None:
-        from core.hive_release import HiveReleaseError, fetch, install_release
+        from core.hive_release import HiveReleaseError, fetch, install_release, too_old
 
         lock = _InstallLock(ui_dir.parent)
         try:
@@ -233,13 +236,16 @@ class HiveInstaller:
             self._finish("failed", "Another install of the web view is still running. Restart gittan serve in a moment.")
             return
         try:
-            if (ui_dir / "index.html").is_file():
+            if (ui_dir / "index.html").is_file() and not too_old(ui_dir):
                 self._finish("done")
                 return
-            manifest = install_release(ui_dir, location=location, fetcher=fetcher or fetch)
+            manifest = install_release(ui_dir, location=location, fetcher=fetcher or fetch, compatible_only=True)
             self._finish("done", f"version {manifest.version}")
         except HiveReleaseError as exc:
             self._finish("failed", str(exc))
+            if (ui_dir / "index.html").is_file():
+                # The old page is still served, so the status page never shows the reason.
+                print(f"The web view was not updated: {exc}", file=sys.stderr, flush=True)
         finally:
             lock.release()
 
@@ -359,13 +365,14 @@ def refresh_if_stale(ui_dir: Path, *, explicit_source: Optional[Path] = None,
                      head: Callable[[Path], Optional[str]] = clone_head) -> Optional[str]:
     """Rebuild an installed web view in the background when the clone has a newer commit.
 
-    The old build keeps being served until the new one replaces it. Returns a
+    Without a clone, download the newest release when the installed one is too old
+    for this engine. The old build keeps being served until the new one replaces it. Returns a
     line for the terminal, or None when nothing needs doing.
     """
     gittan_home = ui_dir.parent
     source = explicit_source if explicit_source and is_hive_source(explicit_source) else find_hive_source(gittan_home)
     if source is None:
-        return None
+        return _replace_too_old(ui_dir, installer)
     commit = stale_build(ui_dir, source, head)
     if commit is None:
         return None
@@ -376,3 +383,21 @@ def refresh_if_stale(ui_dir: Path, *, explicit_source: Optional[Path] = None,
         return f"Your clone {source} has changes the web view lacks, but npm is not installed to rebuild it."
     installer.start(source, gittan_home, npm, commit=commit)
     return f"Updating the web view from {source} ({commit[:7]}) in the background; the current one stays up meanwhile."
+
+
+def _replace_too_old(ui_dir: Path, installer: HiveInstaller) -> Optional[str]:
+    from core.hive_release import HiveReleaseError, downloads_allowed, manifest_location, too_old
+
+    old = too_old(ui_dir)
+    if old is None:
+        return None
+    by_hand = "Run gittan hive-install, then restart gittan serve."
+    if not downloads_allowed():
+        return f"The installed web view ({old}) is too old for this Gittan. {by_hand}"
+    try:
+        location = manifest_location(ui_dir.parent)
+    except HiveReleaseError as exc:
+        return f"The installed web view ({old}) is too old for this Gittan, and no newer one was found: {exc}"
+    installer.start_download(ui_dir, location)
+    return (f"Updating the web view ({old} is too old for this Gittan), a few seconds. "
+            f"If the page does not load your hours: {by_hand[0].lower()}{by_hand[1:]}")

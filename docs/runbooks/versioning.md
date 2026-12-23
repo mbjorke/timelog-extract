@@ -50,6 +50,14 @@ There is **no single automated `release` command** in this repository — follow
 4. Add a **`CHANGELOG.md`** section `## X.Y.Z - YYYY-MM-DD` and move items out of **Unreleased** as appropriate.
 5. After the bump is on **`main`**: `git tag -a vX.Y.Z -m "Release X.Y.Z"` and `git push origin vX.Y.Z`.
 
+### Gittan and its web view: publish the web view first
+
+`MIN_HIVE_VERSION` in `core/hive_release.py` is the oldest web view the engine can
+serve. When it has moved, publish that web view (gittan-hive's *Hive release*
+workflow) **before** tagging the engine: `gittan serve` then replaces an older
+downloaded web view at its next start. In the other order, upgraded users have a
+page without hours until the web view is out.
+
 ### Git tag ≠ GitHub Release
 
 A **git tag** (`v0.3.1`) is enough for the PyPI workflow and for `git describe`. The GitHub **Releases** page (and the green **Latest** badge) only moves when a **Release object** exists for that tag.

@@ -10,8 +10,9 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from core.hive_install import HiveInstaller
+from core.hive_install import HiveInstaller, refresh_if_stale
 from core.hive_release import (
     HiveReleaseError,
     fetch,
@@ -298,7 +299,8 @@ class BackgroundDownloadTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ui = Path(tmp) / "hive"
             installer = HiveInstaller()
-            self.assertTrue(installer.start_download(ui, BASE + "gittan-hive.json", fetcher=_release(_tar(GOOD))))
+            self.assertTrue(installer.start_download(ui, BASE + "gittan-hive.json",
+                                                     fetcher=_release(_tar(GOOD), version="0.2.0")))
             installer.wait(10)
             self.assertEqual((installer.state, installer.kind), ("done", "download"))
             self.assertTrue((ui / "index.html").is_file())
@@ -314,6 +316,67 @@ class BackgroundDownloadTest(unittest.TestCase):
             page = status_page("0.5.0", installer)
             self.assertIn("Downloading the web view did not work", page)
             self.assertIn("gittan hive-install", page)
+
+
+class TooOldWebViewTest(unittest.TestCase):
+    """Upgrading Gittan alone must not leave a web view that cannot send the serve token."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.ui = self.home / "hive"
+        for patcher in (mock.patch("core.hive_install.find_hive_source", return_value=None),
+                        mock.patch.dict("os.environ", {"GITTAN_HIVE_MANIFEST": BASE + "gittan-hive.json"})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _installed(self, version):
+        self.ui.mkdir(exist_ok=True)
+        (self.ui / "index.html").write_text("old", encoding="utf-8")
+        (self.ui / "hive-version.json").unlink(missing_ok=True)
+        if version:
+            (self.ui / "hive-version.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+
+    def _refresh(self, published="0.2.0"):
+        new = {**GOOD, "./hive-version.json": json.dumps({"version": published}).encode()}
+        installer = HiveInstaller()
+        with mock.patch("core.hive_release.fetch", _release(_tar(new), version=published)):
+            message = refresh_if_stale(self.ui, installer=installer)
+            installer.wait(10)
+        return message, installer
+
+    def test_replaces_a_release_older_than_this_engine_needs(self):
+        self._installed("0.1.1")
+        message, installer = self._refresh()
+        self.assertIn("0.1.1 is too old", message)
+        self.assertEqual(installer.state, "done")
+        self.assertEqual(installed_version(self.ui), "0.2.0")
+
+    def test_leaves_a_new_enough_or_unknown_build_alone(self):
+        for version in ("0.2.0", "0.10.0", "1.0.0", None):
+            with self.subTest(version=version):
+                self._installed(version)
+                message, installer = self._refresh()
+                self.assertIsNone(message)
+                self.assertEqual(installer.state, "idle")
+                self.assertEqual((self.ui / "index.html").read_text(encoding="utf-8"), "old")
+
+    def test_a_source_that_is_too_old_replaces_nothing_and_says_why(self):
+        self._installed("0.1.1")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            _, installer = self._refresh(published="0.1.5")
+        self.assertEqual(installer.state, "failed")
+        self.assertIn("needs web view 0.2.0 or newer", err.getvalue())
+        self.assertEqual((self.ui / "index.html").read_text(encoding="utf-8"), "old")
+
+    def test_says_what_to_run_when_downloads_are_off(self):
+        self._installed("0.1.1")
+        with mock.patch.dict("os.environ", {"GITTAN_HIVE_DOWNLOAD": "0"}):
+            message, installer = self._refresh()
+        self.assertIn("gittan hive-install", message)
+        self.assertEqual(installer.state, "idle")
 
 
 if __name__ == "__main__":

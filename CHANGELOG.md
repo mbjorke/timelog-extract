@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-24
+
+- Security: every data route on `gittan serve` needs a per-machine token
+  (`~/.gittan/serve-token`, mode 0600). `gittan serve` opens the web view with
+  it, so there is nothing to type. The web view must be 0.2.0 or newer.
+- Feat: `gittan serve` replaces a downloaded web view that is too old for this
+  Gittan by itself, so upgrading only Gittan never leaves a page without hours.
+- Feat: with a gittan-hive clone, `gittan serve` rebuilds the web view when the
+  clone has moved on.
 - Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has
   read them (30 days by default, while Gittan reads 90) and says which setting
   keeps them longer. Gittan never changes that setting.
@@ -23,6 +32,7 @@
   2025, so they are read from each repository's pull request list. The text is in
   an event's own `text` field in the JSON report and is not saved in the evidence
   store. Invoice text suggestions can use up to 400 characters per evidence line.
+  A GitHub token needs read access to Events and Pull requests.
 - Fix: GitHub pushes no longer say "0 commits"; GitHub stopped sending the count.
 - Feat: `collector_status` in the JSON report carries `seconds` per source.
 - Feat: `/__gittan/invoice-lines` on `gittan serve` suggests one invoice text per
@@ -43,6 +53,19 @@
   `--platforms-from`) and never the message text. Cloud events now carry a
   `session` anchor, so `gittan intent` can rebind them. `--from-events` no
   longer counts the project harness's own seed messages as typed turns.
+- Feat: Claude Code sessions started on the phone or the web reach the report as
+  the `Claude Code (cloud)` source.
+- Feat: NoCFO, Jira and Toggl keys can be saved from the web view into
+  `~/.gittan` (mode 0600). Saved secrets are never sent back to the page.
+- Feat: pick which calendars count from the web view (`/__gittan/calendars`).
+- Feat: onboarding finds repos in `~/src`, `~/Sites` and other common folders,
+  and wherever your AI sessions worked.
+- Feat: sessions without a project show their repo and first prompt, and websites
+  are offered for review even without Screen Time.
+- Feat: AI invoice texts can build on commit messages and chat titles.
+- Fix: `gittan doctor` has fewer false alarms: a running Chrome is no longer
+  "locked", and quiet worklogs, retired device names and an unused second
+  `gittan` on PATH are not warnings.
 
 ## 0.6.0 - 2026-12-09
 

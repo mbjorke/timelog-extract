@@ -375,7 +375,9 @@ class RuntimeCollectors:
         api_base = resolve_github_api_base()
         batches = []
         failures = []
+        notes: list[str] = []
         for u in users:
+            unread: list[str] = []
             try:
                 batches.append(
                     self.github.collect_public_events(
@@ -387,14 +389,18 @@ class RuntimeCollectors:
                         classify_project=self.classify_project,
                         make_event=self.make_event,
                         api_base=api_base,
+                        notes=unread,
                     )
                 )
+                notes.extend(f"GitHub {u}: {text}" for text in unread)
             except RuntimeError as exc:
                 failures.append(f"{u}: {exc}")
         if failures and not batches:
             raise RuntimeError("; ".join(failures))
         # One expired token must not hide the other account, nor go unnoticed.
-        note = "GitHub account skipped, " + "; ".join(failures) if failures else ""
+        if failures:
+            notes.insert(0, "GitHub account skipped, " + "; ".join(failures))
+        note = ". ".join(notes)
         if note:
             logging.warning(note)
         return NotedEvents(merge_github_public_events(batches), note)

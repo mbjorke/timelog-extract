@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
+from collectors.github_text import event_text, pull_number, read_pulls
 from core.cli_options import package_version
 from core.http_security import build_https_opener
 from core.sources import GITHUB_SOURCE
@@ -108,10 +109,25 @@ def _detail_for_event(ev: Dict[str, Any]) -> str:
 
     if et == "PullRequestEvent":
         pr = payload.get("pull_request") or {}
-        title = (pr.get("title") or "").strip() or "(no title)"
         action = payload.get("action") or "?"
         num = pr.get("number", "")
-        return f"PR #{num} {action}: {title} ({repo})"
+        # github.com stopped sending the title in October 2025; Enterprise Server may still do so.
+        title = (pr.get("title") or "").strip()
+        return f"PR #{num} {action}: {title} ({repo})" if title else f"PR #{num} {action} ({repo})"
+
+    if et == "PullRequestReviewEvent":
+        num = (payload.get("pull_request") or {}).get("number", "")
+        state = str((payload.get("review") or {}).get("state") or "").replace("_", " ").lower()
+        return f"reviewed PR #{num}{f', {state}' if state else ''} ({repo})"
+
+    if et == "PullRequestReviewCommentEvent":
+        num = (payload.get("pull_request") or {}).get("number", "")
+        return f"review comment on PR #{num} ({repo})"
+
+    if et == "IssueCommentEvent":
+        issue = payload.get("issue") or {}
+        what = "PR" if "pull_request" in issue else "issue"
+        return f"commented on {what} #{issue.get('number', '')} ({repo})"
 
     if et == "IssuesEvent":
         issue = payload.get("issue") or {}
@@ -146,11 +162,11 @@ def _detail_for_event(ev: Dict[str, Any]) -> str:
     return f"{et} ({repo})"
 
 
-def _fetch_page(url: str, token: Optional[str]) -> List[Dict[str, Any]]:
+def _fetch_page(url: str, token: Optional[str], timeout: int = 30) -> List[Dict[str, Any]]:
     req = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
-    with urlopen(req, timeout=30) as resp:
+    with urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -164,6 +180,7 @@ def collect_public_events(
     classify_project: Callable[..., str],
     make_event: Callable[..., Dict[str, Any]],
     api_base: Optional[str] = None,
+    notes: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Fetch a login's events (newest first; GitHub retains ~300 recent events).
@@ -171,6 +188,9 @@ def collect_public_events(
     With a token this asks `/users/{username}/events`, which adds private events when the
     token belongs to `username` and is public-only otherwise. A token that may not read it
     falls back to `/events/public`, the only path used without a token.
+
+    What the person wrote is kept in ``text`` (``collectors/github_text.py``). Pull request
+    texts that could not be read are named in ``notes``.
 
     Events outside the API window will not appear — sparse for old ranges.
     """
@@ -183,7 +203,7 @@ def collect_public_events(
             "GitHub API base URL must use HTTPS to prevent token leakage over unencrypted HTTP"
         )
 
-    results: List[Dict[str, Any]] = []
+    wanted: List[tuple[Dict[str, Any], datetime]] = []
     # Normalize bounds to aware UTC for comparison
     if dt_from.tzinfo is None:
         dt_from = dt_from.replace(tzinfo=timezone.utc)
@@ -222,23 +242,49 @@ def collect_public_events(
             if ts < dt_from_utc:
                 stop_paging = True
                 break
-            detail = _detail_for_event(ev)
-            repo = (ev.get("repo") or {}).get("name") or ""
-            haystack = f"{repo} {detail}"
-            project = classify_project(haystack, profiles)
-            row = make_event(GITHUB_SOURCE, ts, detail, project)
-            row["_github_user"] = username
-            eid = ev.get("id")
-            if eid is not None:
-                row["_github_event_id"] = str(eid)
-            results.append(row)
+            wanted.append((ev, ts))
 
         if stop_paging:
             break
         if len(batch) < PER_PAGE:
             break
 
-    return results
+    pulls = read_pulls(
+        [ev for ev, _ts in wanted],
+        base=base,
+        has_token=bool(token),
+        fetch=lambda url: _fetch_page(url, token, timeout=10),
+        notes=notes if notes is not None else [],
+    )
+    return [
+        _row(ev, ts, pulls, username, lambda text: classify_project(text, profiles), make_event) for ev, ts in wanted
+    ]
+
+
+def _row(
+    ev: Dict[str, Any],
+    ts: datetime,
+    pulls: Dict[tuple[str, int], Dict[str, str]],
+    username: str,
+    classify: Callable[[str], str],
+    make_event: Callable[..., Dict[str, Any]],
+) -> Dict[str, Any]:
+    detail = _detail_for_event(ev)
+    repo = (ev.get("repo") or {}).get("name") or ""
+    project = classify(f"{repo} {detail}")
+    row = make_event(GITHUB_SOURCE, ts, detail, project)
+    # The words follow the repository. When something else decided the project, such as a
+    # title naming another customer, they could end up in that customer's invoice text.
+    if classify(repo) == project:
+        number = pull_number(ev)
+        text = event_text(ev, pulls.get((repo, number)) if number is not None else None)
+        if text:
+            row["text"] = text
+    row["_github_user"] = username
+    eid = ev.get("id")
+    if eid is not None:
+        row["_github_event_id"] = str(eid)
+    return row
 
 
 def merge_github_public_events(

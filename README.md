@@ -74,7 +74,7 @@ python3 -m pip install -e .
 gittan -V
 ```
 
-A Homebrew tap (`brew install gittan`) is planned; until then use the installer or pipx above. Maintainer notes: [`docs/runbooks/homebrew-tap.md`](docs/runbooks/homebrew-tap.md).
+**Homebrew** (macOS): `brew install mbjorke/tap/gittan`. Maintainer notes: [`docs/runbooks/homebrew-tap.md`](docs/runbooks/homebrew-tap.md).
 
 Maintainers: release steps — [`docs/runbooks/versioning.md`](docs/runbooks/versioning.md). When this install script changes, mirror it to [`gittan-home`](https://github.com/mbjorke/gittan-home) as `install` so `https://gittan.sh/install` updates.
 

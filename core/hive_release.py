@@ -40,6 +40,9 @@ from typing import Callable, Optional
 RELEASE_REPO = "mbjorke/gittan-hive-releases"
 MANIFEST_NAME = "gittan-hive.json"
 VERSION_FILE = "hive-version.json"
+# The oldest web view this engine can serve: 0.2.0 is the first that sends the
+# serve token (core/serve_token.py), so an older one gets 401 on every request.
+MIN_HIVE_VERSION = "0.2.0"
 MAX_ARCHIVE_BYTES = 60 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -205,9 +208,29 @@ def installed_version(ui_dir: Path) -> Optional[str]:
     return version if isinstance(version, str) else None
 
 
+def _older_than_needed(version: str) -> bool:
+    def numbers(text: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in text.partition("-")[0].split("."))
+
+    return numbers(version) < numbers(MIN_HIVE_VERSION)
+
+
+def too_old(ui_dir: Path) -> Optional[str]:
+    """The installed release's version when it is older than ``MIN_HIVE_VERSION``; else None.
+
+    None too when the version is unknown: a build from a clone carries no version file.
+    """
+    version = installed_version(ui_dir)
+    if version is None or not _VERSION_RE.match(version):
+        return None
+    return version if _older_than_needed(version) else None
+
+
 def install_release(ui_dir: Path, *, location: str, fetcher: Fetcher = fetch,
-                    expect_version: Optional[str] = None) -> Manifest:
+                    expect_version: Optional[str] = None, compatible_only: bool = False) -> Manifest:
     """Download, check and install the release the manifest at ``location`` names. Returns its manifest.
+
+    ``compatible_only`` refuses a release older than ``MIN_HIVE_VERSION`` before anything is replaced.
 
     Callers must hold the shared install lock (``core.hive_install.install_lock``):
     the staging folder and archive path are the same for every install.
@@ -217,6 +240,9 @@ def install_release(ui_dir: Path, *, location: str, fetcher: Fetcher = fetch,
         wanted = expect_version.removeprefix("hive-v").removeprefix("v")
         if manifest.version != wanted:
             raise HiveReleaseError(f"Asked for web view {wanted}, but {location} has {manifest.version}. Nothing was installed.")
+    if compatible_only and _older_than_needed(manifest.version):
+        raise HiveReleaseError(f"This Gittan needs web view {MIN_HIVE_VERSION} or newer, but {location} has "
+                               f"{manifest.version}. Nothing was installed.")
     data = fetcher(manifest.url, MAX_ARCHIVE_BYTES)
     if len(data) != manifest.size:
         raise HiveReleaseError(f"The download is {len(data)} bytes, the release says {manifest.size}. Try again.")

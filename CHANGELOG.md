@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feat: `/__gittan/block-edits` on `gittan serve` saves a corrected start and end
+  time and an invoice text for one block of time (`~/.gittan/block-edits.jsonl`,
+  append-only). The text is used on `gittan nocfo-invoice` draft rows instead of
+  the project name.
 - Feat: time spent in Claude project threads and the project chat reaches the
   report through the `Claude Code (cloud)` source. The scheduled sync saves the
   project's chat and thread pages and runs

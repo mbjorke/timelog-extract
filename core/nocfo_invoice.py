@@ -62,6 +62,7 @@ class DraftRow:
     project: str
     day: str
     hours: float
+    text: str = ""  # what the operator wrote for the invoice (core/block_edits.py)
 
 
 @dataclass
@@ -104,7 +105,7 @@ class DraftInvoice:
             entry["amount"] = unit_price if unit_price is not None else product.get("amount")
             entry["product"] = product_id
             entry["product_count"] = row.hours
-            entry["description"] = f"{row.day} · {row.project}"
+            entry["description"] = f"{row.day} · {row.text or row.project}"
             rows.append(entry)
         return {
             "receiver": self.contact_id,
@@ -169,11 +170,13 @@ def build_drafts(
     *,
     project_filter: Optional[str] = None,
     invoicing_date: Optional[str] = None,
+    texts: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> Tuple[List[DraftInvoice], Dict[str, float]]:
     """Group approved ``{(project, day): hours}`` into one draft per contact.
 
     Returns ``(drafts, unmapped_hours_by_project)``. Uncategorized time and
-    projects without a NoCFO mapping are reported, never invoiced.
+    projects without a NoCFO mapping are reported, never invoiced. ``texts`` replaces
+    the project name in a row's description where the operator wrote one.
     """
     inv_date = invoicing_date or date.today().isoformat()
     drafts: Dict[int, DraftInvoice] = {}
@@ -195,7 +198,7 @@ def build_drafts(
             target.contact_id,
             DraftInvoice(target.contact_id, date_from, date_to, inv_date),
         )
-        draft.rows.append((DraftRow(project, day, hours), target.product_id))
+        draft.rows.append((DraftRow(project, day, hours, (texts or {}).get((project, day), "")), target.product_id))
         if target.customer:
             customers_by_contact.setdefault(target.contact_id, set()).add(target.customer)
     for cid, draft in drafts.items():

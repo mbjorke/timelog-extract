@@ -13,6 +13,8 @@ NoCFO sales-invoice DRAFTS (never accepts or sends) from confirmed hours.
 recorded or requested draft IDs (strictly read-only).
 ``/__gittan/intent`` lists unattributed chat sessions and binds one to a
 project, in the same log as ``gittan intent`` (``core/bridge_intent.py``).
+``/__gittan/block-edits`` keeps corrected clock times and invoice text for one
+block (``core/bridge_block_edits.py``).
 ``/__gittan/project-totals`` sums confirmed and detected-max hours per project
 from files on disk (``core/project_totals.py``). ``/__gittan/summarize`` runs
 the person's own configured AI command (``core/summarize.py``).
@@ -478,6 +480,10 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         except OSError as exc:
             return 200, {"ok": False, "data": None, "output": f"Could not save the binding: {exc}"}
         return 400, {"error": "action must be show or set"}
+    if route == "block-edits":
+        from core.bridge_block_edits import handle_block_edits
+
+        return handle_block_edits(body, data_dir=config.data_dir, lock=config.lock)
     if route == "nocfo-invoice":
         try:
             req = parse_nocfo_request(body)

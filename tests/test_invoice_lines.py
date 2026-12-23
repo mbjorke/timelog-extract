@@ -30,9 +30,10 @@ class ParseAnswerTests(unittest.TestCase):
         self.assertEqual(parse_answer("1.12, Möte\n1: 01.12, Möte + integration", 1), ["Möte + integration"])
 
     def test_a_text_that_states_hours_or_money_is_dropped(self):
-        for text in ("Integration 3,5 h", "Integration (2 timmar)", "Arbete för 95 €", "Arbete 100 EUR", "x" * 201):
+        for text in ("Integration 3,5 h", "Integration (2 timmar)", "Arbete för 95 €", "Arbete 100 EUR", "Arbete för SEK 500", "Integration, two hours", "Möte en timme", "Fast pris €1 345", "x" * 201):
             self.assertEqual(parse_answer(f"1: {text}", 1), [None], text)
         self.assertEqual(parse_answer("1: Migrering till API 2.0 och HTTP2", 1), ["Migrering till API 2.0 och HTTP2"])
+        self.assertEqual(parse_answer("1: Två möten om sökning", 1), ["Två möten om sökning"])
 
 
 class DestinationTests(unittest.TestCase):
@@ -105,6 +106,30 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
         for text in ("saimaa", "Hemlig rad"):
             self.assertNotIn(text, prompt)
 
+    def test_one_customer_with_two_keys_is_one_customer(self):
+        (self.customers / "kettu.yaml").write_text("gittan_customer_keys:\n  - kettu.fi\n  - own.fi\n")
+        config = json.loads(self.config.projects_config.read_text())
+        config["projects"][-1]["customer"] = "own.fi"
+        self.config.projects_config.write_text(json.dumps(config))
+        self.accept("own", "2026-11-03", "Rådgivning")
+        self.use_ai("1: x")
+        self.assertEqual(self.call(action="suggest", rows=[ROWS[0], dict(ROWS[1], project="own")])[0], 200)
+        self.assertEqual(self.call(action="suggest", rows=ROWS)[0], 200)
+        self.assertIn("- Rådgivning", self.prompt())
+
+    def test_hours_and_prices_never_reach_the_ai(self):
+        (self.customers / "kettu.style.md").write_text("Skriv kort\n- Integration 100 EUR\nAvtal €300/mån\n")
+        self.accept("kettu-api", "2026-11-03", "Integration 7,5 h")
+        self.accept("kettu-api", "2026-11-04", "Uppstart integration")
+        self.use_ai("1: x")
+        rows = [dict(ROWS[0], title="Offert 4 500 €", evidence=["Commit: quote for SEK 900"])]
+        self.assertEqual(self.call(action="suggest", rows=rows)[0], 200)
+        prompt = self.prompt()
+        for text in ("Skriv kort", "- Uppstart integration", "Offert …", "quote for …"):
+            self.assertIn(text, prompt)
+        for text in ("100", "300", "7,5", "500", "900"):
+            self.assertNotIn(text, prompt)
+
     def test_refuses_rows_for_two_customers_or_for_none(self):
         self.use_ai("1: x")
         for project in ("saimaa-site", "own", "unknown"):
@@ -142,6 +167,7 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
             {"action": "suggest", "rows": [ROWS[0], ROWS[0]]},
             {"action": "suggest", "rows": [dict(ROWS[0], evidence="x")]},
             {"action": "suggest", "rows": ROWS, "language": "fi"},
+            {"action": "suggest", "rows": ROWS, "language": ["sv"]},
             {"action": "run"},
         ):
             self.assertEqual(self.call(**body)[0], 400, body)

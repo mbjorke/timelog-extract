@@ -61,8 +61,16 @@ LABELS = {
 
 _ANSWER_RE = re.compile(r"^[\s*-]*(\d{1,3})\s*(?:[:|]|[.)](?=\s))\s*(.*)$")
 _LEADING_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.?(?:\d{4})?)\s*[,:·-]\s*")
+_CURRENCY = r"(?:[€$£]|\b(?:eur|euro|sek|kr|kronor|usd|gbp|nok|dkk)\b)"
+_TIME = r"(?:h|tim|timmar|timmes?|hours?|hrs?|min|minuter|minut|minutes?)\b"
+_NUMBER = r"\d(?:[\d\s.,]*\d)?"
+_WORDS = (
+    r"\b(?:en|ett|två|tre|fyra|fem|sex|sju|åtta|nio|tio|halv|halvannan|"
+    r"an?|one|two|three|four|five|six|seven|eight|nine|ten|half(?:\s+an)?)"
+)
+#: Hours or money: "3,5 h", "95 €", "SEK 500", "two hours".
 _AMOUNT_RE = re.compile(
-    r"[€$£]|\d\s*(?:h|tim|timmar|timme|hours?|hrs?|min|minuter|minutes|eur|euro|kr|kronor|sek)\b", re.IGNORECASE
+    rf"{_CURRENCY}\s*{_NUMBER}|{_NUMBER}\s*(?:{_CURRENCY}|{_TIME})|{_WORDS}\s+{_TIME}|[€$£]", re.IGNORECASE
 )
 
 
@@ -79,20 +87,25 @@ class LineItem:
     evidence: Sequence[str] = ()
 
 
-def customer_projects(billing: Dict[str, Any], project: str) -> tuple[str, List[str]]:
-    """(customer key, every project of that customer). Raises when nobody owns the project."""
-    owners: Dict[str, str] = billing.get("projectToCustomer") or {}
-    key = owners.get(project)
-    if not key:
-        raise InvoiceLinesError(f"{project} has no customer")
-    return key, [name for name, owner in owners.items() if owner == key]
-
-
 def _customer_slug(billing: Dict[str, Any], key: str) -> Optional[str]:
     for customer in billing.get("customers") or []:
         if key in (customer.get("customer_keys") or []):
             return customer.get("slug")
     return None
+
+
+def _owner(billing: Dict[str, Any], project: str) -> tuple[Optional[str], str]:
+    """(customer file slug or None, customer key). One customer file can own several keys."""
+    key = (billing.get("projectToCustomer") or {}).get(project)
+    if not key:
+        raise InvoiceLinesError(f"{project} has no customer")
+    slug = _customer_slug(billing, key)
+    return (slug, "") if slug else (None, key)
+
+
+def _without_amounts(text: str) -> str:
+    """Lines that state hours or money are left out: they must not reach the AI."""
+    return "\n".join(line for line in text.splitlines() if not _AMOUNT_RE.search(line)).strip()
 
 
 def style_notes(slug: Optional[str], data_dir: Optional[Path] = None) -> str:
@@ -101,7 +114,7 @@ def style_notes(slug: Optional[str], data_dir: Optional[Path] = None) -> str:
         return ""
     path = customers_dir(data_dir) / f"{slug}.style.md"
     try:
-        return path.read_text(encoding="utf-8").strip()[:MAX_STYLE_CHARS]
+        return _without_amounts(path.read_text(encoding="utf-8"))[:MAX_STYLE_CHARS]
     except FileNotFoundError:
         return ""
     except (OSError, UnicodeDecodeError) as exc:
@@ -113,7 +126,7 @@ def style_notes(slug: Optional[str], data_dir: Optional[Path] = None) -> str:
 def earlier_lines(projects: Sequence[str], data_dir: Optional[Path] = None) -> List[str]:
     """Accepted texts on this customer's confirmed time, newest first, without repeats."""
     own = set(projects)
-    dated = [(day, text) for (project, day), text in invoice_texts(data_dir).items() if project in own]
+    dated = [(day, text) for (project, day), text in invoice_texts(data_dir).items() if project in own and not _AMOUNT_RE.search(text)]
     return list(dict.fromkeys(text for _day, text in sorted(dated, reverse=True)))[:MAX_EXAMPLES]
 
 
@@ -129,9 +142,9 @@ def build_lines_prompt(items: Sequence[LineItem], *, language: str, style: str, 
     lines = []
     left = MAX_EVIDENCE_TOTAL
     for number, item in enumerate(items, start=1):
-        lines.append(f"{number} | {clean_cell(item.project, 60)} | {clean_cell(item.title, 140)}")
+        lines.append(f"{number} | {clean_cell(item.project, 60)} | {_AMOUNT_RE.sub('…', clean_cell(item.title, 140))}")
         for text in clean_evidence(list(item.evidence))[:left]:
-            lines.append(f"    {evidence_label}: {text}")
+            lines.append(f"    {evidence_label}: {_AMOUNT_RE.sub('…', text)}")
             left -= 1
     parts.append(f"{posts}:\n" + "\n".join(lines))
     return "\n\n".join(parts) + "\n"
@@ -172,15 +185,16 @@ def suggest_prompt(
     items: Sequence[LineItem], billing: Dict[str, Any], *, language: str = "sv", data_dir: Optional[Path] = None
 ) -> tuple[str, Dict[str, Any]]:
     """The prompt, and what it learned from. All items must belong to one customer."""
-    if language not in INSTRUCTIONS:
+    if not isinstance(language, str) or language not in INSTRUCTIONS:
         raise InvoiceLinesError("language must be sv or en")
     if not items:
         raise InvoiceLinesError("there are no lines to write")
-    owned = [customer_projects(billing, item.project) for item in items]
-    if len({key for key, _ in owned}) != 1:
+    owners = {_owner(billing, item.project) for item in items}
+    if len(owners) != 1:
         raise InvoiceLinesError("all lines must be for the same customer")
-    key, projects = owned[0]
-    style = style_notes(_customer_slug(billing, key), data_dir)
+    owner = owners.pop()
+    projects = [name for name in billing["projectToCustomer"] if _owner(billing, name) == owner]
+    style = style_notes(owner[0], data_dir)
     examples = earlier_lines(projects, data_dir)
     prompt = build_lines_prompt(items, language=language, style=style, examples=examples)
     return prompt, {"style": bool(style), "earlierLines": len(examples)}

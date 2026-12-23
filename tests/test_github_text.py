@@ -75,6 +75,13 @@ class PlainTextTests(unittest.TestCase):
         self.assertEqual(plain_text(None), "")
         self.assertEqual(plain_text("before\n<!-- never closed\nhidden"), "before")
 
+    def test_indented_code_is_dropped_but_nested_list_items_stay(self):
+        self.assertEqual(plain_text("Before it.\n\n    secret = 1\n\n\tmore()\n    last()\nAfter it."), "Before it. After it.")
+        self.assertEqual(
+            plain_text("- Outer\n    - Inner\n\n    Said about inner.\n\nThen this\n    wrapped line.\n\n    code()"),
+            "Outer Inner Said about inner. Then this wrapped line.",
+        )
+
     def test_a_first_heading_about_tests_does_not_empty_the_text(self):
         self.assertEqual(plain_text("## Test data for the demo\nAdds an invented year."), "Adds an invented year.")
 

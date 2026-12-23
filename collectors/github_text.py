@@ -53,7 +53,7 @@ def plain_text(markdown: Any, limit: int = MAX_TEXT) -> str:
     if not isinstance(markdown, str):
         return ""
     lines: List[str] = []
-    for raw in _DROP_BLOCKS_RE.sub("\n", markdown).splitlines():
+    for raw in _without_indented_code(_DROP_BLOCKS_RE.sub("\n", markdown).splitlines()):
         heading = _HEADING_RE.match(raw)
         if heading:
             if lines and _STOP_HEADING_RE.match(heading.group(1).strip(" *_")):
@@ -68,6 +68,26 @@ def plain_text(markdown: Any, limit: int = MAX_TEXT) -> str:
         if text:
             lines.append(text)
     return _cut(" ".join(lines), limit)
+
+
+def _without_indented_code(rows: List[str]) -> List[str]:
+    """``rows`` without code marked by four spaces. In a list such lines are nested items, so they stay."""
+    kept: List[str] = []
+    after_blank, in_list, in_code = True, False, False
+    for row in rows:
+        if not row.strip():
+            after_blank = True
+            continue
+        indented = row.startswith(("    ", "\t"))
+        in_code = indented and not in_list and (after_blank or in_code)
+        if not in_code:
+            kept.append(row)
+            if _BULLET_RE.match(row):
+                in_list = True
+            elif after_blank and not row[0].isspace():
+                in_list = False
+        after_blank = False
+    return kept
 
 
 def _cut(text: str, limit: int) -> str:

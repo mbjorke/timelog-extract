@@ -319,13 +319,13 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         issues = {r.issue_key for r in rt.query(data_dir=self.home, states=rt.REPORTED_STATES)}
         self.assertEqual(issues, {"KAN-2", "KAN-3"})
 
-    def test_reported_write_invalidates_report_cache_and_dry_run_does_not(self):
+    def test_confirming_hours_keeps_the_cached_report(self):
         calls = []
         self.config.runner = lambda args: calls.append(args[0]) or (True, '{"version": "4"}')
         self.request("POST", "report", {"from": "2026-11-23", "to": "2026-11-29"})
         self.assertEqual(calls.count("report"), 1)
 
-        # dryRun does not write or clear cache
+        # dryRun does not write
         _, _, dry = self.request(
             "POST",
             "reported",
@@ -340,7 +340,7 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
         self.request("POST", "report", {"from": "2026-11-23", "to": "2026-11-29"})
         self.assertEqual(calls.count("report"), 1)
 
-        # real write invalidates cache
+        # The report holds observed hours only, so a real write keeps it too
         self.request(
             "POST",
             "reported",
@@ -350,7 +350,8 @@ class BridgeApprovalsAndNocfoTests(unittest.TestCase):
             },
         )
         self.request("POST", "report", {"from": "2026-11-23", "to": "2026-11-29"})
-        self.assertEqual(calls.count("report"), 2)
+        self.assertNotEqual(rt.reported_hours_by_project_day(data_dir=self.home), {})
+        self.assertEqual(calls.count("report"), 1)
 
     # --- /__gittan/nocfo-invoice end-to-end -----------------------------------
 

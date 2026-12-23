@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Perf: confirming hours in the web view no longer drops the cached report, so
+  the next page load shows the hours at once instead of rebuilding them.
+- Feat: `collector_status` in the JSON report carries `seconds` per source.
 - Feat: `/__gittan/block-edits` on `gittan serve` saves a corrected start and end
   time and an invoice text for one block of time (`~/.gittan/block-edits.jsonl`,
   append-only). The text is used on `gittan nocfo-invoice` draft rows instead of

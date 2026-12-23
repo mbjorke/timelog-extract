@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
@@ -12,6 +13,18 @@ from collectors.lovable_desktop import (
     lovable_desktop_history_candidates,
 )
 from collectors.vscode_fork import enrich_ide_collector_versions
+
+
+def _run_collector(spec: Any, profiles, dt_from, dt_to) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """One source's events and status. ``seconds`` says how long it took, also when it failed."""
+    started = perf_counter()
+    try:
+        events = spec.collector(profiles, dt_from, dt_to)
+        status = {"enabled": True, "reason": spec.reason or "", "events": len(events)}
+    except Exception as exc:
+        events = []
+        status = {"enabled": False, "reason": f"collector error: {exc}", "events": 0}
+    return events, {**status, "seconds": round(perf_counter() - started, 3)}
 
 
 def collect_all_events(
@@ -103,20 +116,8 @@ def collect_all_events(
                     "events": 0,
                 }
                 continue
-            try:
-                events = spec.collector(profiles, dt_from, dt_to)
-                all_events.extend(events)
-                collector_status[name] = {
-                    "enabled": True,
-                    "reason": spec.reason or "",
-                    "events": len(events),
-                }
-            except Exception as exc:
-                collector_status[name] = {
-                    "enabled": False,
-                    "reason": f"collector error: {exc}",
-                    "events": 0,
-                }
+            events, collector_status[name] = _run_collector(spec, profiles, dt_from, dt_to)
+            all_events.extend(events)
         enrich_ide_collector_versions(collector_status, home)
         return all_events, collector_status
 
@@ -136,7 +137,6 @@ def collect_all_events(
         task = progress.add_task("[cyan]Scanning sources...", total=total_collectors)
         for spec in collectors:
             name = spec.name
-            collector = spec.collector
             enabled = spec.enabled
             reason = spec.reason
 
@@ -151,20 +151,8 @@ def collect_all_events(
                 progress.advance(task)
                 continue
 
-            try:
-                events = collector(profiles, dt_from, dt_to)
-                all_events.extend(events)
-                collector_status[name] = {
-                    "enabled": True,
-                    "reason": reason or "",
-                    "events": len(events),
-                }
-            except Exception as exc:
-                collector_status[name] = {
-                    "enabled": False,
-                    "reason": f"collector error: {exc}",
-                    "events": 0,
-                }
+            events, collector_status[name] = _run_collector(spec, profiles, dt_from, dt_to)
+            all_events.extend(events)
 
             progress.advance(task)
 

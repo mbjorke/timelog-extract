@@ -456,13 +456,12 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         if action == "set":
             try:
                 with config.lock:
-                    payload, changed = reported_set(body, config.data_dir)
+                    # The cached report stays: it holds observed hours, never the confirmed ones.
+                    payload, _changed = reported_set(body, config.data_dir)
             except BadRequest as exc:
                 return 400, {"error": str(exc)}
             except OSError as exc:
                 return 200, {"ok": False, "data": None, "output": f"Could not save reported time: {exc}"}
-            if changed:
-                clear_report_cache(config)
             return 200, payload
         return 400, {"error": "action must be show or set"}
     if route == "intent":

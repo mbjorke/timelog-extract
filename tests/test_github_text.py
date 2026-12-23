@@ -153,6 +153,14 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(rows[1]["text"], "Load meter data")
         self.assertEqual(self.notes, [f"no pull request text from {REPO} (HTTP 403)"])
 
+    def test_a_pull_request_outside_the_page_is_named(self):
+        rows = self.collect(
+            [pull_event("1", "opened"), pull_event("2", "opened", 7)],
+            {REPO: [{"number": 48, "title": "Hourly forecast", "body": ""}]},
+        )
+        self.assertEqual([r.get("text") for r in rows], ["Hourly forecast", None])
+        self.assertEqual(self.notes, [f"no pull request text from {REPO} (not among the latest: #7)"])
+
     def test_stops_asking_when_the_limit_is_reached(self):
         other = "norrsken-energi/etl"
         rows = self.collect([pull_event("1", "opened"), pull_event("2", "opened", 7, other)], {REPO: limited(403, "0")})

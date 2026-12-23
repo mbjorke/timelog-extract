@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
+from http.client import HTTPException
 from typing import Any, Callable, Dict, List, Optional
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request
 
 from collectors.github_text import event_text, pull_number, read_pulls
@@ -225,8 +226,10 @@ def collect_public_events(
                 batch = _fetch_page(f"{base}/users/{username}/{feed}?{query}", token)
         except HTTPError as exc:
             raise RuntimeError(f"GitHub API HTTP {exc.code}: {exc.reason}") from exc
-        except URLError as exc:
-            raise RuntimeError(f"GitHub API network error: {exc.reason}") from exc
+        except (OSError, HTTPException, ValueError) as exc:
+            # A connection lost while reading is no URLError, and must cost only this account.
+            reason = getattr(exc, "reason", None) or str(exc) or type(exc).__name__
+            raise RuntimeError(f"GitHub API network error: {reason}") from exc
 
         if not batch:
             break

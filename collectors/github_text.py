@@ -16,8 +16,9 @@ from __future__ import annotations
 import html
 import re
 import time
+from http.client import HTTPException
 from typing import Any, Callable, Dict, List, Optional
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 
 MAX_TEXT = 600
 #: A comment shorter than this ("LGTM", "done") says nothing about the work.
@@ -122,11 +123,13 @@ def read_pulls(
 
     A repository that cannot be read costs only its own texts. The reason goes in ``notes``.
     """
-    repos: List[str] = []
+    asked: Dict[str, set[int]] = {}
     for event in events:
         repo = str((event.get("repo") or {}).get("name") or "")
-        if pull_number(event) is not None and repo not in repos and _REPO_RE.fullmatch(repo):
-            repos.append(repo)
+        number = pull_number(event)
+        if number is not None and _REPO_RE.fullmatch(repo):
+            asked.setdefault(repo, set()).add(number)
+    repos = list(asked)
     allowed = MAX_REPOS if has_token else MAX_REPOS_WITHOUT_TOKEN
     out: Dict[tuple[str, int], Dict[str, str]] = {}
     unread: List[str] = []
@@ -143,7 +146,7 @@ def read_pulls(
                 unread.extend(f"{name} (not asked)" for name in repos[position + 1 :])
                 break
             continue
-        except (URLError, OSError, ValueError):
+        except (OSError, HTTPException, ValueError):
             unread.append(f"{repo} (no answer)")
             continue
         for pull in pulls if isinstance(pulls, list) else []:
@@ -152,6 +155,10 @@ def read_pulls(
                     "title": str(pull.get("title") or "").strip(),
                     "words": plain_text(pull.get("body")),
                 }
+        # One page is read, so in a busy repository an older pull request can be outside it.
+        missing = sorted(number for number in asked[repo] if (repo, number) not in out)
+        if missing:
+            unread.append(f"{repo} (not among the latest: {', '.join(f'#{number}' for number in missing)})")
     if unread:
         notes.append("no pull request text from " + ", ".join(unread))
     return out

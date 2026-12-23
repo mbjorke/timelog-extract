@@ -110,7 +110,7 @@ For `claude`, this form is safer than plain `claude -p`: no tools, no hooks or
 project files, and no saved session that Gittan would later count as work.
 
 ```json
-{"command": ["claude", "-p", "--safe-mode", "--tools", "", "--no-session-persistence"]}
+{"command": ["claude", "-p", "--safe-mode", "--tools=", "--no-session-persistence"]}
 ```
 
 ## Invoice lines that follow the customer's style

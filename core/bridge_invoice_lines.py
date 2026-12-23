@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core.block_edits import BlockEdit, append_block_edits, load_block_edits
+from core.block_edits import BlockEdit, append_block_edits, block_edits_path, load_block_edits
 from core.bridge_block_edits import edits_snapshot
 from core.bridge_reported import MAX_ORIGIN_REFS, BadRequest, parse_day, parse_text
 from core.invoice_lines import (
@@ -94,6 +94,9 @@ def handle_invoice_lines(
         if action == "save":
             texts_by_ref = _parse_lines(body.get("lines"))
             with lock:
+                # load_block_edits treats an unreadable store as empty, which would drop corrected times here.
+                if block_edits_path(data_dir).exists():
+                    block_edits_path(data_dir).read_bytes()
                 now = load_block_edits(data_dir)
                 edits = [
                     BlockEdit(ref, now[ref].start if ref in now else None, now[ref].end if ref in now else None, text)

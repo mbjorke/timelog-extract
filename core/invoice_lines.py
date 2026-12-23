@@ -61,8 +61,8 @@ LABELS = {
 
 _ANSWER_RE = re.compile(r"^[\s*-]*(\d{1,3})\s*(?:[:|]|[.)](?=\s))\s*(.*)$")
 _LEADING_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.?(?:\d{4})?)\s*[,:·-]\s*")
-_CURRENCY = r"(?:[€$£]|\b(?:eur|euro|sek|kr|kronor|usd|gbp|nok|dkk)\b)"
-_TIME = r"(?:h|tim|timmar|timmes?|hours?|hrs?|min|minuter|minut|minutes?)\b"
+_CURRENCY = r"(?:[€$£]|\b(?:eur|euros?|sek|kr|kronor(?:s|na)?|usd|dollars?|gbp|pounds?|nok|dkk)\b)"
+_TIME = r"(?:h|tim|timm(?:e|es|en|ar|ars|arna|arnas)|hours?|hrs?|min|minut(?:s|en|er|ers|erna)?|minutes?)\b"
 _NUMBER = r"\d(?:[\d\s.,]*\d)?"
 _WORDS = (
     r"\b(?:en|ett|två|tre|fyra|fem|sex|sju|åtta|nio|tio|halv|halvannan|"
@@ -101,6 +101,11 @@ def _owner(billing: Dict[str, Any], project: str) -> tuple[Optional[str], str]:
         raise InvoiceLinesError(f"{project} has no customer")
     slug = _customer_slug(billing, key)
     return (slug, "") if slug else (None, key)
+
+
+def _masked(text: str) -> str:
+    """Amounts become "…". Run before any cut, so half an amount cannot slip through."""
+    return _AMOUNT_RE.sub("…", " ".join(text.split()))
 
 
 def _without_amounts(text: str) -> str:
@@ -142,9 +147,9 @@ def build_lines_prompt(items: Sequence[LineItem], *, language: str, style: str, 
     lines = []
     left = MAX_EVIDENCE_TOTAL
     for number, item in enumerate(items, start=1):
-        lines.append(f"{number} | {clean_cell(item.project, 60)} | {_AMOUNT_RE.sub('…', clean_cell(item.title, 140))}")
-        for text in clean_evidence(list(item.evidence))[:left]:
-            lines.append(f"    {evidence_label}: {_AMOUNT_RE.sub('…', text)}")
+        lines.append(f"{number} | {clean_cell(_masked(item.project), 60)} | {clean_cell(_masked(item.title), 140)}")
+        for text in clean_evidence([_masked(text) for text in item.evidence])[:left]:
+            lines.append(f"    {evidence_label}: {text}")
             left -= 1
     parts.append(f"{posts}:\n" + "\n".join(lines))
     return "\n\n".join(parts) + "\n"

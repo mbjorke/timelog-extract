@@ -147,7 +147,8 @@ def configured_command(data_dir: Optional[Path] = None) -> Optional[list[str]]:
             command = shlex.split(command)
         except ValueError as exc:
             raise SummarizeError(f"{path.name}: command cannot be read: {exc}") from exc
-    if not isinstance(command, list) or not command or not all(isinstance(p, str) and p for p in command):
+    # An argument may be empty (`--tools ""`); the program may not.
+    if not isinstance(command, list) or not command or not all(isinstance(p, str) for p in command) or not command[0]:
         raise SummarizeError(f'{path.name} needs {{"command": ["program", "arg", ...]}}')
     return command
 

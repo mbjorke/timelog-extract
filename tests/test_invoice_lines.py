@@ -30,7 +30,7 @@ class ParseAnswerTests(unittest.TestCase):
         self.assertEqual(parse_answer("1.12, Möte\n1: 01.12, Möte + integration", 1), ["Möte + integration"])
 
     def test_a_text_that_states_hours_or_money_is_dropped(self):
-        for text in ("Integration 3,5 h", "Integration (2 timmar)", "Arbete för 95 €", "Arbete 100 EUR", "Arbete för SEK 500", "Integration, two hours", "Möte en timme", "Fast pris €1 345", "x" * 201):
+        for text in ("Integration 3,5 h", "Integration (2 timmar)", "Arbete för 95 €", "Arbete 100 EUR", "Arbete för SEK 500", "Integration, two hours", "Möte en timme", "Arbete 100 euros", "2 timmars arbete", "Arbete 500 kronors", "90 minuters möte", "Fast pris €1 345", "x" * 201):
             self.assertEqual(parse_answer(f"1: {text}", 1), [None], text)
         self.assertEqual(parse_answer("1: Migrering till API 2.0 och HTTP2", 1), ["Migrering till API 2.0 och HTTP2"])
         self.assertEqual(parse_answer("1: Två möten om sökning", 1), ["Två möten om sökning"])
@@ -129,6 +129,31 @@ class InvoiceLinesBridgeTests(unittest.TestCase):
             self.assertIn(text, prompt)
         for text in ("100", "300", "7,5", "500", "900"):
             self.assertNotIn(text, prompt)
+
+    def test_amounts_are_masked_in_project_names_and_before_long_text_is_cut(self):
+        config = json.loads(self.config.projects_config.read_text())
+        config["projects"].append({"name": "Support 95 EUR/h", "customer": "kettu.fi"})
+        self.config.projects_config.write_text(json.dumps(config))
+        self.use_ai("1: x")
+        row = dict(ROWS[0], project="Support 95 EUR/h", title="x" * 135 + " 95 EUR", evidence=["y" * 155 + " 95 EUR"])
+        self.assertEqual(self.call(action="suggest", rows=[row])[0], 200)
+        self.assertIn("Support …", self.prompt())
+        self.assertNotIn("95", self.prompt())
+
+    def test_an_empty_argument_is_allowed_but_not_an_empty_program(self):
+        path = self.home / "summarize.json"
+        path.write_text(json.dumps({"command": ["claude", "-p", "--tools", ""]}))
+        self.assertEqual(self.call(action="status")[1]["data"]["configured"], True)
+        path.write_text(json.dumps({"command": ["", "-p"]}))
+        self.assertEqual(self.call(action="status")[0], 400)
+
+    def test_save_writes_nothing_when_earlier_corrections_cannot_be_read(self):
+        ref = "2026-12-01T0905"
+        append_block_edits([BlockEdit(ref, "09:00", "10:00")], data_dir=self.home)
+        with patch("pathlib.Path.read_bytes", side_effect=OSError("disk")):
+            answer = self.call(action="save", lines=[{"refs": [ref], "text": "Sökning"}])[1]
+        self.assertFalse(answer["ok"])
+        self.assertEqual(load_block_edits(self.home)[ref], BlockEdit(ref, "09:00", "10:00"))
 
     def test_refuses_rows_for_two_customers_or_for_none(self):
         self.use_ai("1: x")

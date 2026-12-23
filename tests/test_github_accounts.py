@@ -121,14 +121,21 @@ class GithubAccountStoreTests(HomeCase):
 
 
 class GithubCollectTests(HomeCase):
-    def collect(self, web, token=None):
+    def run_source(self, web):
+        """Through the pipeline, which is where the report's source status is made."""
+        from core.pipeline import _run_collector
+
+        return _run_collector(SimpleNamespace(collector=lambda *_a: self.collect(web, raw=True), reason=""), [], T0, T1)
+
+    def collect(self, web, token=None, raw=False):
         fake = SimpleNamespace(
             cli_args=SimpleNamespace(github_user=None), github=gh, github_token=token,
             classify_project=lambda text, profiles: "P",
             make_event=lambda source, ts, detail, project: {"source": source, "timestamp": ts, "detail": detail, "project": project},
         )
         with patch.object(gh, "urlopen", web):
-            return [e["detail"] for e in runtime.RuntimeCollectors.collect_github(fake, [], T0, T1)]
+            events = runtime.RuntimeCollectors.collect_github(fake, [], T0, T1)
+        return events if raw else [e["detail"] for e in events]
 
     def test_each_account_asks_with_its_own_token(self):
         self.accounts(action="set", login="sara-dev", apiToken=OWN)
@@ -153,8 +160,11 @@ class GithubCollectTests(HomeCase):
         web = FakeWeb({"users/sara-dev/events": http_error(401), "users/sara-kund/events": [push("2", "kund/app")]})
         with self.assertLogs(level="WARNING") as logs:
             self.assertEqual(self.collect(web), ["push to kund/app (ref main)"])
-        self.assertIn("sara-dev", logs.output[0])
-        self.assertNotIn("tok_", logs.output[0])
+            events, status = self.run_source(web)
+        self.assertNotIn("tok_", str(logs.output))
+        self.assertTrue(status["enabled"])
+        self.assertEqual(len(events), 1)
+        self.assertIn("GitHub account skipped, sara-dev", status["reason"])
         web.answers["users/sara-kund/events"] = http_error(401)
         with self.assertRaises(RuntimeError):
             self.collect(web)
@@ -201,13 +211,21 @@ class ConnectionCheckTests(HomeCase):
 
     def test_github_names_a_token_of_another_login(self):
         self.accounts(action="set", login="sara-kund", apiToken=OWN)
+        events = "users/sara-kund/events"
+        for refused, state in ((http_error(403), "no_private_access"), (http_error(403, {"X-RateLimit-Remaining": "0"}), "unreachable")):
+            self.assertEqual(self.check(gh, FakeWeb({"user": {"login": "sara-kund"}, events: refused}), service="github", login="sara-kund"), state)
         for answer, state in (({"login": "Sara-Kund"}, "ok"), ({"login": "sara-dev"}, "other_account"), (http_error(401), "rejected"),
                               (http_error(403, {"X-RateLimit-Remaining": "0"}), "unreachable")):
-            self.assertEqual(self.check(gh, FakeWeb({"user": answer}), service="github", login="sara-kund"), state)
+            self.assertEqual(self.check(gh, FakeWeb({"user": answer, events: []}), service="github", login="sara-kund"), state)
 
     def test_github_without_a_token_only_looks_the_user_up(self):
         self.accounts(action="set", login="sara-dev")
         self.assertEqual(self.check(gh, FakeWeb({"users/sara-dev": {}}), service="github", login="sara-dev"), "public_only")
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "tok_shared"}):
+            shared = {"user": {"login": "someone"}, "users/sara-dev": {}, "users/sara-dev/events": []}
+            self.assertEqual(self.check(gh, FakeWeb(shared), service="github", login="sara-dev"), "public_only")
+            self.assertEqual(self.check(gh, FakeWeb({**shared, "user": {"login": "sara-dev"}}), service="github", login="sara-dev"), "ok")
+            self.assertEqual(self.check(gh, FakeWeb({**shared, "user": http_error(401)}), service="github", login="sara-dev"), "rejected")
         self.assertEqual(self.check(gh, FakeWeb({"users/sara-dev": http_error(404)}), service="github", login="sara-dev"), "not_found")
 
 

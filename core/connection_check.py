@@ -10,6 +10,7 @@ holds a key, and never repeats what the service wrote.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Optional
@@ -23,6 +24,7 @@ OK = "ok"
 PUBLIC_ONLY = "public_only"  # GitHub account without a token of its own
 REJECTED = "rejected"  # the service says the key is wrong, expired or lacks access
 NOT_FOUND = "not_found"  # the key works, but not this business, site, workspace or user
+NO_PRIVATE = "no_private_access"  # GitHub: right login, but the token may not read its events
 OTHER_ACCOUNT = "other_account"  # the token belongs to another GitHub login
 UNREACHABLE = "unreachable"  # no answer, or an error on the service's side
 MISSING = "missing"
@@ -91,15 +93,28 @@ def _check_github(login: str, data_dir: Optional[Path]) -> Dict[str, Any]:
 
     base = github.resolve_github_api_base()
     headers = {"User-Agent": github.USER_AGENT}
-    token = stored_token(login, data_dir)
+    user_url = f"{base}/users/{quote(login, safe='')}"
+    own = stored_token(login, data_dir)
+    # The same fallback as the collector: a shared GITHUB_TOKEN when the account has none.
+    token = own or (os.environ.get("GITHUB_TOKEN") or "").strip()
     if not token:
-        _get(github.urlopen, f"{base}/users/{quote(login, safe='')}", headers)
+        _get(github.urlopen, user_url, headers)
         return {"state": PUBLIC_ONLY}
-    who = _get(github.urlopen, f"{base}/user", {**headers, "Authorization": f"Bearer {token}"})
+    headers["Authorization"] = f"Bearer {token}"
+    who = _get(github.urlopen, f"{base}/user", headers)
     actual = str(who.get("login") or "") if isinstance(who, dict) else ""
     if actual.casefold() != login.casefold():
+        if not own:  # a shared token is expected to belong to someone else
+            _get(github.urlopen, user_url, headers)
+            return {"state": PUBLIC_ONLY}
         # GitHub would answer with public events only, without saying so.
         return {"state": OTHER_ACCOUNT, "actualLogin": actual}
+    try:
+        _get(github.urlopen, f"{user_url}/events?per_page=1", headers)
+    except HTTPError as exc:
+        if exc.code in (403, 404) and not _is_rate_limited(exc):
+            return {"state": NO_PRIVATE, "httpStatus": exc.code}
+        raise
     return {"state": OK}
 
 

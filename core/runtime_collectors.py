@@ -10,6 +10,14 @@ from collectors import calendar as calendar_collector, lovable_desktop as lovabl
 from core.noise_profiles import DEFAULT_LOVABLE_NOISE_PROFILE, DEFAULT_NOISE_PROFILE
 
 
+class NotedEvents(list):
+    """Collected events plus what the person should know about them (shown in ``collector_status``)."""
+
+    def __init__(self, events, note: str = "") -> None:
+        super().__init__(events)
+        self.note = note
+
+
 class RuntimeCollectors:
     def __init__(
         self,
@@ -385,9 +393,11 @@ class RuntimeCollectors:
                 failures.append(f"{u}: {exc}")
         if failures and not batches:
             raise RuntimeError("; ".join(failures))
-        for failure in failures:  # one expired token must not hide the other account
-            logging.warning("GitHub account skipped, %s", failure)
-        return merge_github_public_events(batches)
+        # One expired token must not hide the other account, nor go unnoticed.
+        note = "GitHub account skipped, " + "; ".join(failures) if failures else ""
+        if note:
+            logging.warning(note)
+        return NotedEvents(merge_github_public_events(batches), note)
 
     def collect_toggl(self, profiles, dt_from, dt_to):
         return self.toggl.collect_workspace_events(

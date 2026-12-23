@@ -299,7 +299,8 @@ class BackgroundDownloadTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ui = Path(tmp) / "hive"
             installer = HiveInstaller()
-            self.assertTrue(installer.start_download(ui, BASE + "gittan-hive.json", fetcher=_release(_tar(GOOD))))
+            self.assertTrue(installer.start_download(ui, BASE + "gittan-hive.json",
+                                                     fetcher=_release(_tar(GOOD), version="0.2.0")))
             installer.wait(10)
             self.assertEqual((installer.state, installer.kind), ("done", "download"))
             self.assertTrue((ui / "index.html").is_file())
@@ -333,13 +334,14 @@ class TooOldWebViewTest(unittest.TestCase):
     def _installed(self, version):
         self.ui.mkdir(exist_ok=True)
         (self.ui / "index.html").write_text("old", encoding="utf-8")
+        (self.ui / "hive-version.json").unlink(missing_ok=True)
         if version:
             (self.ui / "hive-version.json").write_text(json.dumps({"version": version}), encoding="utf-8")
 
-    def _refresh(self):
-        new = {**GOOD, "./hive-version.json": b'{"version": "0.2.0"}'}
+    def _refresh(self, published="0.2.0"):
+        new = {**GOOD, "./hive-version.json": json.dumps({"version": published}).encode()}
         installer = HiveInstaller()
-        with mock.patch("core.hive_release.fetch", _release(_tar(new), version="0.2.0")):
+        with mock.patch("core.hive_release.fetch", _release(_tar(new), version=published)):
             message = refresh_if_stale(self.ui, installer=installer)
             installer.wait(10)
         return message, installer
@@ -359,6 +361,15 @@ class TooOldWebViewTest(unittest.TestCase):
                 self.assertIsNone(message)
                 self.assertEqual(installer.state, "idle")
                 self.assertEqual((self.ui / "index.html").read_text(encoding="utf-8"), "old")
+
+    def test_a_source_that_is_too_old_replaces_nothing_and_says_why(self):
+        self._installed("0.1.1")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            _, installer = self._refresh(published="0.1.5")
+        self.assertEqual(installer.state, "failed")
+        self.assertIn("needs web view 0.2.0 or newer", err.getvalue())
+        self.assertEqual((self.ui / "index.html").read_text(encoding="utf-8"), "old")
 
     def test_says_what_to_run_when_downloads_are_off(self):
         self._installed("0.1.1")

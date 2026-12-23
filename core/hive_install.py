@@ -34,6 +34,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -238,10 +239,13 @@ class HiveInstaller:
             if (ui_dir / "index.html").is_file() and not too_old(ui_dir):
                 self._finish("done")
                 return
-            manifest = install_release(ui_dir, location=location, fetcher=fetcher or fetch)
+            manifest = install_release(ui_dir, location=location, fetcher=fetcher or fetch, compatible_only=True)
             self._finish("done", f"version {manifest.version}")
         except HiveReleaseError as exc:
             self._finish("failed", str(exc))
+            if (ui_dir / "index.html").is_file():
+                # The old page is still served, so the status page never shows the reason.
+                print(f"The web view was not updated: {exc}", file=sys.stderr, flush=True)
         finally:
             lock.release()
 

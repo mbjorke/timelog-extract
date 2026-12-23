@@ -16,7 +16,7 @@ next, and does it belong in this repo?*
 - implementation_status: `built`
 - created_at: `2026-11-26`
 - last_updated_at: `2026-12-24`
-- implementation.pr: `pending`
+- implementation.pr: `#641`
 - implementation.branch: `claude/project-thread-3xc71d`
 - implementation.commits: `[]`
 - validation.evidence: `tests/test_mcp_tools.py`, `tests/test_mcp_protocol.py`, `tests/test_mcp_setup.py`; the official MCP client (2.4.1) against a synthetic home, both protocol generations. Not yet tried with a real assistant

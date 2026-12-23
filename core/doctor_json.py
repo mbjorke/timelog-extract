@@ -40,7 +40,7 @@ FIXES: dict[str, str] = {
     "cli_shadow": "Another, older Gittan install runs instead of this one. Reinstall with `curl -fsSL https://gittan.sh/install | bash`, then open a new terminal.",
     "git_repo_missing": "A project's git_repo path no longer exists. Update git_repo in timelog_projects.json to the repository's current path.",
     "claude_retention": (
-        "Claude Code deletes old chats, and their hours go with them. To keep a year, add "
+        "Claude Code deletes old chats. Hours Gittan has not read by then can be lost. To keep a year, add "
         '"cleanupPeriodDays": 365 to ~/.claude/settings.json. Gittan never changes that file.'
     ),
 }

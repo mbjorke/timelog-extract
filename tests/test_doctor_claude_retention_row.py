@@ -55,7 +55,8 @@ class ClaudeRetentionRowTests(unittest.TestCase):
         self.assertEqual((check["status"], check["fix"]), ("ok", None))
 
     def test_unusable_values_fall_back_to_the_default(self):
-        for text in ("{not json", "[]", '{"cleanupPeriodDays": 0}', '{"cleanupPeriodDays": true}', '{"cleanupPeriodDays": "365"}'):
+        values = ("0", "true", '"365"', "NaN", "Infinity", "-Infinity", "1e309")
+        for text in ("{not json", "[]", *(f'{{"cleanupPeriodDays": {value}}}' for value in values)):
             with self.subTest(text=text):
                 self._settings(text)
                 self.assertEqual(claude_cleanup_days(self.home), 30)

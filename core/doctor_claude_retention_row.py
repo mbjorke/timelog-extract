@@ -11,6 +11,7 @@ person's own choice, since keeping chats longer also keeps their content longer.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,9 @@ def claude_cleanup_days(home: Path) -> int:
     except (OSError, ValueError):
         return CLAUDE_DEFAULT_CLEANUP_DAYS
     value = settings.get("cleanupPeriodDays") if isinstance(settings, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return CLAUDE_DEFAULT_CLEANUP_DAYS
+    if not math.isfinite(value) or value < 1:
         return CLAUDE_DEFAULT_CLEANUP_DAYS
     return int(value)
 
@@ -49,7 +52,7 @@ def add_claude_retention_row(
     table.add_row(
         ROW_NAME,
         warn_icon,
-        f"[{style_muted}]Claude Code deletes chats after {days} days, and their hours go with them. "
+        f"[{style_muted}]Claude Code deletes chats after {days} days. Hours Gittan has not read by then can be lost. "
         'To keep a year, set "cleanupPeriodDays": 365 in ~/.claude/settings.json. '
         f"Gittan never changes that file.[/{style_muted}]",
     )

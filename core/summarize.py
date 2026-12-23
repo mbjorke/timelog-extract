@@ -107,16 +107,15 @@ EVIDENCE_NOTE = {
 }
 
 
-def _evidence(row: dict) -> list[str]:
-    """The row's evidence lines, cleaned and capped; raises SummarizeError on a bad shape."""
-    raw = row.get("evidence")
+def clean_evidence(raw: object) -> list[str]:
+    """A row's evidence lines, cleaned and capped; raises SummarizeError on a bad shape."""
     if raw is None:
         return []
     if not isinstance(raw, list) or not all(isinstance(e, str) for e in raw):
         raise SummarizeError("evidence must be a list of strings")
     out: list[str] = []
     for item in raw:
-        text = _cell(URL_RE.sub("", item), MAX_EVIDENCE_CHARS).strip(" —-")
+        text = clean_cell(URL_RE.sub("", item), MAX_EVIDENCE_CHARS).strip(" —-")
         if text and text not in out:
             out.append(text)
         if len(out) >= MAX_EVIDENCE_PER_ROW:
@@ -148,12 +147,13 @@ def configured_command(data_dir: Optional[Path] = None) -> Optional[list[str]]:
             command = shlex.split(command)
         except ValueError as exc:
             raise SummarizeError(f"{path.name}: command cannot be read: {exc}") from exc
-    if not isinstance(command, list) or not command or not all(isinstance(p, str) and p for p in command):
+    # An argument may be empty (`--tools ""`); the program may not.
+    if not isinstance(command, list) or not command or not all(isinstance(p, str) for p in command) or not command[0]:
         raise SummarizeError(f'{path.name} needs {{"command": ["program", "arg", ...]}}')
     return command
 
 
-def _cell(value: object, limit: int) -> str:
+def clean_cell(value: object, limit: int) -> str:
     return " ".join(str(value if value is not None else "").split())[:limit].replace("|", "/")
 
 
@@ -180,13 +180,13 @@ def build_prompt(body: dict) -> str:
             raise SummarizeError("hours must be a number from 0 to 24")
         total += float(hours)
         lines.append(
-            f"{_cell(row.get('date'), 10)} | {_cell(row.get('project'), 60)} | {float(hours):.2f}h | "
-            f"{_cell(row.get('tag'), 20)} | {_cell(row.get('title'), 140)}"
+            f"{clean_cell(row.get('date'), 10)} | {clean_cell(row.get('project'), 60)} | {float(hours):.2f}h | "
+            f"{clean_cell(row.get('tag'), 20)} | {clean_cell(row.get('title'), 140)}"
         )
-        for item in _evidence(row)[:evidence_left]:
+        for item in clean_evidence(row.get("evidence"))[:evidence_left]:
             lines.append(f"    {'Underlag' if language == 'sv' else 'Evidence'}: {item}")
             evidence_left -= 1
-    period = _cell(body.get("range") or "", 80) or "this week"
+    period = clean_cell(body.get("range") or "", 80) or "this week"
     note = f"\n{EVIDENCE_NOTE[language]}" if evidence_left < MAX_EVIDENCE_TOTAL else ""
     return (
         f"{prompts[language]}{note}\n\nPeriod: {period}\nTotal: {total:.2f} h\n\n"
@@ -194,8 +194,8 @@ def build_prompt(body: dict) -> str:
     )
 
 
-def summarize(body: dict, data_dir: Optional[Path] = None) -> dict:
-    """Run the configured command with the prompt on stdin. Returns the bridge answer."""
+def run_ai(prompt: str, data_dir: Optional[Path] = None) -> dict:
+    """Run the configured command with ``prompt`` on stdin. Returns the bridge answer."""
     command = configured_command(data_dir)
     if command is None:
         return {
@@ -204,7 +204,6 @@ def summarize(body: dict, data_dir: Optional[Path] = None) -> dict:
             "error": "No AI command configured. Set GITTAN_SUMMARIZE_CMD (e.g. 'ollama run llama3.2' or 'claude -p') "
             "or write ~/.gittan/summarize.json, then restart gittan serve.",
         }
-    prompt = build_prompt(body)
     try:
         done = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
     except FileNotFoundError:
@@ -217,3 +216,10 @@ def summarize(body: dict, data_dir: Optional[Path] = None) -> dict:
     if done.returncode != 0 or not text:
         return {"ok": False, "configured": True, "error": (done.stderr.strip() or "no output")[:2000]}
     return {"ok": True, "configured": True, "text": text, "engine": Path(command[0]).name}
+
+
+def summarize(body: dict, data_dir: Optional[Path] = None) -> dict:
+    """Week summary or invoice text for the rows in ``body``, from the configured command."""
+    if configured_command(data_dir) is None:
+        return run_ai("", data_dir)  # says how to configure one, before the rows are judged
+    return run_ai(build_prompt(body), data_dir)

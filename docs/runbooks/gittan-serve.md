@@ -72,6 +72,7 @@ call the bridge. A hosted web view must be named with `--allow-origin` (or
 | `/__gittan/intent` | `{"action": "show", "from"?: "YYYY-MM-DD", "to"?: "YYYY-MM-DD"}` / `{"action": "set", "bindings": [{"session": "...", "project": "..."}]}` | chat sessions with hours but no project (last 7 days when `from` is omitted), and binding one to a configured project. Same append-only `intent-capture.jsonl` as `gittan intent` (`via: "hive"`); every binding is checked before any is written. Saving clears the report cache. |
 | `/__gittan/block-edits` | `{"action": "show", "from"?: "YYYY-MM-DD", "to"?: "YYYY-MM-DD"}` / `{"action": "set", "edits": [{"ref": "YYYY-MM-DDTHHMM", "start"?: "HH:MM", "end"?: "HH:MM", "text"?: "..."}]}` | corrected start/end and invoice text for one block, keyed by its observed start (the same ref confirmed hours carry). Append-only `block-edits.jsonl`, latest wins; an item with only `ref` undoes the correction. The evidence is not changed, and hours on an invoice still come from `/__gittan/reported`. The text replaces the project name on NoCFO draft rows. |
 | `/__gittan/summarize` | `{"range": "...", "rows": [...], "language": "sv", "purpose"?: "week" \| "invoice"}` | your AI command, see below. `invoice` writes customer-facing invoice text (no amounts, no review notes). A row may carry `evidence: [string]` (the session's commit messages, AI chat titles, page titles; max 12 per row, links stripped) so the AI can say what was done. |
+| `/__gittan/invoice-lines` | `{"action": "status"}` / `{"action": "suggest", "rows": [{"id": "...", "day": "YYYY-MM-DD", "project": "...", "title"?: "...", "evidence"?: [string]}], "language"?: "sv" \| "en"}` / `{"action": "save", "lines": [{"refs": ["YYYY-MM-DDTHHMM"], "text": "..."}]}` | invoice text per row from your AI command, see below. All rows must be for one customer. `suggest` saves nothing and returns `null` for a row the AI could not write, or where it stated hours or money. `save` stores the texts you accepted as `block-edits`, keeping corrected times. `status` says which AI is configured and where the prompt goes (`local`, `claude` or `unknown`). |
 
 ## Read-only status routes (GET)
 
@@ -104,6 +105,27 @@ cannot choose it.
 Privacy depends on the command: with Ollama the rows never leave the machine.
 With `claude -p` (or any other cloud-backed CLI) the prompt goes to that
 service under your own account.
+
+For `claude`, this form is safer than plain `claude -p`: no tools, no hooks or
+project files, and no saved session that Gittan would later count as work.
+
+```json
+{"command": ["claude", "-p", "--safe-mode", "--tools=", "--no-session-persistence"]}
+```
+
+## Invoice lines that follow the customer's style
+
+`/__gittan/invoice-lines` asks the same AI for one short text per project and
+day. It is told nothing about hours or prices. Before it writes, it reads two
+things about that one customer, never about another:
+
+- `~/.gittan/invoice/customers/<slug>.style.md`, next to the customer's `.yaml`.
+  Optional free text: wording rules, words to avoid, lines from old invoices. The
+  first 6,000 characters are used. Lines that state hours or money are left out.
+- The latest 20 texts you accepted for that customer's confirmed time. A text keeps
+  the customer it was written for: move the project to another customer, and its
+  old texts are not shown to the AI for the new one. Texts saved before Gittan
+  kept the customer, or before the time was confirmed, are not used as examples.
 
 ### Serve token
 

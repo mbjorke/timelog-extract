@@ -54,12 +54,22 @@ class ClaudeRetentionRowTests(unittest.TestCase):
         check = _check(self.home)
         self.assertEqual((check["status"], check["fix"]), ("ok", None))
 
-    def test_unusable_values_fall_back_to_the_default(self):
+    def test_broken_settings_mean_a_paused_clean_up(self):
         values = ("0", "true", '"365"', "NaN", "Infinity", "-Infinity", "1e309")
         for text in ("{not json", "[]", *(f'{{"cleanupPeriodDays": {value}}}' for value in values)):
             with self.subTest(text=text):
                 self._settings(text)
-                self.assertEqual(claude_cleanup_days(self.home), 30)
+                self.assertIsNone(claude_cleanup_days(self.home))
+        (self.home / ".claude" / "projects").mkdir(parents=True)
+        check = _check(self.home)
+        self.assertEqual((check["status"], check["fix"]), ("ok", None))
+        self.assertIn("paused", check["detail"])
+
+    def test_missing_key_is_the_default_and_a_huge_number_is_kept(self):
+        self._settings("{}")
+        self.assertEqual(claude_cleanup_days(self.home), 30)
+        self._settings('{"cleanupPeriodDays": 1' + "0" * 309 + "}")
+        self.assertEqual(claude_cleanup_days(self.home), 10**309)
 
     def test_settings_file_is_left_alone(self):
         (self.home / ".claude" / "projects").mkdir(parents=True)

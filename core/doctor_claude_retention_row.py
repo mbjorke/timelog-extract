@@ -22,18 +22,23 @@ GITTAN_READS_BACK_DAYS = 90
 ROW_NAME = "Claude Code history"
 
 
-def claude_cleanup_days(home: Path) -> int:
-    """Days Claude Code keeps chats, from the user's own settings file, else its default."""
+def claude_cleanup_days(home: Path) -> int | None:
+    """Days Claude Code keeps chats, or None while a broken settings file pauses its clean-up."""
+    path = home / ".claude" / "settings.json"
     try:
-        settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return CLAUDE_DEFAULT_CLEANUP_DAYS
     except (OSError, ValueError):
-        return CLAUDE_DEFAULT_CLEANUP_DAYS
-    value = settings.get("cleanupPeriodDays") if isinstance(settings, dict) else None
+        return None
+    if not isinstance(settings, dict):
+        return None
+    value = settings.get("cleanupPeriodDays", CLAUDE_DEFAULT_CLEANUP_DAYS)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return CLAUDE_DEFAULT_CLEANUP_DAYS
-    if not math.isfinite(value) or value < 1:
-        return CLAUDE_DEFAULT_CLEANUP_DAYS
-    return int(value)
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return int(value) if value >= 1 else None
 
 
 def add_claude_retention_row(
@@ -46,6 +51,10 @@ def add_claude_retention_row(
 ) -> None:
     """Warn when Claude Code deletes chats sooner than Gittan reads back."""
     days = claude_cleanup_days(home)
+    if days is None:
+        detail = "Claude Code has paused its clean-up: ~/.claude/settings.json has an error. Run /status in Claude Code"
+        table.add_row(ROW_NAME, ok_icon, f"[{style_muted}]{detail}[/{style_muted}]")
+        return
     if days >= GITTAN_READS_BACK_DAYS:
         table.add_row(ROW_NAME, ok_icon, f"[{style_muted}]Claude Code keeps chats for {days} days[/{style_muted}]")
         return

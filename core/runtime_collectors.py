@@ -218,6 +218,18 @@ class RuntimeCollectors:
             profiles, dt_from, dt_to, data_dir, self.classify_project, self.make_event
         )
 
+    def collect_lovable_account(self, profiles, dt_from, dt_to):
+        from collectors.lovable_account import collect_lovable_account
+        from core.config import gittan_data_dir
+
+        data_dir = gittan_data_dir(None if self.home == Path.home() else self.home)
+        events, note = collect_lovable_account(
+            profiles, dt_from, dt_to, data_dir, self.classify_project, self.make_event
+        )
+        if note:
+            logging.warning(note)
+        return NotedEvents(events, note)
+
     def collect_conductor(self, profiles, dt_from, dt_to):
         from collectors.conductor import collect_conductor
 

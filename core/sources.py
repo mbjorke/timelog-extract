@@ -7,6 +7,7 @@ TOGGL_SOURCE = "Toggl"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
 GIT_COMMITS_SOURCE = "Git commits"
+LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
 
 SOURCE_ORDER = [
     "Claude Code CLI",
@@ -30,6 +31,7 @@ SOURCE_ORDER = [
     "Apple Mail",
     "Chrome",
     "WordPress",
+    LOVABLE_ACCOUNT_SOURCE,
     "Lovable (web)",
     "Lovable (desktop)",
     GITHUB_SOURCE,
@@ -45,6 +47,7 @@ AI_SOURCES = {
     "Claude Desktop (Code)",
     "Gemini CLI",
     "Lovable (desktop)",
+    LOVABLE_ACCOUNT_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Codex IDE",
     "Conductor",
@@ -75,6 +78,9 @@ SOURCE_ROLES = {
     # One event per message typed into a cloud session (phone, web, desktop
     # app); see collectors/cloud_sessions.py.
     "Claude Code (cloud)": DIRECT_WORK_EVIDENCE,
+    # One event per prompt the person sent to Lovable, read from their own
+    # account; see collectors/lovable_account.py.
+    LOVABLE_ACCOUNT_SOURCE: DIRECT_WORK_EVIDENCE,
     "Claude.ai (web)": PASSIVE_CONTEXT,
     "Gemini (web)": PASSIVE_CONTEXT,
     "Gemini CLI": DIRECT_WORK_EVIDENCE,
@@ -145,6 +151,8 @@ ATTENDED_SOURCES = {
     "Lovable (desktop)",
     # Lovable (web) is the same product in Chrome (lovable.dev / *.lovableproject.com).
     "Lovable (web)",
+    # Each event is a prompt the person sent, so the person was there.
+    LOVABLE_ACCOUNT_SOURCE,
     "Chrome",
     "WordPress",
     "Apple Mail",

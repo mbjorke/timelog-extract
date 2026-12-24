@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Feat: `gittan lovable connect` signs in to your own Lovable account in the
+  browser (read-only, on any Lovable plan) and counts the work in your Lovable
+  projects, also what you did on the phone or another computer. Each prompt you
+  sent becomes an event named after the project and what Lovable changed. Prompt
+  text is never stored. Projects someone else owns count only after
+  `gittan lovable include`, because Lovable does not say who wrote a prompt.
+  `/__gittan/lovable-account` does the same from the web view.
+- Feat: `Lovable (desktop)` rows show the project's name instead of its id once
+  the account is connected.
+
 ## 0.7.0 - 2026-12-24
 
 - Security: every data route on `gittan serve` needs a per-machine token

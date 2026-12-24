@@ -45,9 +45,11 @@ def known_projects(projects_config: Path) -> List[str]:
 
 
 def default_collector(profiles, dt_from, dt_to) -> List[Dict[str, Any]]:
+    from collectors.lovable_account import stored_lovable_events
     from core.session_capture import collect_device_events, device_name
 
-    return collect_device_events(profiles, dt_from, dt_to, home=Path.home(), device=device_name(None))
+    events = collect_device_events(profiles, dt_from, dt_to, home=Path.home(), device=device_name(None))
+    return events + stored_lovable_events(profiles, dt_from, dt_to)
 
 
 def _window(body: dict) -> Tuple[datetime, datetime]:

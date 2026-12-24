@@ -414,6 +414,7 @@ def collect_runtime_events(
         collect_zed=runtime_collectors.collect_zed,
         collect_conductor=runtime_collectors.collect_conductor,
         collect_cloud_sessions=runtime_collectors.collect_cloud_sessions,
+        collect_lovable_account=runtime_collectors.collect_lovable_account,
         calendar_has_selection=bool(runtime_collectors.calendar_roles()),
     )
 

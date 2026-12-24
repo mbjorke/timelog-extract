@@ -109,6 +109,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": ""
     },
+    "Lovable (account)": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Lovable is not connected (gittan lovable connect)"
+    },
     "Lovable (desktop)": {
       "enabled": true,
       "events": 0,

@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -113,7 +114,7 @@ class TogglEntriesTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 1)
 
     def test_failures_have_a_code(self):
-        for error, code in ((self.http_error(403), "rejected"), (self.http_error(503), "unreachable"), (URLError("no route"), "unreachable")):
+        for error, code in ((self.http_error(403), "rejected"), (self.http_error(503), "unreachable"), (URLError("no route"), "unreachable"), (IncompleteRead(b"["), "unreachable")):
             self.answer = error
             self.assertEqual(self.ask()["data"]["code"], code)
         self.answer = {"not": "a list"}

@@ -13,6 +13,7 @@ when, how long and for whom.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -153,10 +154,10 @@ def toggl_entries(body: dict, projects_config: Path) -> Dict[str, Any]:
             except HTTPError as exc:
                 if exc.code in (402, 429):
                     pause = _seconds_until_reset(exc)
-                    _KEPT["paused_until"] = now + pause
+                    _KEPT["paused_until"] = monotonic() + pause
                     return _fail("quota", retryAfterSeconds=int(pause), httpStatus=exc.code)
                 return _fail("rejected" if exc.code in (401, 403) else "unreachable", httpStatus=exc.code)
-            except (RuntimeError, OSError, ValueError):
+            except (RuntimeError, OSError, ValueError, HTTPException):  # HTTPException: cut off midway
                 return _fail("unreachable")
             hit = {"from": day_from, "to": day_to, "at": now, "entries": entries}
             reads.append(hit)

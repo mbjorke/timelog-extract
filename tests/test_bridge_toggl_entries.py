@@ -13,6 +13,7 @@ from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 
 from core import bridge_toggl_entries as route
 from core.bridge_reported import BadRequest
@@ -120,13 +121,51 @@ class TogglEntriesTests(unittest.TestCase):
         self.answer = {"not": "a list"}
         self.assertEqual(self.ask()["data"]["code"], "unreachable")
 
+    def test_asks_far_enough_back_for_a_night_east_of_utc(self):
+        # Starts 12 December in UTC, ends 00:30 on the 14th at UTC+13.
+        self.answer = [raw("2026-12-12T23:30:00Z", 12 * 3600)]
+        with patch.dict(os.environ, {"TZ": "UTC-13"}):
+            time.tzset()
+            entries = self.ask(**{"from": "2026-12-14", "to": "2026-12-14"})["data"]["entries"]
+        self.assertEqual([e["end"] for e in entries], ["2026-12-14T00:30:00"])
+        self.assertIn("start_date=2026-12-12&end_date=2026-12-16", self.requests[0].full_url)
+
+    def test_a_changed_clock_reads_again(self):
+        self.answer = [raw("2026-12-14T07:00:00Z", 60)]
+        self.ask()
+        with patch.dict(os.environ, {"TZ": "UTC-3"}):
+            time.tzset()
+            entries = self.ask()["data"]["entries"]
+        self.assertEqual(entries[0]["start"], "2026-12-14T10:00:00")
+        self.assertEqual(len(self.requests), 2)
+
+    def test_a_full_answer_is_read_in_halves(self):
+        everything = [raw(f"2026-12-{day}T07:00:00Z", 60, id=day) for day in range(14, 20)]
+
+        def capped(req, timeout=0):
+            self.requests.append(req)
+            query = parse_qs(urlsplit(req.full_url).query)
+            first, last = query["start_date"][0], query["end_date"][0]
+            found = [e for e in everything if first <= e["start"][:10] <= last]
+            return io.BytesIO(json.dumps(found[:4]).encode())
+
+        with patch.object(route, "MAX_ENTRIES", 4), patch.object(route.toggl, "urlopen", capped):
+            entries = self.ask()["data"]["entries"]
+        self.assertEqual([e["start"][8:10] for e in entries], ["14", "15", "16", "17", "18", "19"])
+
+    def test_a_day_too_full_to_read_is_no_answer(self):
+        self.answer = [raw("2026-12-14T07:00:00Z", 60)]
+        with patch.object(route, "MAX_ENTRIES", 1):
+            self.assertEqual(self.ask()["data"]["code"], "unreachable")
+
     def test_no_key_asks_nothing(self):
         with patch.dict(os.environ, {"TOGGL_API_TOKEN": ""}):
             self.assertEqual(self.ask()["data"]["code"], "missing_credentials")
         self.assertEqual(self.requests, [])
 
     def test_bad_days(self):
-        for body in ({}, {"from": "2026-12-20", "to": "2026-12-14"}, {"from": "2026-01-01", "to": "2026-12-14"}):
+        for body in ({}, {"from": "2026-12-20", "to": "2026-12-14"}, {"from": "2026-01-01", "to": "2026-12-14"},
+                     {"from": "0001-01-01", "to": "0001-01-02"}, {"from": "9999-12-30", "to": "9999-12-31"}):
             with self.assertRaises(BadRequest):
                 route.toggl_entries(body, self.config)
 

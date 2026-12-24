@@ -32,6 +32,9 @@ KEEP_SECONDS = 600.0
 REFRESH_SECONDS = 60.0
 MAX_DAYS = 62  # a month on screen, with the weeks around it
 QUOTA_PAUSE_SECONDS = 300.0
+# Toggl is reported to stop at 1000 entries without saying so. A cut-off list would
+# show logged work as missing, so a full one is read again in halves.
+MAX_ENTRIES = 1000
 
 _LOCK = Lock()
 _KEPT: Dict[str, Any] = {}
@@ -85,18 +88,36 @@ def _entry(raw: Dict[str, Any], now: datetime) -> Optional[Dict[str, Any]]:
     }
 
 
-def _read(token: str, day_from: str, day_to: str) -> List[Dict[str, Any]]:
-    # A day extra at each end: Toggl counts days in UTC, and an entry may run past midnight.
-    start = date.fromisoformat(day_from) - timedelta(days=1)
-    end = date.fromisoformat(day_to) + timedelta(days=2)
+def _asked_days(day_from: str, day_to: str) -> Tuple[date, date]:
+    """First day and day after the last to ask Toggl for.
+
+    Toggl picks entries by the UTC day they start. Two days back covers an entry that
+    runs past midnight also far east of UTC, where the local day starts the day before.
+    """
+    return date.fromisoformat(day_from) - timedelta(days=2), date.fromisoformat(day_to) + timedelta(days=2)
+
+
+def _fetch(token: str, start: date, end: date) -> List[Dict[str, Any]]:
     url = f"{toggl.TOGGL_API_BASE}/api/v9/me/time_entries?start_date={start}&end_date={end}&meta=true"
     raw = _get(toggl.urlopen, url, {"Authorization": toggl._toggl_auth_header(token)})
     if raw is None:  # Toggl may write "no entries" as null
         raw = []
     if not isinstance(raw, list):
         raise ValueError("not a list of time entries")
+    if len(raw) < MAX_ENTRIES:
+        return [r for r in raw if isinstance(r, dict)]
+    if (end - start).days <= 1:
+        raise ValueError("more time entries in a day than Toggl returns")
+    middle = start + (end - start) // 2
+    # Whether end_date itself is included is undocumented, so an entry may come twice.
+    both = _fetch(token, start, middle) + _fetch(token, middle, end)
+    return list({r.get("id"): r for r in both}.values())
+
+
+def _read(token: str, day_from: str, day_to: str) -> List[Dict[str, Any]]:
+    raw = _fetch(token, *_asked_days(day_from, day_to))
     now = datetime.now(timezone.utc)
-    entries = [_entry(r, now) for r in raw if isinstance(r, dict)]
+    entries = [_entry(r, now) for r in raw]
     return sorted((e for e in entries if e), key=lambda e: e["start"])
 
 
@@ -125,6 +146,10 @@ def _window(body: dict) -> Tuple[str, str]:
         raise BadRequest("from must be on or before to")
     if days >= MAX_DAYS:
         raise BadRequest(f"at most {MAX_DAYS} days at a time")
+    try:
+        _asked_days(day_from, day_to)
+    except OverflowError:
+        raise BadRequest("day out of range") from None
     return day_from, day_to
 
 
@@ -144,7 +169,9 @@ def toggl_entries(body: dict, projects_config: Path) -> Dict[str, Any]:
             _KEPT.update(token=token, reads=[], paused_until=0.0)
         now = monotonic()
         keep = REFRESH_SECONDS if body.get("refresh") is True else KEEP_SECONDS
-        reads = [r for r in _KEPT["reads"] if now - r["at"] < KEEP_SECONDS]
+        # Kept entries are written on the clock of their reading: a clock change or a trip ends them.
+        offset = datetime.now().astimezone().utcoffset()
+        reads = [r for r in _KEPT["reads"] if now - r["at"] < KEEP_SECONDS and r["offset"] == offset]
         hit = next((r for r in reversed(reads) if r["from"] <= day_from and r["to"] >= day_to and now - r["at"] < keep), None)
         if hit is None:
             if now < _KEPT["paused_until"]:
@@ -159,7 +186,7 @@ def toggl_entries(body: dict, projects_config: Path) -> Dict[str, Any]:
                 return _fail("rejected" if exc.code in (401, 403) else "unreachable", httpStatus=exc.code)
             except (RuntimeError, OSError, ValueError, HTTPException):  # HTTPException: cut off midway
                 return _fail("unreachable")
-            hit = {"from": day_from, "to": day_to, "at": now, "entries": entries}
+            hit = {"from": day_from, "to": day_to, "at": now, "offset": offset, "entries": entries}
             reads.append(hit)
         _KEPT["reads"] = reads
     names = _gittan_projects(projects_config)

@@ -80,6 +80,7 @@ def record_intent(
     key_kind: str = "session",
     via: str = "cli",
     note: str = "",
+    answer_quote: str = "",
     home: Optional[Path] = None,
     path: Optional[Path] = None,
     captured_at: Optional[Any] = None,
@@ -105,6 +106,9 @@ def record_intent(
         "via": str(via or "cli"),
         "note": str(note or ""),
     }
+    if answer_quote:
+        # An assistant wrote this for the person: keep what the person said.
+        record["answer_quote"] = str(answer_quote)
     target = Path(path) if path is not None else intent_path(home)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as handle:

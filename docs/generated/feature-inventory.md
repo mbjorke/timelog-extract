@@ -8,7 +8,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 40 |
+| Commands | 42 |
 | Command groups | 2 |
 | Collectors | 23 |
 | Per-project config fields | 18 |
@@ -29,6 +29,8 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | — | `intent` | Ask which project each unattributed chat session belongs to. | [session-intent-binding-task](../task-prompts/session-intent-binding-task.md) · built |
 | — | `jira-sync` | Sync TIMELOG-derived hours to Jira worklogs. | (no spec) |
 | — | `map` | Map git remotes and new GitHub repos to projects — nothing saved without approval. | [map-customer-first-flow](../task-prompts/map-customer-first-flow.md) · `not built` |
+| — | `mcp` | Let an AI chat ask about your hours (MCP server; AI apps start it, see mcp-setup). | [gittan-mcp-chat-to-invoice-task](../task-prompts/gittan-mcp-chat-to-invoice-task.md) · `built` |
+| — | `mcp-setup` | Connect Gittan to Claude Desktop, Claude Code or Cursor, so you can ask about your hours there. | [gittan-mcp-chat-to-invoice-task](../task-prompts/gittan-mcp-chat-to-invoice-task.md) · `built` |
 | — | `nocfo-invoice` | Create NoCFO sales-invoice DRAFTS from approved (confirmed) hours. Never accepts or sends. | [nocfo-draft-invoice-task](../task-prompts/nocfo-draft-invoice-task.md) · built |
 | — | `onboard` | First customer and project without prompts; without --customer, show what is set up. | (no spec) |
 | — | `project-totals` | Total hours per project so far, from data already on disk (no collectors run). | (no spec) |

@@ -186,6 +186,7 @@ Layered docs so you can go shallow or deep:
 
 - **Find any category of doc** — [`docs/README.md`](docs/README.md) is the map.  
 - **See how vision, scope, and metrics fit together** — [`docs/product/vision-documents.md`](docs/product/vision-documents.md).  
+- **Ask about your hours in Claude or Cursor** — `gittan mcp-setup`, see [`docs/runbooks/gittan-mcp.md`](docs/runbooks/gittan-mcp.md).  
 - **Use the Cursor companion (optional)** — [`cursor-extension/README.md`](cursor-extension/README.md).  
 - **Call the same engine from a script** — `python3 scripts/run_engine_report.py --today --pdf`.
 

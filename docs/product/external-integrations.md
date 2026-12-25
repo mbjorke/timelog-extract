@@ -147,6 +147,8 @@ or a web UI.
   truth payload v1 via `core/engine_api.py`). An AI runtime / skill layer
   orchestrates commands and renders answers — no MCP, no protocol layer, no
   hosted component. This phase is mostly documentation + skill polish.
+- For assistants without a terminal (Claude Desktop and similar) there is a local
+  MCP server on the same engine: `gittan mcp`, see `docs/runbooks/gittan-mcp.md`.
 
 ### Phase 2 — hybrid hosted surface (GitHub Marketplace app, #242)
 

@@ -57,6 +57,7 @@ from core.nocfo_invoice import (
     blocking_op,
     build_drafts,
     build_mapping,
+    invoiced_meanwhile,
     missing_receiver_fields,
     op_period,
     oplog_lock,
@@ -233,7 +234,7 @@ def nocfo_invoice(
                     typer.echo(_skip_reason(prior))
                     skipped += 1
                     continue
-                if not force_new and invoiced_hours() != already:
+                if not force_new and invoiced_meanwhile(draft, already):
                     typer.echo("Skipped: hours were invoiced while you decided. Nothing was sent. Run this again.")
                     skipped += 1
                     continue
@@ -281,7 +282,6 @@ def nocfo_invoice(
         try:
             customer = customer_of([r.project for r, _ in draft.rows], billing_layer(payload))
             record_invoiced_draft(draft, body, invoice_id, customer)
-            already = invoiced_hours()
         except (OSError, InvoicedTimeError) as exc:
             typer.echo(f"Warning: could not remember which hours draft {invoice_id} holds ({exc}). The period stays blocked instead.")
         try:

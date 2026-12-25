@@ -55,6 +55,7 @@ from core.nocfo_invoice import (
     blocking_op,
     build_drafts,
     build_mapping,
+    invoiced_meanwhile,
     missing_receiver_fields,
     missing_receiver_message,
     oplog_lock,
@@ -637,7 +638,7 @@ def _run_nocfo_create(
                     skipped += 1
                     results.append(entry)
                     continue
-                if not req.force_new and invoiced_hours(data_dir) != already:
+                if not req.force_new and invoiced_meanwhile(draft, already, data_dir):
                     raise NocfoOplogError("Hours were invoiced while this draft was being made. Nothing was sent. Preview again.")
                 if (
                     fresh_prior
@@ -726,7 +727,6 @@ def _run_nocfo_create(
             # First: until the rows are kept, the op-log below is what stops a repeat.
             customer = customer_of([r.project for r, _ in draft.rows], billing_layer(config_payload, data_dir))
             record_invoiced_draft(draft, body, invoice_id, customer, data_dir=data_dir)
-            already = invoiced_hours(data_dir)
         except (OSError, InvoicedTimeError) as exc:
             kept_warn = f"Warning: could not remember which hours draft {invoice_id} holds ({exc}). The period stays blocked instead."
             warnings.append(kept_warn)

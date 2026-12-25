@@ -3,7 +3,9 @@
 - ``show``: every record in force (``core/invoiced_time.py``).
 - ``record``: hours that leave Gittan in a work report, to be invoiced somewhere else.
   Only approved hours that no invoice holds yet are taken. The price comes from the
-  customer file, never from the request.
+  customer file, never from the request. A NoCFO draft whose rows Gittan does not know
+  (made before they were kept, or never answered) stops it with ``code: maybe_invoiced``
+  until the person has looked and sends ``checked: true``.
 - ``pdf``: the work report of a record, as often as it is needed.
 - ``undo``: the report was not invoiced after all, or the draft was deleted.
 """
@@ -27,7 +29,14 @@ from core.invoiced_time import (
     still_to_invoice,
     undo_invoiced,
 )
-from core.nocfo_invoice import oplog_lock
+from core.nocfo_invoice import (
+    NocfoOplogError,
+    NocfoOpRow,
+    build_mapping,
+    may_hold,
+    oplog_lock,
+    parse_marker,
+)
 from core.reported_time import load_records, reported_hours_by_project_day
 from core.work_report_pdf import LANGUAGES, render_work_report, report_filename
 
@@ -63,7 +72,13 @@ def _parse_rows(value: object, rate: float) -> List[InvoicedRow]:
     return out
 
 
-def _record(body: dict, billing: dict, data_dir: Optional[Path]) -> Invoiced:
+class MaybeInvoiced(Exception):
+    def __init__(self, op: NocfoOpRow) -> None:
+        super().__init__(op)
+        self.op = op
+
+
+def _record(body: dict, billing: dict, projects: List[dict], data_dir: Optional[Path]) -> Invoiced:
     slug = parse_text(body.get("customer"), "customer")
     customer = next((c for c in billing.get("customers") or [] if c.get("slug") == slug), None)
     if customer is None or customer.get("hourly_rate_eur") is None:
@@ -79,11 +94,21 @@ def _record(body: dict, billing: dict, data_dir: Optional[Path]) -> Invoiced:
         reported_hours_by_project_day(records=load_records(data_dir=data_dir)), invoiced_hours(data_dir)
     )
     for r in rows:
-        if r.hours > left.get((r.project, r.day), 0.0) + _ROUNDING:
+        rest = left.get((r.project, r.day), 0.0)
+        if rest <= 0 or r.hours > rest + _ROUNDING:
             raise InvoicedTimeError(
-                f"{r.project} on {r.day} has {left.get((r.project, r.day), 0.0):.2f} approved hours left to invoice, "
+                f"{r.project} on {r.day} has {rest:.2f} approved hours left to invoice, "
                 f"not {r.hours:.2f}. Reload the page and look again."
             )
+    if body.get("checked") is not True:
+        mapping = build_mapping(projects)
+        days: Dict[int, List[str]] = {}
+        for r in rows:
+            if r.project in mapping:
+                days.setdefault(mapping[r.project].contact_id, []).append(r.day)
+        op = may_hold(days, data_dir=data_dir)
+        if op is not None:
+            raise MaybeInvoiced(op)
     record = Invoiced("file", slug, str(customer.get("display_name") or slug), start, end, tuple(rows))
     record_invoiced(record, data_dir)
     return record
@@ -98,7 +123,7 @@ def _pdf(record: Invoiced, language: str) -> Dict[str, Any]:
 
 
 def handle_invoiced(
-    body: dict, *, billing: Callable[[], dict], data_dir: Optional[Path], lock: threading.Lock
+    body: dict, *, billing: Callable[[], dict], projects: Callable[[], List[dict]], data_dir: Optional[Path], lock: threading.Lock
 ) -> Tuple[int, dict]:
     action = body.get("action")
     try:
@@ -107,7 +132,7 @@ def handle_invoiced(
         if action == "record":
             # The same lock as a NoCFO draft takes, so one block of hours cannot go to both.
             with lock, oplog_lock(data_dir=data_dir):
-                record = _record(body, billing(), data_dir)
+                record = _record(body, billing(), projects(), data_dir)
             return 200, {"ok": True, "data": {**_snapshot(data_dir), "id": record.id}, "output": ""}
         if action == "pdf":
             language = body.get("language", "sv")
@@ -124,7 +149,14 @@ def handle_invoiced(
             return 200, {"ok": True, "data": _snapshot(data_dir), "output": ""}
     except BadRequest as exc:
         return 400, {"error": str(exc)}
-    except InvoicedTimeError as exc:
+    except MaybeInvoiced as exc:
+        parsed = parse_marker(exc.op.marker)
+        data = {
+            "code": "maybe_invoiced", "invoiceId": exc.op.invoice_id or None,
+            "from": parsed[1] if parsed else None, "to": parsed[2] if parsed else None,
+        }
+        return 200, {"ok": False, "data": data, "output": "A NoCFO draft may hold these hours already. Look in NoCFO first."}
+    except (InvoicedTimeError, NocfoOplogError) as exc:
         return 200, {"ok": False, "data": None, "output": str(exc)}
     except OSError as exc:
         return 200, {"ok": False, "data": None, "output": f"Could not save what was invoiced: {exc}"}

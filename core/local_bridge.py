@@ -482,6 +482,7 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return handle_invoiced(
             body,
             billing=lambda: build_billing(config.projects_config, config.data_dir),
+            projects=lambda: load_projects_config_payload(config.projects_config).get("projects") or [],
             data_dir=config.data_dir,
             lock=config.lock,
         )

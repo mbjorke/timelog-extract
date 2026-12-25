@@ -41,6 +41,7 @@ from core.invoiced_time import (
     Invoiced,
     InvoicedRow,
     InvoicedTimeError,
+    invoiced_hours,
     record_invoiced,
     recorded_refs,
 )
@@ -444,6 +445,25 @@ def blocking_op(blocking: Dict[str, NocfoOpRow], draft: DraftInvoice) -> Optiona
         if parsed and parsed[0] == draft.contact_id and parsed[1] <= draft.date_to and parsed[2] >= draft.date_from:
             return row
     return None
+
+
+def may_hold(days: Dict[int, Iterable[str]], *, data_dir: Optional[Path] = None) -> Optional[NocfoOpRow]:
+    """A draft, or an unanswered attempt at one, that may hold hours on these days per contact.
+
+    Only those whose rows Gittan does not know; the others are followed row by row.
+    """
+    for business in sorted({row.business for row in load_ops(data_dir=data_dir)}):
+        for marker, row in blocking_markers(business, data_dir=data_dir).items():
+            parsed = parse_marker(marker)
+            if parsed and any(parsed[1] <= day <= parsed[2] for day in days.get(parsed[0], ())):
+                return row
+    return None
+
+
+def invoiced_meanwhile(draft: DraftInvoice, already: Dict[Tuple[str, str], float], data_dir: Optional[Path] = None) -> bool:
+    """Whether hours of this draft were invoiced after it was built from ``already``."""
+    now = invoiced_hours(data_dir)
+    return any(now.get((r.project, r.day)) != already.get((r.project, r.day)) for r, _ in draft.rows)
 
 
 def op_period(row: NocfoOpRow) -> str:

@@ -33,7 +33,7 @@ Then call `gittan_reported_proposals` for it, for one customer if they named one
 
 Do this before anything is approved, since it changes the hours. Always call `gittan_pending_sessions` for the period: `hours_without_project` can be 0 although there are chats nobody has sorted.
 
-If it lists chats of more than a few minutes, show them by title, day and length, and ask which project each was for, or if it was private. Save the project answers with `gittan_bind_session`, then fetch the proposals again. Leave private chats as they are: there is nothing to save, and they are not counted. If the person wants to skip it, name the chats that are left out and go on.
+If it lists chats of more than a few minutes, show them by title, day and length, and ask which project each was for, or if it was private. Save the project answers with `gittan_bind_session`, then fetch the proposals again. Leave private chats as they are: there is nothing to save. If one was in the middle of customer work, do not promise that its time is left out: name the day in step 3 and let the person correct the hours. If the person wants to skip it, name the chats that are left out and go on.
 
 ## 3. Show the hours and ask once
 

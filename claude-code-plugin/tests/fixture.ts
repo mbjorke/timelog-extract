@@ -129,6 +129,11 @@ export const TODAY_PAYLOAD = {
       "enabled": false,
       "reason": "disabled via --screen-time off"
     },
+    "Slack": {
+      "enabled": false,
+      "events": 0,
+      "reason": "no Slack user token (set SLACK_USER_TOKEN for this source)"
+    },
     "TIMELOG.md": {
       "enabled": true,
       "events": 4,

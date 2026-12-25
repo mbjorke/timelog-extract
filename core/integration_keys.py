@@ -1,4 +1,4 @@
-"""Gittan's own key store for Jira and Toggl: ``~/.gittan/integrations.json``.
+"""Gittan's own key store for Jira, Toggl and cloud agents: ``~/.gittan/integrations.json``.
 
 Like ``nocfo.json`` (core/nocfo_store.py): hive's Inställningar saves keys here
 through ``gittan serve``, so a person never has to export environment variables
@@ -41,6 +41,8 @@ FIELDS: dict[str, dict[str, tuple[re.Pattern, str, bool]]] = {
         "api_token": (TOKEN_RE, TOKEN_ERROR, True),
         "workspace_id": (_WORKSPACE_RE, "The Toggl workspace id is a number.", False),
     },
+    # One key covers Cursor's and Grok Build's cloud agents (core/cloud_agents.py).
+    "cursor": {"api_token": (TOKEN_RE, TOKEN_ERROR, True)},
 }
 
 #: Request body names (camelCase, like the NoCFO route) -> store fields.
@@ -191,7 +193,7 @@ def handle_integration_keys(
     lock: Lock,
     on_saved: Callable[[], None] = lambda: None,
 ) -> tuple[int, dict]:
-    """Bridge route ``integration-keys``: action show | set | clear, service jira | toggl."""
+    """Bridge route ``integration-keys``: action show | set | clear, service jira | toggl | cursor."""
     path = store_path(data_dir)
     if path is None:
         return 200, {"ok": False, "data": None, "output": "Gittan's data folder could not be found."}
@@ -200,7 +202,7 @@ def handle_integration_keys(
         return 200, {"ok": True, "data": status(path)}
     service = body.get("service")
     if service not in FIELDS:
-        return 400, {"error": "service must be jira or toggl"}
+        return 400, {"error": "service must be jira, toggl or cursor"}
     try:
         if action == "set":
             values: dict[str, str] = {}

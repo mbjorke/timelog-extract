@@ -24,6 +24,7 @@ from core.doctor_table_checks import (
     doctor_probe_sqlite,
     sqlite_db_probe_ok,
 )
+from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
 from outputs.terminal_theme import FAIL_ICON, NA_ICON, OK_ICON, WARN_ICON
 
 
@@ -208,6 +209,44 @@ def _add_cloud_sessions_row(ctx: DoctorCollectorContext) -> None:
     )
 
 
+def _add_lovable_account_row(ctx: DoctorCollectorContext) -> None:
+    from core.config import gittan_data_dir
+    from core.lovable_account import EXPIRED, load_account
+    from core.lovable_history import history_summary
+
+    data_dir = gittan_data_dir(None if ctx.home == Path.home() else ctx.home)
+    account = load_account(data_dir)
+    if account.get("expired"):
+        _row(ctx, LOVABLE_ACCOUNT_SOURCE, ctx.warn_icon, f"{EXPIRED} (gittan lovable connect)")
+        return
+    if not account.get("access_token"):
+        _row(ctx, LOVABLE_ACCOUNT_SOURCE, ctx.na_icon, "Not connected (gittan lovable connect)")
+        return
+    summary = history_summary(data_dir)
+    detail = f"Connected, {summary['prompts']} prompts in {summary['projects']} projects"
+    if summary["not_counted"]:
+        detail += f"; {summary['not_counted']} projects owned by others are not counted (gittan lovable projects)"
+    _row(ctx, LOVABLE_ACCOUNT_SOURCE, ctx.ok_icon, detail)
+
+
+def _add_cloud_agents_row(ctx: DoctorCollectorContext) -> None:
+    from core.cloud_agents import api_key, history_summary
+    from core.config import gittan_data_dir
+
+    data_dir = gittan_data_dir(None if ctx.home == Path.home() else ctx.home)
+    summary = history_summary(data_dir)
+    read = f"{summary['runs']} prompts to {summary['agents']} agents"
+    if summary["automatic"]:
+        read += f"; {summary['automatic']} automatic runs kept apart"
+    if summary["unread"]:
+        read += "; older ones are still being read (gittan cloud-agents sync)"
+    if api_key(data_dir):
+        _row(ctx, CLOUD_AGENTS_SOURCE, ctx.ok_icon, f"Key saved, {read}")
+    else:
+        detail = "No key saved (gittan cloud-agents connect)"
+        _row(ctx, CLOUD_AGENTS_SOURCE, ctx.na_icon, f"{detail}; {read} kept" if summary["runs"] else detail)
+
+
 def _add_lovable_row(ctx: DoctorCollectorContext, codec_blocked: list[str]) -> None:
     lh = lovable_desktop_history_candidates(ctx.home)
     if lh:
@@ -343,6 +382,8 @@ def add_collector_doctor_rows(
     _add_zed_row(ctx)
     _add_conductor_row(ctx)
     _add_cloud_sessions_row(ctx)
+    _add_lovable_account_row(ctx)
+    _add_cloud_agents_row(ctx)
 
     # --- Passive context ---
     _add_apple_mail_row(ctx)

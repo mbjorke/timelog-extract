@@ -408,6 +408,17 @@ def _filter_lovable_storage_urls(urls: List[str], lovable_noise_profile: str = "
     return urls
 
 
+def _account_project_names(home: Path) -> dict[str, str]:
+    """Project names from a connected Lovable account, so a UUID gets its real name."""
+    from core.config import gittan_data_dir
+    from core.lovable_history import project_names
+
+    try:
+        return project_names(gittan_data_dir(None if home == Path.home() else home))
+    except (OSError, ValueError):
+        return {}
+
+
 def _collect_lovable_desktop_from_storage(
     profiles,
     dt_from,
@@ -428,7 +439,7 @@ def _collect_lovable_desktop_from_storage(
     # Bounded so an unfiltered walk of a very large cache can't retain the
     # whole directory's bytes in memory at once (Qodo review, PR #388).
     raw_cache = BoundedRawCache()
-    title_map = load_lovable_project_titles(home, raw_cache=raw_cache)
+    title_map = {**load_lovable_project_titles(home, raw_cache=raw_cache), **_account_project_names(home)}
     files = _storage_signal_files(home)
     results = []
     profile = (lovable_noise_profile or DEFAULT_LOVABLE_NOISE_PROFILE).strip().lower()

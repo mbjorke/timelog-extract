@@ -564,14 +564,33 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
     if route == "integration-keys":
         from core.integration_keys import handle_integration_keys
 
-        return handle_integration_keys(
+        status, answer = handle_integration_keys(
             body, data_dir=_data_dir(config), lock=config.lock, on_saved=lambda: clear_report_cache(config)
         )
+        saved = answer.get("ok") and body.get("action") == "set" and body.get("service") == "cursor"
+        if saved and (data_dir := _data_dir(config)) is not None:
+            from core.cloud_agents import read_in_background
+
+            read_in_background(data_dir, lambda: clear_report_cache(config))
+        return status, answer
     if route == "github-accounts":
         from core.github_accounts import handle_github_accounts
 
         return handle_github_accounts(
             body, data_dir=_data_dir(config), lock=config.lock, on_saved=lambda: clear_report_cache(config)
+        )
+    if route == "cloud-automations":
+        from core.bridge_automations import cloud_automations
+
+        try:
+            return 200, cloud_automations(body, config.projects_config, config.data_dir)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
+    if route == "lovable-account":
+        from core.bridge_lovable import handle_lovable_account
+
+        return handle_lovable_account(
+            body, data_dir=_data_dir(config), lock=config.lock, on_changed=lambda: clear_report_cache(config)
         )
     if route == "connection-check":
         from core.connection_check import handle_connection_check
@@ -790,8 +809,8 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 self._send(400, {"error": "body must be a JSON object"})
                 return
             if (
-                route in ("nocfo-credentials", "integration-keys", "github-accounts")
-                and body.get("action") in ("set", "clear")
+                route in ("nocfo-credentials", "integration-keys", "github-accounts", "lovable-account")
+                and body.get("action") in ("set", "clear", "connect", "count")
                 and not credential_origin_allowed(self.headers.get("Origin"), config.allowed_origins, config.port)
             ):
                 self._send(403, {"error": "Keys can only be changed from hive served by gittan serve"})

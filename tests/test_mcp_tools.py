@@ -266,6 +266,93 @@ class McpToolsTests(unittest.TestCase):
         [row] = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["rows"]
         self.assertEqual(row["description"], "alpha-web, Meeting on site")
 
+    # --- time Gittan did not see ---
+
+    def add(self, *entries, quote="an hour with them on Tuesday", **kwargs):
+        keys = ("day", "project", "hours", "description", "change_saved")
+        return self.call("gittan_add_time", entries=[dict(zip(keys, e)) for e in entries], answer_quote=quote, **kwargs)
+
+    def test_added_time_reaches_the_invoice_basis_and_the_lists(self):
+        out = self.add((TUE, "alpha-web", 1, "Meeting  on\nsite"), (MON, "ALPHA-WEB", 0.5, "Phone call"))
+        self.assertEqual([(r["project"], r["state"]) for r in out["saved"]], [("alpha-web", "added")] * 2)
+        self.assertEqual({(r.via, r.answer_quote, r.source) for r in load_records(data_dir=self.home)}, {("mcp", "an hour with them on Tuesday", "manual")})
+        self.confirm((f"alpha-web@{MON}=3.50", "approve", None))
+        rows = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["rows"]
+        self.assertEqual([(r["hours"], r["description"]) for r in rows], [(4.0, "alpha-web, Phone call"), (1.0, "alpha-web, Meeting on site")])
+        for tool in ("gittan_report", "gittan_reported_proposals"):
+            out = self.call(tool, period=WEEK, name="alpha-web")
+            self.assertEqual((out["added_hours"], len(out["added_by_person"])), (1.5, 2))
+            self.assertNotIn("added_hours", self.call(tool, period=WEEK, name="beta-one"))
+        self.assertEqual(self.call("gittan_report", period=WEEK)["observed_hours"], 5.0)
+
+    def test_added_time_keeps_its_description_beside_a_written_invoice_text(self):
+        self.confirm((f"alpha-web@{MON}=3.50", "approve", None))
+        self.add((MON, "alpha-web", 1, "Meeting"))
+        with patch("core.block_edits.invoice_texts", lambda *_a, **_k: {("alpha-web", MON): "alpha-web: Search page"}):
+            [row] = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["rows"]
+        self.assertEqual(row["description"], "alpha-web: Search page, Meeting")
+
+    def test_the_same_work_is_not_added_twice_but_can_be_changed_and_removed(self):
+        def basis():
+            return self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["total_hours"]
+
+        self.add((TUE, "alpha-web", 1, "Meeting"))
+        again = self.add((TUE, "alpha-web", 1, "meeting"), fails=True)
+        self.assertIn("saved already, with 1.0 h", again["problems"][0]["reason"])
+        self.assertEqual(self.add((TUE, "alpha-web", 2.5, "meeting", True))["saved"][0]["state"], "changed")
+        self.assertEqual(basis(), 2.5)
+        self.assertEqual(self.add((TUE, "alpha-web", 0, "Meeting", True))["saved"][0]["state"], "removed")
+        self.assertEqual(basis(), 0)
+        self.assertIn("nothing to change", self.add((TUE, "alpha-web", 1, "Meeting", True), fails=True)["problems"][0]["reason"])
+        self.add((TUE, "alpha-web", 1.5, "Meeting"))
+        self.assertEqual(basis(), 1.5)
+
+    def test_time_added_in_the_terminal_is_recognised_despite_its_spaces(self):
+        append_record(ReportedTimeRecord(TUE, "alpha-web", 1.0, "manual", "confirmed", note="Meeting  on site"), data_dir=self.home)
+        self.assertIn("saved already", self.add((TUE, "alpha-web", 1, "Meeting on site"), fails=True)["problems"][0]["reason"])
+        self.add((TUE, "alpha-web", 2, "Meeting on site", True))
+        self.assertEqual(reported_hours_by_project_day(data_dir=self.home), {("alpha-web", TUE): 2.0})
+
+    def test_time_added_for_a_project_outside_the_config_is_found_and_can_be_changed(self):
+        append_record(ReportedTimeRecord(TUE, "old-site", 1.0, "manual", "confirmed", note="Meeting"), data_dir=self.home)
+        for tool in ("gittan_report", "gittan_reported_proposals"):
+            self.assertEqual(self.call(tool, period=WEEK, name="old-site")["added_hours"], 1.0)
+        self.add((TUE, "old-site", 1, "Another call"), fails=True)
+        self.add((TUE, "old-site", 0, "Meeting", True))
+        self.assertEqual(reported_hours_by_project_day(data_dir=self.home), {})
+
+    def test_a_period_with_only_added_time_leads_on_to_the_invoice_basis(self):
+        self.add(("2026-11-10", "alpha-web", 1, "Meeting"))
+        for tool in ("gittan_report", "gittan_reported_proposals"):
+            with patch("core.mcp_tools.GittanTools._unsorted_chats", lambda *_: {"sessions": []}):
+                self.assertEqual(self.call(tool, period="2026-11-10")["next_action"], "gittan_invoice_basis")
+
+    def test_one_wrong_entry_saves_nothing(self):
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        good = (MON, "alpha-web", 1, "Meeting")
+        for bad, reason in (
+            ((MON, "client a ltd", 1, "Call"), "more than one project"),
+            ((MON, "beta", 1, "Call"), "more than one project"),
+            ((MON, "nobody", 1, "Call"), "no project or customer"),
+            ((WEEK, "alpha-web", 1, "Call"), "one day"),
+            ((f"{date.today()}..{tomorrow}", "alpha-web", 1, "Call"), "one day"),
+            ((MON[:7], "alpha-web", 1, "Call"), "one day"),
+            ((tomorrow, "alpha-web", 1, "Call"), "not started"),
+            ((MON, "alpha-web", 0, "Call"), "above 0"),
+            ((MON, "alpha-web", 25, "Call"), "at most 24"),
+            ((MON, "alpha-web", 1, "  "), "description"),
+            ((MON, "alpha-web", 23.5, "Call"), "would be 24.5 h"),
+        ):
+            with self.subTest(bad=bad):
+                out = self.add(good, bad, fails=True)
+                if bad[1] == "client a ltd":
+                    self.assertEqual(out["problems"][0]["candidates"], ["alpha-support", "alpha-web"])
+                else:
+                    self.assertIn(reason, out["problems"][0]["reason"])
+        self.add(good, good, fails=True)
+        self.add(good, quote=" ", fails=True)
+        self.assertEqual(load_records(data_dir=self.home), [])
+
     def test_hours_that_may_be_billed_already_come_with_a_warning(self):
         append_record(ReportedTimeRecord("2026-10-05", "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
         append_record(ReportedTimeRecord(MON, "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)

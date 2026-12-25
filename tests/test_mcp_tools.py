@@ -260,6 +260,21 @@ class McpToolsTests(unittest.TestCase):
         november = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")["warnings"]
         self.assertIn("already made a NoCFO draft for 2026-11-01 to 2026-11-30", november[0])
 
+    def test_titles_of_ordinary_cursor_chats_are_included(self):
+        self.days[TUE] = [_session(TUE, "10:00", 1.0, {"beta-one": 1.0}, "Cart total", source="Cursor")]
+        out = self.call("gittan_report", period=TUE, include_titles=True)
+        self.assertEqual(out["projects"][0]["days"][0]["titles"], ["Cart total"])
+
+    def test_any_key_or_the_name_of_a_customer_gives_all_its_hours(self):
+        (self.home / "invoice" / "customers" / "client-a.yaml").write_text(
+            CUSTOMER.replace("  - client-a\n", "  - client-a\n  - client-b\n  - client-old\n"), encoding="utf-8")
+        for project in ("alpha-web", "beta-one"):
+            append_record(ReportedTimeRecord(MON, project, 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
+        for name in ("client-a", "CLIENT-B", "client-old", "Client A Ltd"):
+            with self.subTest(name=name):
+                out = self.call("gittan_invoice_basis", customer=name, period="2026-11")
+                self.assertEqual((out["customer"], out["total_hours"]), ("Client A Ltd", 2.0))
+
     def test_a_draft_that_was_turned_down_gives_no_warning(self):
         append_record(ReportedTimeRecord(MON, "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
         ask = {"customer": "client-a", "period": "2026-11"}

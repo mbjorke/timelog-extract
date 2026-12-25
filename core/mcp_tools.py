@@ -392,7 +392,7 @@ class GittanTools:
             if project in projects and start <= day <= end and _hours(hours) > 0
         ]
         out: Dict[str, Any] = {
-            "customer": directory.customer(projects[0]) if len({directory.projects[p] for p in projects}) == 1 else args["customer"],
+            "customer": directory.customer(projects[0]) if len({directory.customer(p) for p in projects}) == 1 else args["customer"],
             "projects": projects,
             "from": start,
             "to": end,

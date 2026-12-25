@@ -24,6 +24,8 @@ MAX_DAYS = 92
 MAX_TITLES = 8
 # A day that grew by more than this since the person answered is asked about again.
 GROWTH_HOURS = 0.1
+# Whose labels name the work. Ordinary Cursor chats are not in AI_SOURCES, which is about session length.
+TITLED_SOURCES = AI_SOURCES | {"Cursor"}
 _DAY = r"\d{4}-\d{2}-\d{2}"
 PERIOD_HELP = (
     "today, yesterday, this week, last week, this month, last month, "
@@ -108,14 +110,12 @@ class Directory:
         want = str(name).strip().casefold()
         if not want:
             raise ToolError("name is empty")
-        for by_customer in (True, False):
-            hits = [
-                project
-                for project, key in self.projects.items()
-                if want in (
-                    {key.casefold(), self.labels.get(key, "").casefold()} if by_customer else {project.casefold()}
-                )
-            ]
+        # A customer can have several keys; any of them, or its name, means all its projects.
+        meant = {want, *(label.casefold() for key, label in self.labels.items() if key.casefold() == want)}
+        for hits in (
+            [p for p in self.projects if (self.customer(p) or "").casefold() in meant],
+            [p for p in self.projects if p.casefold() == want],
+        ):
             if hits:
                 return sorted(hits)
         near = sorted(
@@ -154,7 +154,7 @@ def _titles(session: Dict[str, Any], project: str) -> List[str]:
     """What the AI chats and worklog lines in a session were called. No mail, calendar or web titles."""
     found: Dict[str, None] = {}
     for event in session.get("events") or []:
-        if event.get("project") != project or event.get("source") not in AI_SOURCES:
+        if event.get("project") != project or event.get("source") not in TITLED_SOURCES:
             continue
         title = str((event.get("anchors") or {}).get("label") or "").strip()
         if title:

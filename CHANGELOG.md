@@ -23,6 +23,14 @@
 - Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
   show which hours a change would move, and save it after your answer, with a
   backup and a way to undo it.
+- Fix: reports no longer shrink as other apps delete their history. When
+  `"shadow_log": "on"` keeps Gittan's own copy, `gittan report`, the web view and
+  `gittan mcp` now count it (`--shadow-replay auto`, the new default). **Older
+  periods can show more hours than before**, and a day you approved can ask again.
+  Commits by cloud agents stay out; `--shadow-replay on` still adds them. Without
+  the log, `gittan mcp` warns that hours older than a month may be too low.
+- Fix: `gittan mcp` asks about AI chats without a project before hours are
+  approved. Their time is in nobody's hours, so it was easy to bill too little.
 
 ## 0.7.0 - 2026-12-24
 

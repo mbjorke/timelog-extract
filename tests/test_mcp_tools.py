@@ -122,12 +122,27 @@ class McpToolsTests(unittest.TestCase):
         self.assertEqual(out["candidates"], ["beta-one", "beta-two"])
         self.assertEqual(load_records(data_dir=self.home), [])
 
+    def test_old_hours_come_with_a_warning_unless_gittan_keeps_the_log(self):
+        for tool in ("gittan_report", "gittan_reported_proposals"):
+            self.assertIn("too low", self.call(tool, period=WEEK)["warning"])
+            self.assertNotIn("warning", self.call(tool, period="today"))
+        self.config.projects_config.write_text(json.dumps({**CONFIG, "shadow_log": "on"}), encoding="utf-8")
+        self.assertNotIn("warning", self.call("gittan_report", period=WEEK))
+
     def test_the_same_period_is_read_once(self):
         self.call("gittan_report", period=WEEK)
         self.call("gittan_reported_proposals", period=WEEK)
         self.assertEqual(len(self.runs), 1)
 
     # --- approving ---
+
+    def test_chats_without_a_project_come_before_approval(self):
+        out = self.call("gittan_reported_proposals", period=WEEK)
+        self.assertEqual((out["chats_without_project"], out["next_action"]), (1, "gittan_pending_sessions"))
+        self.assertTrue(out["waiting"])
+        self.config.collector = lambda *_: []
+        out = self.call("gittan_reported_proposals", period=WEEK)
+        self.assertEqual((out["chats_without_project"], out["next_action"]), (0, "gittan_reported_confirm"))
 
     def test_unapproved_hours_never_reach_the_basis(self):
         out = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")

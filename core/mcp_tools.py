@@ -21,7 +21,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -54,6 +54,7 @@ VIA = "mcp"
 MAX_TARGETS = 100
 MAX_SESSIONS = 40
 MAX_QUOTE = 1000
+KEPT_BY_APPS_DAYS = 30
 THIS_CHAT = "this_chat"
 _LISTED_CHATS = (
     "Only coding chats can be listed and given a project: Claude Code, the Code tab in Claude Desktop, and Cursor. "
@@ -150,6 +151,18 @@ class GittanTools:
             rows = [row for row in rows if row.project in wanted]
         return start, end, rows, directory
 
+    def _too_low(self, start: str) -> Dict[str, str]:
+        """A warning when apps may have deleted what they knew about these days, and Gittan kept no copy."""
+        from core.evidence_store import shadow_log_config_setting
+
+        age = (today() - date.fromisoformat(start)).days
+        if age < KEPT_BY_APPS_DAYS or shadow_log_config_setting(self.config.projects_config) == "on":
+            return {}
+        return {
+            "warning": "These hours may be too low. Many apps delete their history after about a month, and Gittan "
+            'keeps no copy unless "shadow_log": "on" is set in timelog_projects.json. Say so before the person approves them.'
+        }
+
     # --- tools ----------------------------------------------------------------
 
     def list_projects(self, _args: Dict[str, Any]) -> Dict[str, Any]:
@@ -180,13 +193,14 @@ class GittanTools:
                 ],
             }
             projects.append(entry)
-        out = {
+        out: Dict[str, Any] = {
             "from": start,
             "to": end,
             "today": today().isoformat(),
             "observed_hours": _hours(sum(per_day.values())),
             "projects": projects,
             "hours_per_day": {day: _hours(h) for day, h in sorted(per_day.items())},
+            **self._too_low(start),
         }
         if not rows:
             return {**out, **_next(None, "Gittan saw no work in this period. Another period may have some; `gittan doctor` shows which sources it can read.")}
@@ -198,11 +212,14 @@ class GittanTools:
             return {**out, **_next("gittan_pending_sessions", "Some hours belong to no project yet. The person can say which one.")}
         return {**out, **_next("gittan_invoice_basis", "Every day here is approved or left out.")}
 
-    def pending_sessions(self, args: Dict[str, Any]) -> Dict[str, Any]:
+    def _unsorted_chats(self, body: Dict[str, str]) -> Dict[str, Any]:
         from core.bridge_intent import intent_show
 
+        return intent_show(body, self.config.projects_config, self.config.data_dir, self.config.collector)["data"]
+
+    def pending_sessions(self, args: Dict[str, Any]) -> Dict[str, Any]:
         body = dict(zip(("from", "to"), parse_period(args["period"]))) if args.get("period") else {}
-        data = intent_show(body, self.config.projects_config, self.config.data_dir, self.config.collector)["data"]
+        data = self._unsorted_chats(body)
         sessions = []
         for row in data["sessions"][:MAX_SESSIONS]:
             self.config.listed.add(row["session"])
@@ -434,9 +451,16 @@ class GittanTools:
             "waiting_hours": _hours(sum(e["observed_hours"] - e.get("approved_hours", 0.0) for e in waiting)),
             "already_decided": len(decided),
             "hours_without_project": _hours(no_project),
+            "chats_without_project": len(self._unsorted_chats({"from": start, "to": end})["sessions"]),
+            **self._too_low(start),
         }
         if everything:
             out["decided"] = decided
+        chats = out["chats_without_project"]
+        if chats:
+            # Their time is in no project's hours, so approving first would bill too little.
+            them = "it" if chats == 1 else "them"
+            return {**out, **_next("gittan_pending_sessions", f"{_count(chats, 'chat')} in this period {'has' if chats == 1 else 'have'} no project, and the hours here leave {them} out. Sort {them} with the person before anything is approved. If they say it was not work for anyone, go on to approval.")}
         if waiting:
             return {**out, **_next("gittan_reported_confirm", "Show the days with their hours and ask if they are right. Confirm only what the person answers.")}
         if no_project:

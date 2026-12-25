@@ -338,6 +338,50 @@ class TestEvidenceReplay(unittest.TestCase):
         self.assertEqual(events, [])
         self.assertEqual(args.shadow_replay_restored, 0)
 
+    def _auto(self, setting, live=(), **kwargs):
+        config = Path(self._tmp.name) / "timelog_projects.json"
+        config.write_text(json.dumps({"projects": [], "shadow_log": setting}), encoding="utf-8")
+        args = SimpleNamespace(shadow_replay="auto", projects_config=str(config))
+        return maybe_replay(list(live), args=args, dt_from=self.win_from, dt_to=self.win_to, base_dir=self.base, **kwargs)
+
+    def test_auto_restores_only_when_the_config_keeps_the_log(self):
+        self.assertEqual({e["detail"] for e in self._auto("on")}, {"stored-a", "stored-b"})
+        self.assertEqual(self._auto("off"), [])
+
+    def test_auto_leaves_out_hook_commits_and_sources_that_are_switched_off(self):
+        capture_events(
+            [_ev("git-commit", "2026-03-10T12:00:00+00:00", "[shop:main] by a cloud agent"), _ev("Calendar", "2026-03-10T13:00:00+00:00", "Lunch")],
+            base_dir=self.base, captured_at="2026-03-10T14:00:00+00:00",
+        )
+        events = self._auto("on", collector_status={"Calendar": {"enabled": False}, "Cursor": {"enabled": True}})
+        self.assertEqual({e["detail"] for e in events}, {"stored-a", "stored-b"})
+
+    def test_restored_events_follow_todays_projects(self):
+        from core.config import normalize_profile
+        from core.domain import classify_project
+
+        profiles = [
+            normalize_profile({"name": "atlas-shop", "match_terms": ["atlas studio", "atlas-old"]}),
+            normalize_profile({"name": "northwind-web", "match_terms": ["northwind"]}),
+        ]
+        stored = [
+            ("Cursor", "renamed since", "atlas-old"),
+            ("Chrome", "shop-prod | Atlas Studio | Supabase", "northwind-web"),
+            ("Chrome", "db-main | Supabase", "northwind-web"),
+            ("Cursor", "email Atlas Studio about it", "northwind-web"),
+            ("Cursor", "nobody's", "gone-project"),
+        ]
+        rows = []
+        for minute, (source, detail, project) in enumerate(stored):
+            rows.append({**_ev(source, f"2026-03-10T12:{minute:02d}:00+00:00", detail), "project": project})
+        capture_events(rows, base_dir=self.base, captured_at="2026-03-10T14:00:00+00:00")
+        events = self._auto("on", profiles=profiles, classify=lambda text, p: classify_project(text, p, "Uncategorized"))
+        found = {e["detail"]: e["project"] for e in events}
+        self.assertEqual(
+            [found[detail] for _, detail, _ in stored],
+            ["atlas-shop", "atlas-shop", "northwind-web", "northwind-web", "gone-project"],
+        )
+
     def test_maybe_replay_covers_an_open_window(self):
         # Today is replayed too. The old rule skipped any window ending today,
         # on the grounds that live sources are authoritative — which is false

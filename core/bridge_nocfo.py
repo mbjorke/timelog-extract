@@ -25,6 +25,15 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.block_edits import invoice_texts
 from core.bridge_reported import BadRequest, parse_bool, parse_day, parse_text
 from core.config import load_projects_config_payload
+from core.customer_files import billing_layer
+from core.invoiced_time import (
+    InvoicedTimeError,
+    customer_of,
+    invoiced_hours,
+    refs_by_project_day,
+    still_to_invoice,
+    where_invoiced,
+)
 from core.nocfo_client import (
     NocfoHttpError,
     attach_files_to_draft_invoice,
@@ -43,13 +52,16 @@ from core.nocfo_invoice import (
     NocfoOplogError,
     NocfoOpRow,
     blocking_markers,
+    blocking_op,
     build_drafts,
     build_mapping,
+    invoiced_meanwhile,
     missing_receiver_fields,
     missing_receiver_message,
     oplog_lock,
     payload_hash,
     placeholder_products,
+    record_invoiced_draft,
     record_op,
     skip_reason,
 )
@@ -264,13 +276,26 @@ def run_nocfo_invoice(
     mapping = build_mapping(config_payload.get("projects", []))
     records = load_records(data_dir=data_dir)
     approved = reported_hours_by_project_day(data_dir=data_dir, records=records)
+    try:
+        # Asked for again on purpose: then the hours count from the start.
+        already = {} if req.force_new else invoiced_hours(data_dir)
+    except InvoicedTimeError as exc:
+        return _error_response(
+            code="invoiced_error",
+            output=str(exc),
+            dry_run=req.dry_run,
+            nocfo_configured=nocfo_configured,
+            missing_env=missing_env,
+            unmapped={},
+        )
     drafts, unmapped = build_drafts(
-        approved,
+        still_to_invoice(approved, already),
         mapping,
         req.date_from,
         req.date_to,
         project_filter=req.project,
         texts=invoice_texts(data_dir, records=records),
+        refs=refs_by_project_day(records),
     )
     drafts, unmapped = _only_projects(drafts, unmapped, req.projects)
 
@@ -280,12 +305,17 @@ def run_nocfo_invoice(
     ]
 
     if not drafts:
-        lines.append("No approved hours to invoice in this period.")
+        wanted = [req.project] if req.project is not None else req.projects
+        billed = where_invoiced(req.date_from, req.date_to, wanted, data_dir) if already else []
+        lines.append(
+            f"Every approved hour in this period is already invoiced: {', '.join(billed)}."
+            if billed else "No approved hours to invoice in this period."
+        )
         return {
             "ok": True,
             "dryRun": req.dry_run,
             "data": {
-                "code": "no_approved_hours",
+                "code": "already_invoiced" if billed else "no_approved_hours",
                 "nocfoConfigured": nocfo_configured,
                 "missingEnv": missing_env,
                 "drafts": [],
@@ -323,7 +353,7 @@ def run_nocfo_invoice(
             unmapped=unmapped,
         )
 
-    return _run_nocfo_create(req, drafts, unmapped, lines, creds, data_dir)
+    return _run_nocfo_create(req, drafts, unmapped, lines, creds, data_dir, already, config_payload)
 
 
 def _fetch_nocfo_lookups(
@@ -413,7 +443,7 @@ def _run_nocfo_dry_run(
     receiver_checked = False
 
     if req.check_receiver and creds is not None:
-        to_check = [d for d in drafts if req.force_new or d.marker not in seen]
+        to_check = [d for d in drafts if req.force_new or blocking_op(seen, d) is None]
         fetched_products, fetched_contacts, err = _fetch_nocfo_lookups(creds, to_check, unmapped, dry_run=True)
         if err is not None:
             return err
@@ -438,7 +468,7 @@ def _run_nocfo_dry_run(
         if req.attach_timesheet:
             lines.append(f"  Attachment: {spec.summary_line()}")
 
-        prior = seen.get(draft.marker)
+        prior = blocking_op(seen, draft)
         if prior and not req.force_new:
             reason_code = "pending_attempt" if prior.status == "pending" else "already_created"
             msg = skip_reason(prior)
@@ -510,6 +540,8 @@ def _run_nocfo_create(
     lines: List[str],
     creds: Any,
     data_dir: Optional[Path],
+    already: Dict[Tuple[str, str], float],
+    config_payload: Dict[str, Any],
 ) -> Dict[str, Any]:
     try:
         seen = blocking_markers(creds.business, data_dir=data_dir)
@@ -523,7 +555,7 @@ def _run_nocfo_create(
             unmapped=unmapped,
         )
 
-    to_create = [d for d in drafts if req.force_new or d.marker not in seen]
+    to_create = [d for d in drafts if req.force_new or blocking_op(seen, d) is None]
     products, contacts, err = _fetch_nocfo_lookups(creds, to_create, unmapped, dry_run=False)
     if err is not None:
         return err
@@ -539,7 +571,7 @@ def _run_nocfo_create(
         for row, _ in draft.rows:
             lines.append(f"  {row.day}  {row.project}  {row.hours:.2f} h")
 
-        prior = seen.get(draft.marker)
+        prior = blocking_op(seen, draft)
         if prior and not req.force_new:
             reason_code = "pending_attempt" if prior.status == "pending" else "already_created"
             msg = skip_reason(prior)
@@ -590,7 +622,7 @@ def _run_nocfo_create(
         # so a concurrent `gittan nocfo-invoice` run cannot slip in during lookups.
         try:
             with oplog_lock(data_dir=data_dir):
-                fresh_prior = blocking_markers(creds.business, data_dir=data_dir).get(draft.marker)
+                fresh_prior = blocking_op(blocking_markers(creds.business, data_dir=data_dir), draft)
                 if fresh_prior and not req.force_new:
                     reason_code = "pending_attempt" if fresh_prior.status == "pending" else "already_created"
                     msg = skip_reason(fresh_prior)
@@ -606,6 +638,8 @@ def _run_nocfo_create(
                     skipped += 1
                     results.append(entry)
                     continue
+                if not req.force_new and invoiced_meanwhile(draft, already, data_dir):
+                    raise NocfoOplogError("Hours were invoiced while this draft was being made. Nothing was sent. Preview again.")
                 if (
                     fresh_prior
                     and fresh_prior.status == "pending"
@@ -616,7 +650,7 @@ def _run_nocfo_create(
                 else:
                     key = str(uuid.uuid4())
                 record_op(make_op("pending"), data_dir=data_dir)
-        except NocfoOplogError as exc:
+        except (NocfoOplogError, InvoicedTimeError) as exc:
             msg = redact_credentials(str(exc), creds)
             entry.update({"status": "failed", "reason": "oplog_error", "message": msg})
             lines.append(msg)
@@ -689,6 +723,14 @@ def _run_nocfo_create(
         msg = f"Created NoCFO draft invoice id={invoice_id} (status {invoice_status})."
         lines.append(msg)
         warnings: List[str] = []
+        try:
+            # First: until the rows are kept, the op-log below is what stops a repeat.
+            customer = customer_of([r.project for r, _ in draft.rows], billing_layer(config_payload, data_dir))
+            record_invoiced_draft(draft, body, invoice_id, customer, data_dir=data_dir)
+        except (OSError, InvoicedTimeError) as exc:
+            kept_warn = f"Warning: could not remember which hours draft {invoice_id} holds ({exc}). The period stays blocked instead."
+            warnings.append(kept_warn)
+            lines.append(kept_warn)
         try:
             with oplog_lock(data_dir=data_dir):
                 record_op(make_op("created", invoice_id), data_dir=data_dir)

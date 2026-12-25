@@ -354,3 +354,24 @@ def write_customer(path: Path, text: str) -> Optional[Path]:
             os.unlink(tmp)
         raise
     return backup
+
+
+def billing_layer(config_payload: dict, data_dir: Optional[Path] = None) -> dict:
+    """Customers with their rates, and which customer each project is billed to."""
+    customers, problems = load_customers(data_dir)
+    project_to_customer: dict[str, str] = {}
+    for profile in config_payload.get("projects", []):
+        if not isinstance(profile, dict):
+            continue
+        customer = str(profile.get("customer") or "").strip()
+        if not customer:
+            continue
+        for key in (profile.get("name"), profile.get("project_id"), profile.get("canonical_project")):
+            if key:
+                project_to_customer[str(key)] = customer
+    return {
+        "schema_version": "1",
+        "customers": [c.as_dict() for c in customers],
+        "projectToCustomer": project_to_customer,
+        "problems": problems,
+    }

@@ -48,12 +48,13 @@ def default_collector(profiles, dt_from, dt_to) -> List[Dict[str, Any]]:
     from collectors.cloud_agents import stored_cloud_agent_events
     from collectors.grok_bot import grok_bot_events
     from collectors.lovable_account import stored_lovable_events
+    from core.runtime_collectors import NotedEvents
     from core.session_capture import collect_device_events, device_name
 
     events = collect_device_events(profiles, dt_from, dt_to, home=Path.home(), device=device_name(None))
     events += stored_lovable_events(profiles, dt_from, dt_to)
-    events += grok_bot_events(profiles, dt_from, dt_to)
-    return events + stored_cloud_agent_events(profiles, dt_from, dt_to)
+    bot_events, note = grok_bot_events(profiles, dt_from, dt_to)
+    return NotedEvents(events + bot_events + stored_cloud_agent_events(profiles, dt_from, dt_to), note)
 
 
 def _window(body: dict) -> Tuple[datetime, datetime]:
@@ -116,6 +117,8 @@ def intent_show(
             "to": dt_to.date().isoformat(),
             "projects": [str(p.get("name")) for p in profiles if p.get("name")],
             "sessions": [_row(r) for r in rows],
+            # Why sessions can be missing, when a source could not be read or saved.
+            **({"note": note} if (note := getattr(events, "note", "")) else {}),
         },
         "output": "",
     }

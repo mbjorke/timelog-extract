@@ -28,6 +28,8 @@
   the newest 200 per bot, so each report saves their times (never what they say) in
   `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
   day without a link to a repository waits for you to sort it.
+- Fix: `gittan intent` keeps your choices where reports read them, also when
+  `GITTAN_HOME` points somewhere else.
 - Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
   neither take time from a customer nor add to it. Away from other work they make
   sessions of their own, which wait for you to sort them.

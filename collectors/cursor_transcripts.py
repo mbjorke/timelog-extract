@@ -23,6 +23,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 from collectors.ai_logs import _meaningful_label
 from collectors.cursor_composer import (
     _attribution_anchors,
+    _composer_created_ms,
     _composer_git_context,
     _composer_workspace_path,
     _path_dir_leaf,
@@ -31,6 +32,7 @@ from collectors.cursor_composer import (
     cursor_state_db_path,
     load_cursor_workspaces,
 )
+from core.sources import has_project
 
 TRANSCRIPT_ROOTS = (
     Path(".cursor") / "projects",
@@ -68,18 +70,28 @@ def parse_prompt_time(text: str, local_tz) -> Optional[datetime]:
 
 
 def transcript_files(home: Path) -> Iterable[Tuple[str, Path]]:
-    """``(slug, file)`` for chats a person can have typed in, oldest file first."""
+    """``(slug, file)`` for chats a person can have typed in."""
     found = []
     for root in TRANSCRIPT_ROOTS:
         # A chat is <id>/<id>.jsonl; <id>/subagents/ holds what agents wrote to each other.
         for path in (home / root).glob("*/agent-transcripts/*/*.jsonl"):
             if path.parent.name.startswith("conductor-one-shot") or path.stem != path.parent.name:
                 continue
-            try:
-                found.append((path.stat().st_mtime, str(path), path))
-            except OSError:
-                continue
-    return [(path.parents[2].name, path) for _mtime, _name, path in sorted(found)]
+            found.append(path)
+    return [(path.parents[2].name, path) for path in sorted(found)]
+
+
+def _begun(path: Path) -> float:
+    """When the chat's file was made. Going on with the chat must not change the answer.
+
+    Where the system does not tell (Linux), the time of the chat's own folder is
+    used: it changes when a file is added, not when one grows.
+    """
+    try:
+        made = getattr(path.stat(), "st_birthtime", None)
+        return float(made if made is not None else path.parent.stat().st_mtime)
+    except OSError:
+        return float("inf")
 
 
 def _prompts(path: Path) -> Iterable[str]:
@@ -103,12 +115,22 @@ def _prompts(path: Path) -> Iterable[str]:
 
 
 def read_prompt_times(
-    home: Path, dt_from: datetime, dt_to: datetime, local_tz
+    home: Path, dt_from: datetime, dt_to: datetime, local_tz, created: Optional[Dict[str, float]] = None
 ) -> Dict[str, Tuple[str, List[datetime]]]:
-    """Chat id → (folder slug, when each prompt was sent), without copies in forked chats."""
+    """Chat id → (folder slug, when each prompt was sent), without copies in forked chats.
+
+    A forked chat begins with the prompts of the one it came from. They belong to the
+    chat that began first: ``created`` has the times Cursor knows, by chat id.
+    """
+    files = list(transcript_files(home))
+    begun: Dict[str, float] = {}
+    for _slug_name, path in files:
+        begun[path.stem] = min(_begun(path), begun.get(path.stem, float("inf")))
+    begun.update({chat: at for chat, at in (created or {}).items() if chat in begun})
+    files.sort(key=lambda item: (begun[item[1].stem], item[1].stem))
     seen: Set[str] = set()
     chats: Dict[str, Tuple[str, List[datetime]]] = {}
-    for slug, path in transcript_files(home):
+    for slug, path in files:
         try:
             if path.stat().st_mtime < dt_from.timestamp():
                 continue
@@ -151,17 +173,20 @@ def collect_cursor_transcripts(
     logged_events: Iterable[dict] = (),
 ) -> Tuple[List[dict], Set[str]]:
     """One event per prompt that the logs did not give, and the ids of all chats found."""
-    chats = read_prompt_times(home, dt_from, dt_to, local_tz)
-    if not chats:
-        return [], set()
     composers = {
         str(c.get("composerId") or ""): c for c in _read_composer_headers(cursor_state_db_path(home)) if isinstance(c, dict)
     }
+    created = {chat: ms / 1000 for chat, c in composers.items() if (ms := _composer_created_ms(c))}
+    chats = read_prompt_times(home, dt_from, dt_to, local_tz, created)
+    if not chats:
+        return [], set()
     folders = [*load_cursor_workspaces(home).values(), *map(_composer_workspace_path, composers.values())]
     known = {_slug(folder): folder for folder in folders if folder}
     logged: Dict[str, List[datetime]] = {}
     for event in logged_events:
-        logged.setdefault(event["project"], []).append(event["timestamp"])
+        # Without a project the chat is kept: only its own events can be sorted by hand.
+        if has_project(event):
+            logged.setdefault(event["project"], []).append(event["timestamp"])
     for stamps in logged.values():
         stamps.sort()
     results: List[dict] = []

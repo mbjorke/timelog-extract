@@ -1,10 +1,12 @@
 """Prompts in Cursor and Grok Build transcripts become events, without their text."""
 
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from collectors.cursor import collect_cursor
 from collectors.cursor_transcripts import collect_cursor_transcripts, parse_prompt_time
@@ -84,6 +86,21 @@ class TranscriptTests(TranscriptCase):
         self.chat("c2", prompt("10:00 AM"), prompt("11:30 AM", "another"))
         self.assertEqual(len(self.events()[0]), 3)
 
+    def test_copied_prompts_stay_with_the_first_chat_when_it_goes_on(self):
+        first = self.chat("z-first", prompt("10:00 AM"))
+        fork = self.chat("a-fork", prompt("10:00 AM"), prompt("11:00 AM", "b"), slug="empty-window")
+        for path, made in ((first, 1_000), (fork, 2_000)):
+            os.utime(path.parent, (made, made))
+        before = [(e["project"], e["anchors"]["session"]) for e in self.events()[0]]
+        self.assertEqual(before, [("Portal", "cursor-chat:z-first"), ("Uncategorized", "cursor-chat:a-fork")])
+        later = first.stat().st_mtime + 60
+        os.utime(first, (later, later))
+        with mock.patch("collectors.cursor_transcripts._begun", side_effect=lambda p: p.parent.stat().st_mtime):
+            self.assertEqual([(e["project"], e["anchors"]["session"]) for e in self.events()[0]], before)
+            known = [{"composerId": "a-fork", "createdAt": 1}]
+            with mock.patch("collectors.cursor_transcripts._read_composer_headers", return_value=known):
+                self.assertEqual(len([e for e in self.events()[0] if "a-fork" in e["anchors"]["session"]]), 2)
+
     def test_a_chat_without_a_folder_says_so(self):
         self.chat("c1", prompt("10:00 AM"), slug="empty-window")
         self.assertEqual([(e["detail"], e["project"]) for e in self.events()[0]], [("Chat without a folder", "Uncategorized")])
@@ -104,6 +121,10 @@ class TranscriptTests(TranscriptCase):
         same, _ = self.events(logged_events=[_make_event("Cursor (agent)", at, "x", "Portal")])
         other, _ = self.events(logged_events=[_make_event("Cursor (agent)", at, "x", "Bakery")])
         self.assertEqual((len(same), len(other)), (1, 2))
+        # One without a project stays, or it could not be sorted by hand.
+        self.chat("c2", prompt("11:00 AM", "c"), slug="empty-window")
+        logged = [_make_event("Cursor (agent)", at + timedelta(hours=1), "x", "Uncategorized")]
+        self.assertIn("cursor-chat:c2", {e["anchors"]["session"] for e in self.events(logged_events=logged)[0]})
 
     def test_the_cursor_source_includes_them_without_any_cursor_app(self):
         self.chat("c1", prompt("10:00 AM"), root=".grok/agent-host-daemon/projects")

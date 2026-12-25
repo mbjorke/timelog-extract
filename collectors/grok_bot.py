@@ -216,11 +216,11 @@ def collect_grok_bot(
 
 def grok_bot_events(
     profiles: List[Dict[str, Any]], dt_from: datetime, dt_to: datetime, *, home: Optional[Path] = None
-) -> List[Dict[str, Any]]:
-    """For the list of sessions without a project."""
+) -> Tuple[List[Dict[str, Any]], str]:
+    """(events, note) for the list of sessions without a project."""
     from core.config import gittan_data_dir
     from core.session_capture import _classify, _make_event
 
     user_home = Path(home or Path.home())
     data_dir = gittan_data_dir(None if user_home == Path.home() else user_home)
-    return collect_grok_bot(list(profiles), dt_from, dt_to, user_home, data_dir, _classify, _make_event)[0]
+    return collect_grok_bot(list(profiles), dt_from, dt_to, user_home, data_dir, _classify, _make_event)

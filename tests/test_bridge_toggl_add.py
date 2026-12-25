@@ -123,6 +123,12 @@ class TogglAddTests(unittest.TestCase):
         self.assertEqual(self.add(), {"ok": False, "data": {"code": "quota", "retryAfterSeconds": 1200}})
         self.assertEqual(self.toggl.count("POST"), 0)
 
+    def test_nothing_is_written_where_toggl_keeps_entries_back(self):
+        refused = HTTPError("https://api.track.toggl.com", 400, "", Message(), io.BytesIO(b'"start_date must not be earlier than 2026-12-15"'))
+        self.toggl.fail["GET"] = (0, refused)
+        self.assertEqual(self.add(), {"ok": False, "data": {"code": "too_old", "availableFrom": "2026-12-17"}})
+        self.assertEqual(self.toggl.count("POST"), 0)
+
     def test_quota_runs_out_midway(self):
         self.toggl.fail["POST"] = (1, http_error(402, X_Toggl_Quota_Resets_In="1200"))
         later = [{**ITEM, "start": f"2026-12-1{d}T10:00:00", "end": f"2026-12-1{d}T11:00:00"} for d in (7, 8)]

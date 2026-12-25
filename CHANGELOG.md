@@ -28,6 +28,9 @@
 - Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
   neither take time from a customer nor add to it. Away from other work they make
   sessions of their own, which wait for you to sort them.
+- Fix: comparing with Toggl for a period more than three months back no longer
+  says that Toggl is not answering. Toggl refuses such days, and
+  `/__gittan/toggl-entries` now says so with `too_old` and the first day it has.
 - Feat: the Claude plugin writes the email that tells a customer what the hours went
   to, and a list per day. Your rules for each customer stay on your computer, in
   `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or

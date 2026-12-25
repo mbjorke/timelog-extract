@@ -98,19 +98,35 @@ class SafariCollectTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["detail"], "Inside")
 
-    def test_gemini_and_claude_hosts_are_excluded(self):
+    def test_safari_keeps_claude_and_gemini_visits(self):
         ts = datetime(2026, 4, 10, 14, 0, tzinfo=timezone.utc)
         insert_visit(self.db_path, "https://gemini.google.com/app/abc", "alpha gemini", ts)
         insert_visit(self.db_path, "https://claude.ai/chat/xyz", "alpha claude", ts)
-        insert_visit(
-            self.db_path,
-            "https://evil.example.test/?q=gemini.google.com",
-            "alpha lookalike",
-            ts,
-        )
         results = self._collect()
+        details = {row["detail"] for row in results}
+        self.assertEqual(details, {"alpha gemini", "alpha claude"})
+
+    def test_wal_sidecar_visits_are_collected(self):
+        ts = datetime(2026, 4, 10, 16, 0, tzinfo=timezone.utc)
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("INSERT INTO history_items (url) VALUES (?)", ("https://alpha.example.test/wal",))
+        item_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        from collectors.safari import utc_to_cocoa
+
+        conn.execute(
+            "INSERT INTO history_visits (history_item, visit_time, title) VALUES (?, ?, ?)",
+            (item_id, utc_to_cocoa(ts), "WAL visit"),
+        )
+        conn.commit()
+        try:
+            self.assertTrue(Path(str(self.db_path) + "-wal").exists())
+            results = self._collect()
+        finally:
+            conn.close()
         self.assertEqual(len(results), 1)
-        self.assertIn("lookalike", results[0]["detail"])
+        self.assertEqual(results[0]["detail"], "WAL visit")
 
     def test_keyword_filter_matches_chrome(self):
         insert_visit(
@@ -140,7 +156,7 @@ class SafariCollectTests(unittest.TestCase):
         self.assertIn("not found", str(ctx.exception).lower())
 
     def test_permission_denied_raises_full_disk_access(self):
-        with patch("collectors.safari.temp_sqlite_copy", side_effect=PermissionError("denied")):
+        with patch("collectors.safari._safari_sqlite_snapshot", side_effect=PermissionError("denied")):
             with self.assertRaises(RuntimeError) as ctx:
                 query_safari(self.db_path, WINDOW_FROM, WINDOW_TO)
         self.assertEqual(str(ctx.exception), "Full Disk Access required")
@@ -222,6 +238,14 @@ class SafariEnablementTests(unittest.TestCase):
         self.assertTrue(enabled)
         self.assertIsNone(reason)
         self.assertTrue(str(path).endswith("History.db"))
+
+    def test_detect_exists_permission_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            with patch("pathlib.Path.exists", side_effect=PermissionError("denied")):
+                found, status = detect_safari_history(home, platform="darwin")
+        self.assertIsNone(found)
+        self.assertEqual(status, "Full Disk Access required")
 
     def test_detect_permission_error(self):
         with tempfile.TemporaryDirectory() as tmp:

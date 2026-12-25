@@ -10,12 +10,14 @@ Canonical source key: ``safari``. Event ``source`` label: ``Safari``.
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional
-from urllib.parse import urlparse
+from typing import Callable, Iterator, Optional
 
 from collectors.ai_logs import _anchors
 from collectors.chrome import (
@@ -23,7 +25,6 @@ from collectors.chrome import (
     normalize_chrome_url,
     split_chrome_tab_title,
 )
-from core.sqlite_backup import temp_sqlite_copy
 
 SAFARI_SOURCE = "Safari"
 SAFARI_SOURCE_KEY = "safari"
@@ -38,17 +39,6 @@ _PERMISSION_MARKERS = (
     "authorization denied",
     "unable to open database file",
 )
-
-
-def _host_matches(url: str, domain: str) -> bool:
-    """True when the URL host is *domain* or a subdomain of it."""
-    host = (urlparse(url or "").hostname or "").lower().rstrip(".")
-    return host == domain or host.endswith("." + domain)
-
-
-def _is_dedicated_ai_web_visit(url: str) -> bool:
-    """Claude.ai and Gemini web visits belong to their own collectors, not Safari."""
-    return _host_matches(url, "claude.ai") or _host_matches(url, "gemini.google.com")
 
 
 def cocoa_to_utc(visit_time: float) -> datetime:
@@ -97,9 +87,17 @@ def detect_safari_history(
     host = platform if platform is not None else sys.platform
     path = safari_history_path(home, override)
     has_override = bool(override) or bool((os.environ.get("GITTAN_SAFARI_HISTORY") or "").strip())
-    if host != "darwin" and not has_override and not path.exists():
+    try:
+        exists = path.exists()
+    except PermissionError:
+        return None, "Full Disk Access required"
+    except OSError as exc:
+        if _is_permission_error(exc):
+            return None, "Full Disk Access required"
+        return None, f"Safari history unreadable: {exc}"
+    if host != "darwin" and not has_override and not exists:
         return None, "Safari history is only available on macOS"
-    if not path.exists():
+    if not exists:
         return None, "Safari history database not found"
     try:
         with open(path, "rb"):
@@ -111,6 +109,26 @@ def detect_safari_history(
             return None, "Full Disk Access required"
         return None, f"Safari history unreadable: {exc}"
     return path, "ok"
+
+
+@contextmanager
+def _safari_sqlite_snapshot(source_path: Path) -> Iterator[str]:
+    """Copy History.db plus WAL/SHM sidecars so committed visits are not dropped."""
+    tmpdir = tempfile.mkdtemp(prefix="gittan-safari-")
+    dest = Path(tmpdir) / "History.db"
+    try:
+        shutil.copy2(source_path, dest)
+        for suffix in ("-wal", "-shm"):
+            side = Path(str(source_path) + suffix)
+            try:
+                sidecar_exists = side.exists()
+            except OSError:
+                sidecar_exists = False
+            if sidecar_exists:
+                shutil.copy2(side, Path(str(dest) + suffix))
+        yield str(dest)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def safari_source_enabled(
@@ -146,7 +164,7 @@ def query_safari(history_path: Path, dt_from: datetime, dt_to: datetime):
     start_cocoa = utc_to_cocoa(dt_from)
     end_cocoa = utc_to_cocoa(dt_to)
     try:
-        with temp_sqlite_copy(history_path) as tmp_path:
+        with _safari_sqlite_snapshot(history_path) as tmp_path:
             conn = sqlite3.connect(tmp_path)
             try:
                 cursor = conn.cursor()
@@ -219,7 +237,7 @@ def collect_safari(
             return []
     rows = query_safari(path, dt_from, dt_to)
     if include_all:
-        filtered = [row for row in rows if not _is_dedicated_ai_web_visit(row[1] or "")]
+        filtered = list(rows)
     else:
         keywords = sorted(
             {
@@ -235,8 +253,6 @@ def collect_safari(
         for visit_time, url, title in rows:
             hay = f"{url or ''} {title or ''}".lower()
             if any(kw in hay for kw in keywords):
-                if _is_dedicated_ai_web_visit(url or ""):
-                    continue
                 filtered.append((visit_time, url, title))
     filtered = _thin_safari_rows(filtered, collapse_minutes)
     results = []

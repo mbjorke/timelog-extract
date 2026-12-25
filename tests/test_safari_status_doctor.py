@@ -231,7 +231,8 @@ class SafariPipelineStatusTests(unittest.TestCase):
 class SafariDoctorTests(unittest.TestCase):
     def test_linux_empty_home_reports_platform(self):
         with tempfile.TemporaryDirectory() as tmp:
-            rows = {label: _plain(detail) for label, _, detail in _capture_rows(Path(tmp))}
+            with patch("collectors.safari.sys.platform", "linux"):
+                rows = {label: _plain(detail) for label, _, detail in _capture_rows(Path(tmp))}
         self.assertIn("Safari", rows)
         self.assertEqual(rows["Safari"], "Safari history is only available on macOS")
 

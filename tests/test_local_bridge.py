@@ -561,6 +561,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(calls, [])
 
+    def test_starting_looks_up_no_name(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("name lookup")):
+            server = make_server(BridgeConfig(port=0, projects_config=self.config.projects_config))
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.server_name, "127.0.0.1")
+
 
 if __name__ == "__main__":
     unittest.main()

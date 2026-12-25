@@ -9,6 +9,8 @@
   (read-only), so the web view can show only the work that is missing in Toggl.
   Descriptions stay out of the answer, and answers are kept for ten minutes
   because Toggl allows 30 such requests an hour.
+- Fix: `gittan serve` no longer looks up the machine's name when it starts,
+  which on a Mac could take half a minute and raise a local network question.
 - Feat: `gittan mcp` lets Claude Desktop, Claude Code, Cursor and other MCP apps
   ask about your hours, save your answer about days waiting for approval, sort
   chats without a project and collect a customer's invoice basis. It runs on your

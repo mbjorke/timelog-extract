@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from collectors.toggl import (
@@ -192,12 +192,29 @@ def _dominant_project(session_events: List[Dict[str, Any]]) -> str:
 
 
 def existing_marker_tags(creds: TogglCredentials, start_date: str, end_date: str) -> set:
-    """Marker tags already present on Toggl entries in the window (for dedup)."""
+    """Marker tags already present on Toggl entries in the window (for dedup).
+
+    Hive adds single missing hours tagged only ``gittan`` (a tag per day would fill
+    the person's tag list in Toggl). Such an entry marks its project and day too:
+    posting the day's sum on top of it would log the hour twice.
+
+    Days are counted as the report does, with today's UTC offset for every day, and
+    Toggl is asked for a day more on each side since it picks entries by UTC day.
+    """
+    local_tz = datetime.now().astimezone().tzinfo
+    first = (date.fromisoformat(start_date) - timedelta(days=1)).isoformat()
+    last = (date.fromisoformat(end_date) + timedelta(days=1)).isoformat()
     tags: set = set()
-    for entry in list_toggl_time_entries(creds, start_date, end_date):
-        for tag in entry.get("tags") or []:
-            if isinstance(tag, str) and tag.startswith(f"{GITTAN_TAG}:"):
-                tags.add(tag)
+    for entry in list_toggl_time_entries(creds, first, last):
+        own = [t for t in entry.get("tags") or [] if isinstance(t, str)]
+        markers = {t for t in own if t.startswith(f"{GITTAN_TAG}:")}
+        tags |= markers
+        if GITTAN_TAG in own and not markers and entry.get("project_id"):
+            try:
+                started = datetime.fromisoformat(str(entry.get("start")).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            tags.add(f"{GITTAN_TAG}:{entry['project_id']}:{started.astimezone(local_tz).date().isoformat()}")
     return tags
 
 
@@ -288,5 +305,9 @@ def rollback_op(
         settled.add(row.entry_id)
 
     if settled:
-        mark_rolled_back(op_id, settled, home=home)
+        try:
+            mark_rolled_back(op_id, settled, home=home)
+        except OSError as exc:
+            # The entries are gone from Toggl; a re-run finds them absent and flags them then.
+            result.lines.append(f"Could not record the rollback in the operation log: {exc}")
     return result

@@ -421,11 +421,43 @@ def _attribution_anchors(
     return _anchors(label=label, dir=dir_leaf, branch=branch, **extra)
 
 
+def _composers_from_table(conn: sqlite3.Connection) -> list[dict]:
+    """Chats from the table that replaced the key in ItemTable, in the same shape.
+
+    It also has drafts and chats nobody wrote in, which have no name. They are left
+    out, or opening a window would count as work.
+    """
+    try:
+        rows = conn.execute("SELECT value, isSubagent FROM composerHeaders").fetchall()
+    except sqlite3.Error:
+        return []  # an older Cursor
+    composers = []
+    for value, is_subagent in rows:
+        try:
+            composer = json.loads(value)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(composer, dict) or composer.get("isDraft") or not str(composer.get("name") or "").strip():
+            continue
+        if is_subagent:
+            composer.setdefault("subagentInfo", {})
+        composers.append(composer)
+    return composers
+
+
+def is_subagent(composer: dict) -> bool:
+    """A chat that another agent started and wrote in."""
+    return composer.get("subagentInfo") is not None
+
+
 def _read_composer_headers(db_path: Path) -> list[dict]:
     if not db_path.is_file():
         return []
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        if composers := _composers_from_table(conn):
+            conn.close()
+            return composers
         row = conn.execute(
             "SELECT value FROM ItemTable WHERE key = ?",
             (_COMPOSER_HEADERS_KEY,),
@@ -462,7 +494,7 @@ def collect_cursor_composer_sessions(
         if not isinstance(composer, dict):
             continue
         composer_id = str(composer.get("composerId") or "").strip()
-        if not composer_id or composer_id in skip:
+        if not composer_id or composer_id in skip or is_subagent(composer):
             continue
         span = _composer_activity_span_ms(composer, dt_from, dt_to)
         if span is None:

@@ -30,6 +30,7 @@ from collectors.cursor_composer import (
     _read_composer_headers,
     classify_composer_conversation,
     cursor_state_db_path,
+    is_subagent,
     load_cursor_workspaces,
 )
 from core.sources import has_project
@@ -115,14 +116,16 @@ def _prompts(path: Path) -> Iterable[str]:
 
 
 def read_prompt_times(
-    home: Path, dt_from: datetime, dt_to: datetime, local_tz, created: Optional[Dict[str, float]] = None
+    home: Path, dt_from: datetime, dt_to: datetime, local_tz, created: Optional[Dict[str, float]] = None,
+    skip: Iterable[str] = (),
 ) -> Dict[str, Tuple[str, List[datetime]]]:
     """Chat id → (folder slug, when each prompt was sent), without copies in forked chats.
 
     A forked chat begins with the prompts of the one it came from. They belong to the
-    chat that began first: ``created`` has the times Cursor knows, by chat id.
+    chat that began first: ``created`` has the times Cursor knows, by chat id. Chats
+    in ``skip`` are not read: an agent wrote their prompts.
     """
-    files = list(transcript_files(home))
+    files = [item for item in transcript_files(home) if item[1].stem not in skip]
     begun: Dict[str, float] = {}
     for _slug_name, path in files:
         begun[path.stem] = min(_begun(path), begun.get(path.stem, float("inf")))
@@ -178,7 +181,7 @@ def collect_cursor_transcripts(
         str(c.get("composerId") or ""): c for c in _read_composer_headers(cursor_state_db_path(home)) if isinstance(c, dict)
     }
     created = {chat: ms / 1000 for chat, c in composers.items() if (ms := _composer_created_ms(c))}
-    chats = read_prompt_times(home, dt_from, dt_to, local_tz, created)
+    chats = read_prompt_times(home, dt_from, dt_to, local_tz, created, {chat for chat, c in composers.items() if is_subagent(c)})
     if not chats:
         return [], set()
     folders = [*load_cursor_workspaces(home).values(), *map(_composer_workspace_path, composers.values())]

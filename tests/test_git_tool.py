@@ -9,8 +9,9 @@ from core.workspace_root import runtime_workspace_root
 
 class GitToolTests(unittest.TestCase):
     def setUp(self):
-        git_tool.git_available.cache_clear()
-        self.addCleanup(git_tool.git_available.cache_clear)
+        known = mock.patch.object(git_tool, "_found", False)
+        known.start()
+        self.addCleanup(known.stop)
 
     def on_mac(self, found, tools):
         done = subprocess.CompletedProcess([], 0 if tools else 2, "", "")
@@ -35,6 +36,12 @@ class GitToolTests(unittest.TestCase):
         run = self.on_mac("/opt/homebrew/bin/git", tools=False)
         self.assertTrue(git_tool.git_available())
         run.assert_not_called()
+
+    def test_git_installed_while_running_is_noticed(self):
+        run = self.on_mac("/usr/bin/git", tools=False)
+        self.assertFalse(git_tool.git_available())
+        run.return_value = subprocess.CompletedProcess([], 0, "", "")
+        self.assertTrue(git_tool.git_available())
 
     def test_no_git_at_all(self):
         self.on_mac(None, tools=False)

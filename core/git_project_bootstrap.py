@@ -162,9 +162,12 @@ def suggest_bootstrap_root(cwd: Path) -> Path:
     return cwd.resolve()
 
 
-def discover_local_git_repos(root: Path, *, max_depth: int = 2, limit: int | None = None) -> list[Path]:
+def discover_local_git_repos(
+    root: Path, *, max_depth: int = 2, limit: int | None = None, marks: tuple[str, ...] = (".git",)
+) -> list[Path]:
     """Discover git repo roots under ``root`` (BFS). ``limit`` caps how many repos are returned;
-    ``None`` means no cap (scan until the queue is exhausted)."""
+    ``None`` means no cap (scan until the queue is exhausted). A folder holding any of
+    ``marks`` counts as a root."""
     resolved_root = root.expanduser().resolve()
     if not resolved_root.exists() or not resolved_root.is_dir():
         return []
@@ -177,7 +180,7 @@ def discover_local_git_repos(root: Path, *, max_depth: int = 2, limit: int | Non
             continue
         seen.add(current)
         try:
-            has_git_dir = (current / ".git").exists()
+            has_git_dir = any((current / mark).exists() for mark in marks)
         except OSError:
             continue
         if has_git_dir:
@@ -344,7 +347,7 @@ def _workspace_scan_roots() -> list[Path]:
     return roots
 
 
-def _local_repo_scan_specs() -> list[tuple[Path, int]]:
+def local_repo_scan_specs() -> list[tuple[Path, int]]:
     """(root, max_depth) pairs for discovering local git clones."""
     specs = [(root, 4) for root in _workspace_scan_roots()]
     # Common layout: ~/project-name (outside ~/Workspace). Depth 1 only so we do
@@ -366,7 +369,7 @@ def iter_workspace_git_repos() -> list[Path]:
         seen.add(key)
         repos.append(resolved)
 
-    for root, max_depth in _local_repo_scan_specs():
+    for root, max_depth in local_repo_scan_specs():
         for repo in discover_local_git_repos(root, max_depth=max_depth, limit=None):
             add(repo)
     from core.ai_session_repos import ai_session_repo_dirs

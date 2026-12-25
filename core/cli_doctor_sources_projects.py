@@ -23,6 +23,7 @@ from core.config import (
 from core.doctor_cli_path import add_cli_path_rows
 from core.doctor_collector_rows import add_collector_doctor_rows
 from core.doctor_device_row import add_device_coverage_row
+from core.doctor_git_row import add_git_row
 from core.doctor_nocfo_row import add_nocfo_doctor_rows
 from core.doctor_projects_config_rows import add_projects_config_lint_rows
 from core.doctor_shadow_log_row import add_shadow_log_row
@@ -437,6 +438,7 @@ def _doctor_checks(
         coverage_detail = coverage.detail
         if coverage.status == "warn" and coverage.suggested_terms:
             coverage_detail = f"{coverage.detail} Suggested cues: {', '.join(coverage.suggested_terms)}"
+        add_git_row(table, warn_icon=WARN_ICON, style_muted=STYLE_MUTED)
         table.add_row("Git match_terms coverage", coverage_icon, f"[{STYLE_MUTED}]{coverage_detail}[/{STYLE_MUTED}]")
 
         from collectors.git_commits import configured_git_repo_paths

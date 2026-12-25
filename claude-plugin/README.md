@@ -38,8 +38,16 @@ claude plugin install gittan@gittan
 In the Claude app: **Customize > Plugins > Add > Add marketplace**, then the address
 `https://github.com/mbjorke/timelog-extract`.
 
-If you already ran `gittan mcp-setup`, you may see Gittan's tools twice.
-`gittan mcp-setup <app> --remove` takes away the older connection.
+If you already ran `gittan mcp-setup`, you may see Gittan's tools twice in Claude Code
+or Cowork. That does no harm, and Claude uses the connection you made yourself.
+Keep that connection if any of these is true:
+
+- You use ordinary chats in the Claude desktop app, or Windows.
+- You have set `GITTAN_HOME` or `GITTAN_PROJECTS_CONFIG` in your shell. An app opened
+  from the Dock does not see them, so the plugin would read the standard folder
+  (`~/.gittan`) instead of yours. `gittan mcp-setup` saves them with the connection.
+
+Otherwise `gittan mcp-setup claude-code --remove` takes it away from Claude Code.
 
 ## What it runs, reads and sends
 

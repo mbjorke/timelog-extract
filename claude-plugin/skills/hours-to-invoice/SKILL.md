@@ -11,7 +11,7 @@ If they only ask how many hours something took, answer that with `gittan_report`
 
 ## Before you start
 
-Look for the tools whose names contain `gittan_` (search for them if your tools load on demand). If two sets of them exist, use one set throughout.
+Look for the tools whose names contain `gittan_` (search for them if your tools load on demand). If two sets of them exist, use the one that does not come from this plugin, and only that one: the person set it up with their own settings.
 
 If there are none, say that Gittan is not connected here, and give only the line that fits:
 
@@ -33,7 +33,7 @@ Then call `gittan_reported_proposals` for it, for one customer if they named one
 
 Do this before anything is approved, since it changes the hours. Always call `gittan_pending_sessions` for the period: `hours_without_project` can be 0 although there are chats nobody has sorted.
 
-If it lists chats of more than a few minutes, show them by title, day and length, and ask which project each was for, or if it was nobody's. Save with `gittan_bind_session`, then fetch the proposals again. If the person wants to skip it, name the chats that are left out and go on.
+If it lists chats of more than a few minutes, show them by title, day and length, and ask which project each was for, or if it was private. Save the project answers with `gittan_bind_session`, then fetch the proposals again. Leave private chats as they are: there is nothing to save, and they are not counted. If the person wants to skip it, name the chats that are left out and go on.
 
 ## 3. Show the hours and ask once
 

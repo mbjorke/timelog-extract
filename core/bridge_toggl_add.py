@@ -195,7 +195,9 @@ def _add(body: dict, projects_config: Path, config_lock: Any) -> Dict[str, Any]:
         return creds
     with _WRITING:
         try:
-            present = reading._fetch(creds.api_token, *reading._asked_days(first, last))
+            present = reading.fetch_days(creds.api_token, first, last)
+        except reading.TooOld as exc:
+            return exc.answer()
         except _FAILURES as exc:
             return {"ok": False, "data": _why(exc)}
         op_id, added, skipped = new_op_id(), [], []

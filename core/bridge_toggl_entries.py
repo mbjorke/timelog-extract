@@ -12,6 +12,7 @@ when, how long and for whom.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
@@ -35,9 +36,24 @@ QUOTA_PAUSE_SECONDS = 300.0
 # Toggl is reported to stop at 1000 entries without saying so. A cut-off list would
 # show logged work as missing, so a full one is read again in halves.
 MAX_ENTRIES = 1000
+# Toggl answers 400 "start_date must not be earlier than 2024-09-08" for days more than
+# three months back (https://community.toggl.com/t/how-to-get-all-time-entries-from-the-api/486).
+# Should the wording change, a refused period this old is still taken as too old.
+SURELY_OLD_DAYS = 93
 
 _LOCK = Lock()
 _KEPT: Dict[str, Any] = {}
+
+
+class TooOld(Exception):
+    """Toggl does not hand out entries this far back. ``first`` is the first day it does, when known."""
+
+    def __init__(self, first: Optional[date]):
+        super().__init__(f"Toggl hands out entries from {first or 'about three months back'}")
+        self.first = first
+
+    def answer(self) -> Dict[str, Any]:
+        return _fail("too_old", **({"availableFrom": self.first.isoformat()} if self.first else {}))
 
 
 def clear_toggl_cache() -> None:
@@ -122,8 +138,37 @@ def _fetch(token: str, start: date, end: date) -> List[Dict[str, Any]]:
     return list({r.get("id"): r for r in both}.values())
 
 
+def _earliest_day(exc: HTTPError) -> Optional[date]:
+    """The day Toggl names when it refuses a period for being too old."""
+    try:
+        named = re.search(r"earlier than (\d{4}-\d{2}-\d{2})", exc.read(2000).decode("utf-8", "replace"))
+        return date.fromisoformat(named[1]) if named else None
+    except (OSError, ValueError, HTTPException):
+        return None
+
+
+def fetch_days(token: str, day_from: str, day_to: str) -> List[Dict[str, Any]]:
+    """Raw entries that can touch these days. Raises ``TooOld`` when Toggl keeps some of them back."""
+    start, end = _asked_days(day_from, day_to)
+    try:
+        return _fetch(token, start, end)
+    except HTTPError as exc:
+        if exc.code != 400:
+            raise
+        earliest = _earliest_day(exc)
+        if earliest is None:
+            if (date.today() - date.fromisoformat(day_from)).days < SURELY_OLD_DAYS:
+                raise
+            raise TooOld(None) from exc
+        # A local day can start on the UTC day before, so the earliest one may be cut short.
+        first_whole = earliest + timedelta(days=1)
+        if date.fromisoformat(day_from) < first_whole:
+            raise TooOld(first_whole) from exc
+        return _fetch(token, earliest, end)  # only the two days of margin were too old
+
+
 def _read(token: str, day_from: str, day_to: str) -> List[Dict[str, Any]]:
-    raw = _fetch(token, *_asked_days(day_from, day_to))
+    raw = fetch_days(token, day_from, day_to)
     now = datetime.now(timezone.utc)
     entries = [_entry(r, now) for r in raw]
     return sorted((e for e in entries if e), key=lambda e: e["start"])
@@ -174,7 +219,7 @@ def toggl_entries(body: dict, projects_config: Path) -> Dict[str, Any]:
     with _LOCK:
         if _KEPT.get("token") != token:
             _KEPT.clear()
-            _KEPT.update(token=token, reads=[], paused_until=0.0)
+            _KEPT.update(token=token, reads=[], paused_until=0.0, first_day=None)
         now = monotonic()
         keep = REFRESH_SECONDS if body.get("refresh") is True else KEEP_SECONDS
         # Kept entries are written on the clock of their reading: a clock change or a trip ends them.
@@ -182,10 +227,16 @@ def toggl_entries(body: dict, projects_config: Path) -> Dict[str, Any]:
         reads = [r for r in _KEPT["reads"] if now - r["at"] < KEEP_SECONDS and r["offset"] == offset]
         hit = next((r for r in reversed(reads) if r["from"] <= day_from and r["to"] >= day_to and now - r["at"] < keep), None)
         if hit is None:
+            first_day = _KEPT["first_day"]
+            if first_day and date.fromisoformat(day_from) < first_day:
+                return TooOld(first_day).answer()  # it only moves forward, so asking again is a wasted request
             if now < _KEPT["paused_until"]:
                 return _fail("quota", retryAfterSeconds=int(_KEPT["paused_until"] - now) + 1)
             try:
                 entries = _read(token, day_from, day_to)
+            except TooOld as exc:
+                _KEPT["first_day"] = exc.first
+                return exc.answer()
             except HTTPError as exc:
                 if exc.code in (402, 429):
                     pause = _seconds_until_reset(exc)

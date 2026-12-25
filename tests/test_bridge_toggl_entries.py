@@ -8,6 +8,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import date
 from email.message import Message
 from http.client import IncompleteRead
 from pathlib import Path
@@ -120,6 +121,35 @@ class TogglEntriesTests(unittest.TestCase):
             self.assertEqual(self.ask()["data"]["code"], code)
         self.answer = {"not": "a list"}
         self.assertEqual(self.ask()["data"]["code"], "unreachable")
+
+    def refuse_before(self, first: str):
+        def answer(req, timeout=0):
+            self.requests.append(req)
+            if parse_qs(urlsplit(req.full_url).query)["start_date"][0] < first:
+                body = io.BytesIO(json.dumps(f"start_date must not be earlier than {first}").encode())
+                raise HTTPError(req.full_url, 400, "Bad Request", Message(), body)
+            return io.BytesIO(json.dumps([raw("2026-12-14T07:00:00Z", 3600)]).encode())
+
+        return patch.object(route.toggl, "urlopen", answer)
+
+    def test_days_toggl_no_longer_hands_out(self):
+        with self.refuse_before("2026-12-14"):  # that day is cut short on a clock east of UTC
+            for _ in range(2):
+                self.assertEqual(self.ask(), {"ok": False, "data": {"code": "too_old", "availableFrom": "2026-12-15"}})
+        self.assertEqual(len(self.requests), 1)
+
+    def test_only_the_margin_is_too_old(self):
+        with self.refuse_before("2026-12-13"):
+            self.assertEqual(len(self.ask()["data"]["entries"]), 1)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_a_refusal_in_other_words(self):
+        self.answer = self.http_error(400)
+        days = {"from": "2020-07-20", "to": "2020-07-25"}
+        self.assertEqual(route.toggl_entries(days, self.config)["data"], {"code": "too_old"})
+        self.answer = self.http_error(400)
+        today = date.today().isoformat()
+        self.assertEqual(route.toggl_entries({"from": today, "to": today}, self.config)["data"], {"code": "unreachable", "httpStatus": 400})
 
     def test_asks_far_enough_back_for_a_night_east_of_utc(self):
         # Starts 12 December in UTC, ends 00:30 on the 14th at UTC+13.

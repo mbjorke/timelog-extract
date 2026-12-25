@@ -86,7 +86,7 @@ def mcp_setup(
     secrets = setup.secrets_not_copied()
     if secrets:
         typer.echo(
-            f"Not copied to {label}, because they are secret: {', '.join(secrets)}. "
-            "If its hours need them, save the keys under Settings in the web view (`gittan serve`)."
+            f"Not copied to {label}, because it is secret: {', '.join(secrets)}. "
+            "If GitHub work is missing there, save the key under Settings in the web view (`gittan serve`)."
         )
     typer.echo(f"Quit and reopen {label}, then ask: How many hours did I work last week, per customer?")

@@ -23,11 +23,11 @@ Your day leaves traces—IDE, browser, mail, commits, worklog. **Gittan** turns 
 
 ## Install
 
-You need **Python 3.10+**. The fastest path is the one-line installer — it uses [pipx](https://pypa.github.io/pipx/) under the hood (falling back to `pip install --user` if pipx is missing) so `gittan` lands on your PATH:
+The fastest path is the one-line installer. It uses [pipx](https://pypa.github.io/pipx/) if you have it and Python 3.10+, otherwise [uv](https://docs.astral.sh/uv/), which brings its own Python. A new Mac needs nothing installed first:
 
 ```bash
 curl -fsSL https://gittan.sh/install | bash
-gittan -V
+gittan serve   # opens in your browser
 ```
 
 Upgrading (including after a stale Anaconda / old `pip --user` install wins on PATH) — same command; the installer removes shadowing copies by default:
@@ -37,7 +37,7 @@ curl -fsSL https://gittan.sh/install | bash
 hash -r && gittan -V
 ```
 
-Prefer the manual steps? Install with **pipx** directly:
+Prefer the manual steps? With Python 3.10+, install with **pipx** directly:
 
 ```bash
 python3 -m pip install --user pipx

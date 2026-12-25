@@ -24,7 +24,7 @@ CLAUDE_CODE = "claude-code"
 
 # Which sources are read can depend on the shell's variables; an app started from the Dock has none of them.
 PLAIN_SETTINGS = ("GITHUB_USER", "GITHUB_LOGIN", "GITHUB_API_BASE_URL")
-SECRET_SETTINGS = ("GITHUB_TOKEN", "TOGGL_API_TOKEN")
+SECRET_SETTINGS = ("GITHUB_TOKEN",)
 
 
 class McpSetupError(Exception):

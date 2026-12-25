@@ -79,9 +79,9 @@ class McpSetupTests(unittest.TestCase):
         with patch("core.mcp_setup.shutil.which", return_value="/opt/bin/gittan"):
             entry = server_entry("gittan", env={"GITTAN_HOME": "/data"})
             relative = server_entry("gittan", env={"GITTAN_PROJECTS_CONFIG": "./sandbox/projects.json"})
-            shell = {"GITHUB_USER": "someone", "GITHUB_TOKEN": "secret-1", "TOGGL_API_TOKEN": "secret-2"}
+            shell = {"GITHUB_USER": "someone", "GITHUB_TOKEN": "secret-1"}
             self.assertEqual(server_entry("gittan", env=shell)["env"], {"GITHUB_USER": "someone"})
-        self.assertEqual(secrets_not_copied(shell), ["GITHUB_TOKEN", "TOGGL_API_TOKEN"])
+        self.assertEqual(secrets_not_copied(shell), ["GITHUB_TOKEN"])
         self.assertEqual(entry, {**ENTRY, "env": {"GITTAN_HOME": "/data"}})
         self.assertEqual(relative["env"], {"GITTAN_PROJECTS_CONFIG": str(Path.cwd() / "sandbox" / "projects.json")})
         with patch("core.mcp_setup.shutil.which", return_value=None), patch(

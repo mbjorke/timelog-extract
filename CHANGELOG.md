@@ -2,16 +2,19 @@
 
 ## Unreleased
 
+- Install: the one-line installer no longer stops when Python is missing or too
+  old, as on a new Mac. It then uses uv, which brings its own Python, and ends
+  by saying how to start Gittan.
+- Feat: `/__gittan/toggl-entries` reads the person's own Toggl entries
+  (read-only), so the web view can show only the work that is missing in Toggl.
+  Descriptions stay out of the answer, and answers are kept for ten minutes
+  because Toggl allows 30 such requests an hour.
 - Feat: `gittan mcp` lets Claude Desktop, Claude Code, Cursor and other MCP apps
   ask about your hours, save your answer about days waiting for approval, sort
   chats without a project and collect a customer's invoice basis. It runs on your
   computer, holds no accounting keys, and saves nothing without your own answer,
   which is stored with the record. Connect an app with `gittan mcp-setup`. See
   `docs/runbooks/gittan-mcp.md`.
-- Feat: `/__gittan/toggl-entries` reads the person's own Toggl entries
-  (read-only), so the web view can show only the work that is missing in Toggl.
-  Descriptions stay out of the answer, and answers are kept for ten minutes
-  because Toggl allows 30 such requests an hour.
 
 ## 0.7.0 - 2026-12-24
 

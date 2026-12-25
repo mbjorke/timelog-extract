@@ -24,9 +24,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.reported_time import (
     REPORTED_STATES,
     ReportedTimeRecord,
-    append_records,
     latest_by_id,
     load_records,
+    update_records,
 )
 
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -333,11 +333,14 @@ def reported_show(body: dict, data_dir: Optional[Path] = None) -> Dict[str, Any]
     return {"ok": True, "data": _read_reported_snapshot(data_dir, start, end), "output": ""}
 
 
-def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str, Any], bool]:
-    items = parse_reported_items(body.get("items"))
-    dry_run = parse_bool(body, "dryRun", False)
+def plan_reported(
+    items: List[ReportedApprovalItem], latest: Dict[str, ReportedTimeRecord]
+) -> Tuple[List[ReportedTimeRecord], Dict[str, int]]:
+    """The records that would make ``items`` true, and how many of each kind. Writes nothing.
 
-    latest = latest_by_id(load_records(data_dir=data_dir))
+    ``latest`` (the current record per id) is updated as if they were written.
+    Raises ``BadRequest`` for the first item that cannot be done.
+    """
     confirmed = edited = dismissed = already = 0
     planned: List[ReportedTimeRecord] = []
 
@@ -430,9 +433,25 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
         else:
             confirmed += 1
 
+    return planned, {"confirmed": confirmed, "edited": edited, "dismissed": dismissed, "already": already}
+
+
+def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str, Any], bool]:
+    items = parse_reported_items(body.get("items"))
+    dry_run = parse_bool(body, "dryRun", False)
+    planned: List[ReportedTimeRecord] = []
+    counts: Dict[str, int] = {}
+
+    def plan(latest: Dict[str, ReportedTimeRecord]) -> List[ReportedTimeRecord]:
+        nonlocal planned, counts
+        planned, counts = plan_reported(items, latest)
+        return planned
+
+    if dry_run:
+        plan(latest_by_id(load_records(data_dir=data_dir)))
+    else:
+        update_records(plan, data_dir=data_dir)
     written = len(planned)
-    if not dry_run and planned:
-        append_records(planned, data_dir=data_dir)
 
     days = sorted(item.day for item in items)
     snapshot = _read_reported_snapshot(data_dir, days[0], days[-1])
@@ -442,10 +461,7 @@ def reported_set(body: dict, data_dir: Optional[Path] = None) -> Tuple[Dict[str,
             "ok": True,
             "data": {
                 "dryRun": dry_run,
-                "confirmed": confirmed,
-                "edited": edited,
-                "dismissed": dismissed,
-                "already": already,
+                **counts,
                 "written": written,
                 **snapshot,
             },

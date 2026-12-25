@@ -82,6 +82,16 @@ def _serialize_event(
     text = event.get("text")
     if isinstance(text, str) and text:
         out["text"] = text
+    # From Gittan's own saved log: the app has deleted it since. Absent otherwise.
+    if event.get("replayed"):
+        out["restored"] = True
+    # Which of the person's own rules matched, when `detail` cannot show it (a web
+    # address is left out of it). Optional, like `anchors`.
+    rules = event.get("rules")
+    if isinstance(rules, list) and rules:
+        out["rules"] = rules
+    if event.get("private_title"):  # a webmail or calendar page
+        out["private_title"] = True
     if local_ts is not None:
         out["local_time"] = local_ts.isoformat()
     return out

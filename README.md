@@ -23,11 +23,11 @@ Your day leaves traces—IDE, browser, mail, commits, worklog. **Gittan** turns 
 
 ## Install
 
-You need **Python 3.10+**. The fastest path is the one-line installer — it uses [pipx](https://pypa.github.io/pipx/) under the hood (falling back to `pip install --user` if pipx is missing) so `gittan` lands on your PATH:
+The fastest path is the one-line installer. It uses [pipx](https://pypa.github.io/pipx/) if you have it and Python 3.10+, otherwise [uv](https://docs.astral.sh/uv/), which brings its own Python. A new Mac needs nothing installed first:
 
 ```bash
 curl -fsSL https://gittan.sh/install | bash
-gittan -V
+gittan serve   # opens in your browser
 ```
 
 Upgrading (including after a stale Anaconda / old `pip --user` install wins on PATH) — same command; the installer removes shadowing copies by default:
@@ -37,7 +37,7 @@ curl -fsSL https://gittan.sh/install | bash
 hash -r && gittan -V
 ```
 
-Prefer the manual steps? Install with **pipx** directly:
+Prefer the manual steps? With Python 3.10+, install with **pipx** directly:
 
 ```bash
 python3 -m pip install --user pipx
@@ -74,7 +74,7 @@ python3 -m pip install -e .
 gittan -V
 ```
 
-**Homebrew** (macOS): `brew install mbjorke/tap/gittan`. Maintainer notes: [`docs/runbooks/homebrew-tap.md`](docs/runbooks/homebrew-tap.md).
+**Homebrew** (macOS): `brew install mbjorke/tap/gittan`. Maintainer notes: [`packaging/homebrew/README.md`](packaging/homebrew/README.md).
 
 Maintainers: release steps — [`docs/runbooks/versioning.md`](docs/runbooks/versioning.md). When this install script changes, mirror it to [`gittan-home`](https://github.com/mbjorke/gittan-home) as `install` so `https://gittan.sh/install` updates.
 
@@ -186,6 +186,7 @@ Layered docs so you can go shallow or deep:
 
 - **Find any category of doc** — [`docs/README.md`](docs/README.md) is the map.  
 - **See how vision, scope, and metrics fit together** — [`docs/product/vision-documents.md`](docs/product/vision-documents.md).  
+- **Ask about your hours in Claude or Cursor** — `gittan mcp-setup`, see [`docs/runbooks/gittan-mcp.md`](docs/runbooks/gittan-mcp.md).  
 - **Use the Cursor companion (optional)** — [`cursor-extension/README.md`](cursor-extension/README.md).  
 - **Call the same engine from a script** — `python3 scripts/run_engine_report.py --today --pdf`.
 

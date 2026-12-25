@@ -40,6 +40,9 @@ SOURCE_ORDER = [
     CALENDAR_SOURCE,
 ]
 
+#: Sources read from Chrome's history: their detail is a page title, and `--chrome-source` switches them.
+WEB_PAGE_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+
 AI_SOURCES = {
     "Claude Code CLI",
     "Claude Code (cloud)",

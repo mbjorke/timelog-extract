@@ -85,9 +85,9 @@ class TimelogRunOptions:
     # "auto" defers to the persistent "shadow_log" key in timelog_projects.json
     # (GH-274); explicit "on"/"off" from the CLI always wins. Default state is off.
     shadow_log: str = "auto"
-    # Opt-in replay of stored evidence for closed windows (restores events whose
-    # upstream source has rotated). "off" by default.
-    shadow_replay: str = "off"
+    # Restores stored evidence whose upstream source has rotated. "auto" does it
+    # when the config keeps the log; see core/evidence_store.py::maybe_replay.
+    shadow_replay: str = "auto"
     # Spike / experiment: which attribution classifier stamps event["project"].
     # "v1" = match_terms classify_project (default). "work_unit_v2" = signals →
     # WorkUnit → customer_ref (docs/task-prompts/work-unit-v2-task.md item 1).

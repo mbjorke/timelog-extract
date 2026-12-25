@@ -400,4 +400,5 @@ def _replace_too_old(ui_dir: Path, installer: HiveInstaller) -> Optional[str]:
         return f"The installed web view ({old}) is too old for this Gittan, and no newer one was found: {exc}"
     installer.start_download(ui_dir, location)
     return (f"Updating the web view ({old} is too old for this Gittan), a few seconds. "
-            f"If the page does not load your hours: {by_hand[0].lower()}{by_hand[1:]}")
+            "Reload the page if it was already open. "
+            f"If it still does not load your hours: {by_hand[0].lower()}{by_hand[1:]}")

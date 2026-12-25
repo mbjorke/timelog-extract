@@ -1,7 +1,7 @@
 # Intent capture from inside the agent — an MCP surface
 
-Status: **draft — spec only, nothing built**
-Last updated: 2026-07-26
+Status: **built** in `gittan mcp`; the session key is settled in `docs/decisions/gittan-mcp-server.md`
+Last updated: 2026-12-24
 Owner: Maintainer + active agents
 
 ## Why the question has to move
@@ -215,18 +215,20 @@ event containing that string — is also wrong, just less legibly.
 - story_id: pending
 - covers: intent
 - spec_status: draft
-- implementation_status: not started
+- implementation_status: built
 - created_at: 2026-07-26
-- last_updated_at: 2026-07-26
+- last_updated_at: 2026-12-24
 - implementation.pr: none
 - implementation.branch: none
-- validation.evidence: none — spec only
-- validation.decision: pending
+- validation.evidence: tests/test_mcp_tools.py
+- validation.decision: GO
 - changelog:
   - 2026-07-26: Drafted after the session-keyed binding shipped, on the
     maintainer's question of whether the intent question can move into Claude and
     eventually all agents. Records the agent-authored-answer hazard and the
     session-key unknown as the two things to resolve before building.
+  - 2026-12-24: Built. `gittan_bind_session` takes a list of `sessions` that were
+    listed first, or `this_chat` where the host names its session (Claude Code).
 
 ## Related
 

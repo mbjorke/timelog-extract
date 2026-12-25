@@ -327,7 +327,8 @@ class TooOldWebViewTest(unittest.TestCase):
         self.home = Path(self.tmp.name)
         self.ui = self.home / "hive"
         for patcher in (mock.patch("core.hive_install.find_hive_source", return_value=None),
-                        mock.patch.dict("os.environ", {"GITTAN_HIVE_MANIFEST": BASE + "gittan-hive.json"})):
+                        mock.patch.dict("os.environ", {"GITTAN_HIVE_MANIFEST": BASE + "gittan-hive.json",
+                                                       "GITTAN_HIVE_DOWNLOAD": "1"})):
             patcher.start()
             self.addCleanup(patcher.stop)
 

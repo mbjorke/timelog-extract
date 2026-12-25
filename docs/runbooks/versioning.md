@@ -56,7 +56,8 @@ There is **no single automated `release` command** in this repository — follow
 serve. When it has moved, publish that web view (gittan-hive's *Hive release*
 workflow) **before** tagging the engine: `gittan serve` then replaces an older
 downloaded web view at its next start. In the other order, upgraded users have a
-page without hours until the web view is out.
+page without hours until the web view is out. `GITTAN_HIVE_DOWNLOAD=0` turns the
+replacement off; those users run `gittan hive-install` and restart `gittan serve`.
 
 ### Git tag ≠ GitHub Release
 
@@ -119,7 +120,7 @@ python -m build
 
 ## Install script (`https://gittan.sh/install`)
 
-The one-line installer [`packaging/install/gittan-install.sh`](../../packaging/install/gittan-install.sh) is **version-agnostic**: it runs `pipx install timelog-extract` (or `pip install --user`), which resolves the latest release from PyPI at install time. Consequences for releases:
+The one-line installer [`packaging/install/gittan-install.sh`](../../packaging/install/gittan-install.sh) is **version-agnostic**: it runs `pipx install timelog-extract` (or uv with its own Python, or `pip install --user`), which resolves the latest release from PyPI at install time. Consequences for releases:
 
 - **Normal release:** no change to the script. Bump → tag → PyPI as above; `curl -fsSL https://gittan.sh/install | bash` picks up the new version automatically.
 - **Only when installer behavior changes:** edit `packaging/install/gittan-install.sh` in this repo, then mirror the file to the separate [`gittan-home`](https://github.com/mbjorke/gittan-home) repo as `install`. `gittan.sh` is served from `gittan-home` (Cloudflare Pages deploys on push to its `main`), so the mirrored file goes live only after that repo's `main` deploys. Until that mirror lands, `curl … | bash` still serves the previous installer.

@@ -11,6 +11,39 @@
   `/__gittan/lovable-account` does the same from the web view.
 - Feat: `Lovable (desktop)` rows show the project's name instead of its id once
   the account is connected.
+- Install: the one-line installer no longer stops when Python is missing or too
+  old, as on a new Mac. It then uses uv, which brings its own Python, and ends
+  by saying how to start Gittan.
+- Feat: `/__gittan/toggl-entries` reads the person's own Toggl entries
+  (read-only), so the web view can show only the work that is missing in Toggl.
+  Descriptions stay out of the answer, and answers are kept for ten minutes
+  because Toggl allows 30 such requests an hour.
+- Feat: `gittan mcp` lets Claude Desktop, Claude Code, Cursor and other MCP apps
+  ask about your hours, save your answer about days waiting for approval, sort
+  chats without a project and collect a customer's invoice basis. It runs on your
+  computer, holds no accounting keys, and saves nothing without your own answer,
+  which is stored with the record. Connect an app with `gittan mcp-setup`. See
+  `docs/runbooks/gittan-mcp.md`.
+- Feat: a plugin for Claude in `claude-plugin/`. It connects `gittan mcp` in Claude
+  Code and Cowork, and teaches Claude the way from "what should I invoice?" to
+  approved hours and an invoice basis. The status line plugin in
+  `claude-code-plugin/` is now called `gittan-statusline`, so both can be installed.
+- Fix: a web address that every customer's work passes through, such as
+  `supabase.com/dashboard`, `docs.google.com/document` or `claude.ai/design`, no
+  longer beats a customer's own name in the page title. It counts only when nothing
+  else fits. **This can move hours between projects** that have such a rule;
+  `gittan doctor` now lists them.
+- Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
+  show which hours a change would move, and save it after your answer, with a
+  backup and a way to undo it.
+- Fix: reports no longer shrink as other apps delete their history. When
+  `"shadow_log": "on"` keeps Gittan's own copy, `gittan report`, the web view and
+  `gittan mcp` now count it (`--shadow-replay auto`, the new default). **Older
+  periods can show more hours than before**, and a day you approved can ask again.
+  Commits by cloud agents stay out; `--shadow-replay on` still adds them. Without
+  the log, `gittan mcp` warns that hours older than a month may be too low.
+- Fix: `gittan mcp` asks about AI chats without a project before hours are
+  approved. Their time is in nobody's hours, so it was easy to bill too little.
 
 ## 0.7.0 - 2026-12-24
 
@@ -18,7 +51,11 @@
   (`~/.gittan/serve-token`, mode 0600). `gittan serve` opens the web view with
   it, so there is nothing to type. The web view must be 0.2.0 or newer.
 - Feat: `gittan serve` replaces a downloaded web view that is too old for this
-  Gittan by itself, so upgrading only Gittan never leaves a page without hours.
+  Gittan by itself, so upgrading only Gittan does not leave a page without hours.
+  With `GITTAN_HIVE_DOWNLOAD=0` it keeps the old one and says so: run
+  `gittan hive-install`, then restart. If you pinned a source that is too old
+  itself (`GITTAN_HIVE_MANIFEST`, or `hive_manifest` in `~/.gittan/serve.json`),
+  update or remove the pin first, or the same old version is installed again.
 - Feat: with a gittan-hive clone, `gittan serve` rebuilds the web view when the
   clone has moved on.
 - Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has

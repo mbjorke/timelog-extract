@@ -36,7 +36,7 @@ from core.evidence_record import (
     compute_evidence_fingerprint,
     evidence_record_from_event,
 )
-from core.sources import GIT_COMMITS_SOURCE, canonical_source_name
+from core.sources import GIT_COMMITS_SOURCE, WEB_PAGE_SOURCES, canonical_source_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -484,6 +484,9 @@ def replay_into_events(
                 "replayed": True,
             }
         )
+        # Older records do not say whether the page was mail or a calendar, so assume it was.
+        if canon_source in WEB_PAGE_SOURCES and rec.get("private_title") is not False:
+            restored[-1]["private_title"] = True
     return list(live_events) + restored, len(restored)
 
 
@@ -504,6 +507,47 @@ def _is_gittan_data_commit(canon_source: str, rec: Dict[str, Any], repo_names: f
     )
 
 
+def resolve_shadow_replay(shadow_replay: Any, config_path: Any = None) -> str:
+    """``on``, ``off`` or ``auto``. ``auto`` stays only when the config keeps the log (``"shadow_log": "on"``)."""
+    value = str(shadow_replay or "off").strip().lower()
+    if value == "auto":
+        return "auto" if shadow_log_config_setting(config_path) == "on" else "off"
+    return "on" if value == "on" else "off"
+
+
+def _belongs_in_every_report(event: Dict[str, Any], collector_status: Dict[str, Dict[str, Any]]) -> bool:
+    """What ``auto`` may restore: work a source on this computer once showed, and has since dropped.
+
+    Not commits from the hook, which no live source shows: they include commits by
+    cloud agents, and once turned a 1.6 h day into 9.8 h (#606). Not a source that
+    is switched off for this report either; one that could not be read is not switched off.
+    """
+    source = event["source"]
+    if source == GIT_COMMITS_SOURCE:
+        return False
+    status = collector_status.get("Chrome" if source in WEB_PAGE_SOURCES else source) or {}
+    return bool(status.get("enabled", True) or status.get("failed"))
+
+
+def _current_project(event: Dict[str, Any], profiles: List[Dict[str, Any]], classify: Any) -> str:
+    """The project a restored event belongs to under today's rules.
+
+    The log keeps the project name of that day, which may have been renamed since,
+    or was only a folder's name. For web pages the title is all there is, and it
+    follows the rules as they are now. Elsewhere the log knows more than its text
+    (a folder, a branch), so a project that still exists is kept.
+    """
+    stored = str(event.get("project") or "")
+    known = {profile["name"] for profile in profiles}
+    detail = str(event.get("detail") or "")
+    if stored in known and event["source"] not in WEB_PAGE_SOURCES:
+        return stored
+    if stored in known:
+        return classify(detail, profiles) if classify(detail, profiles) in known else stored
+    found = classify(f"{stored} {detail}", profiles)
+    return found if found in known else stored
+
+
 def maybe_replay(
     live_events: List[Dict[str, Any]],
     *,
@@ -513,30 +557,35 @@ def maybe_replay(
     home: Optional[Path] = None,
     base_dir: Optional[Path] = None,
     local_tz: Any = None,
+    profiles: Optional[List[Dict[str, Any]]] = None,
+    classify: Any = None,
+    collector_status: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Opt-in replay of stored evidence; records the restored count on ``args``.
+    """Restore stored evidence the live pass did not produce; records the count on ``args``.
 
-    Today is replayed too. The rule used to be closed windows only, on the
-    grounds that live sources are authoritative for today — true for Cursor or
-    Chrome, and false for the case the shadow log exists for. A commit made by a
-    cloud agent, or on another device, has no live source on this machine at
-    all: the ledger is the only place that evidence exists, so refusing to
-    replay it meant a day's work appeared a day late or not at all.
+    ``auto`` (the default) works when the config keeps the log, and leaves out
+    what a plain report never showed. ``on`` restores everything stored,
+    including commits by cloud agents and on other devices.
 
-    Double counting is prevented by fingerprint, not by the calendar: a live
-    event and its stored record share ``(source, timestamp, detail)`` and
-    collapse to one. Replay can therefore only add evidence the live pass did
-    not produce, which is precisely the point.
+    Today is replayed too. Double counting is prevented by fingerprint, not by
+    the calendar: a live event and its stored record share ``(source,
+    timestamp, detail)`` and collapse to one.
 
     Never raises into the report.
     """
     setattr(args, "shadow_replay_restored", 0)
-    if str(getattr(args, "shadow_replay", "off") or "off").strip().lower() != "on":
+    mode = resolve_shadow_replay(getattr(args, "shadow_replay", "off"), getattr(args, "projects_config", None))
+    if mode == "off":
         return live_events
     try:
-        events, restored = replay_into_events(live_events, dt_from, dt_to, home=home, base_dir=base_dir)
-        setattr(args, "shadow_replay_restored", restored)
-        return events
+        events, _count = replay_into_events(live_events, dt_from, dt_to, home=home, base_dir=base_dir)
+        restored = events[len(live_events):]
+        if mode == "auto":
+            restored = [ev for ev in restored if _belongs_in_every_report(ev, collector_status or {})]
+        if profiles and classify:
+            restored = [{**ev, "project": _current_project(ev, profiles, classify)} for ev in restored]
+        setattr(args, "shadow_replay_restored", len(restored))
+        return [*live_events, *restored]
     except Exception as exc:  # replay must never break the report
         _LOGGER.warning("Shadow log replay failed: %s", exc)
         return live_events

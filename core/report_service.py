@@ -315,7 +315,10 @@ def run_timelog_report(
     # store is the Gittan data dir, which ``$GITTAN_HOME`` may move. Pinning it to
     # HOME made a sandboxed run replay the operator's real evidence (GH-549).
     from core.evidence_store import maybe_replay
-    all_events = maybe_replay(all_events, args=args, dt_from=dt_from, dt_to=dt_to, local_tz=LOCAL_TZ)
+    all_events = maybe_replay(
+        all_events, args=args, dt_from=dt_from, dt_to=dt_to, local_tz=LOCAL_TZ,
+        profiles=profiles, classify=classify_fn, collector_status=collector_status,
+    )
 
     # Live collectors do not set device; stamp this host so multi-device days
     # (live + replayed phone ledger) can show distinct labels. Capture/import

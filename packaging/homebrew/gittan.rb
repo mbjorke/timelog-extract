@@ -6,8 +6,8 @@
 class Gittan < Formula
   desc "Local-first time reports from your AI, IDE, browser and mail activity"
   homepage "https://gittan.sh"
-  url "https://files.pythonhosted.org/packages/86/74/6c285e7d54bc65761aaefca1928370a5fffa258d942190f4f6140a084692/timelog_extract-0.6.0.tar.gz"
-  sha256 "caadc67331982d17e30571f55da37d7706908f309edffb4118b15236d69f76df"
+  url "https://files.pythonhosted.org/packages/d2/1f/443bd42d1c07677cc76ce889dca2e3326ac60a73614385d8dd632fff8edc/timelog_extract-0.7.0.tar.gz"
+  sha256 "0485bd4f487c70f7f0a67f7f8f5b2d78a336bde94ff98c516ba969019c8ce8d6"
   license "GPL-3.0-or-later"
 
   depends_on "python@3.13"

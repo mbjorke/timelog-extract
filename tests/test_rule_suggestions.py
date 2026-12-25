@@ -98,20 +98,20 @@ class RuleSuggestionsABSplitTests(unittest.TestCase):
     def test_sanitizes_tracked_url_with_control_char_noise(self):
         clusters = [
             UncategorizedCluster(
-                key="u:lovable-dev-noise:Lovable (desktop)",
+                key="u:atlas-shop-noise:Lovable (desktop)",
                 rule_type="tracked_urls",
-                rule_value="lovable.dev\x014:e",
+                rule_value="atlas-shop.example\x014:e",
                 source="Lovable (desktop)",
                 count=1,
-                samples=["storage signal — https://lovable.dev\x014:e"],
+                samples=["storage signal — https://atlas-shop.example\x014:e"],
             )
         ]
         profiles = [_prof("Target", ["target"])]
         opt_a, opt_b = split_ab_suggestions(clusters, profiles, "Target")
         keys_a = {(r.rule_type, r.rule_value) for r in opt_a}
         keys_b = {(r.rule_type, r.rule_value) for r in opt_b}
-        self.assertIn(("tracked_urls", "lovable.dev"), keys_a)
-        self.assertIn(("tracked_urls", "lovable.dev"), keys_b)
+        self.assertIn(("tracked_urls", "atlas-shop.example"), keys_a)
+        self.assertIn(("tracked_urls", "atlas-shop.example"), keys_b)
 
     def test_ignores_match_term_clusters_from_timelog_source(self):
         clusters = [

@@ -191,7 +191,7 @@ def report_args(body: dict, *, calendar_names: str = "") -> list[str]:
             raise BadRequest(f"{label} must be YYYY-MM-DD") from None
     if start > end:
         raise BadRequest("from must be on or before to")
-    # The same hours as `gittan report` in the terminal: no shadow replay, which
+    # The same hours as `gittan report` in the terminal: no --shadow-replay on, which
     # adds stored evidence (cloud-agent commits) that the CLI leaves out by default.
     args = ["report", "--from", start, "--to", end, "--screen-time", "off", "--format", "json", "--quiet"]
     if calendar_names:
@@ -548,6 +548,13 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         from core.bridge_nocfo_options import nocfo_options
 
         return 200, nocfo_options(_data_dir(config))
+    if route == "toggl-entries":
+        from core.bridge_toggl_entries import toggl_entries
+
+        try:
+            return 200, toggl_entries(body, config.projects_config)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
     if route == "integration-keys":
         from core.integration_keys import handle_integration_keys
 

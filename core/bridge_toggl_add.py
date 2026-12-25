@@ -155,8 +155,8 @@ def _already_there(item: Dict[str, Any], entries: List[Dict[str, Any]], now: dat
         tags = [t for t in raw.get("tags") or [] if isinstance(t, str)]
         if any(t.startswith(f"{GITTAN_TAG}:") for t in tags):
             continue  # a day's sum from `gittan toggl-sync`, at a made-up hour
-        if GITTAN_TAG in tags and abs((start - item["start"]).total_seconds()) <= OVERLAP_SECONDS:
-            return True
+        if GITTAN_TAG in tags and start == item["start"]:
+            return True  # the same row again, also when it is too short to overlap
         end = now if duration < 0 else start + timedelta(seconds=duration)
         if (min(end, item_end) - max(start, item["start"])).total_seconds() > OVERLAP_SECONDS:
             return True

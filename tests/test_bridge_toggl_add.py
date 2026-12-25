@@ -155,6 +155,12 @@ class TogglAddTests(unittest.TestCase):
         out = self.add(ITEM, ITEM, half_past, after)["data"]
         self.assertEqual((out["added"], out["skipped"]), ([0, 3], [1, 2]))
 
+    def test_a_row_starting_as_a_short_one_ends_is_its_own(self):
+        short = {**ITEM, "end": "2026-12-16T10:01:00", "seconds": 60}
+        after = {**ITEM, "start": "2026-12-16T10:01:00", "end": "2026-12-16T11:01:00"}
+        self.assertEqual(self.add(short, after)["data"]["added"], [0, 1])
+        self.assertEqual(self.add(short, after)["data"]["skipped"], [0, 1])
+
     def test_the_length_written_must_be_free_too(self):
         self.toggl.entries = [{"id": 1, "start": "2026-12-16T08:05:00Z", "duration": 3600, "tags": None}]
         out = self.add({**ITEM, "end": "2026-12-16T10:01:00", "seconds": 900})["data"]

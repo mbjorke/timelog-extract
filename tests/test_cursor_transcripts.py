@@ -83,6 +83,10 @@ class TranscriptTests(TranscriptCase):
         self.chat("c2", prompt("10:00 AM"), prompt("11:30 AM", "another"))
         self.assertEqual(len(self.events()[0]), 3)
 
+    def test_a_chat_without_a_folder_says_so(self):
+        self.chat("c1", prompt("10:00 AM"), slug="empty-window")
+        self.assertEqual([(e["detail"], e["project"]) for e in self.events()[0]], [("Chat without a folder", "Uncategorized")])
+
     def test_what_no_person_typed_is_left_out(self):
         self.chat("sub", prompt("10:00 AM"), folder="c1/subagents")
         self.chat("conductor-one-shot-1", prompt("10:10 AM", "a"))

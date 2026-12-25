@@ -43,6 +43,8 @@ _TIMESTAMP = re.compile(
 _MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
 #: Messages the app writes as the user when a background task ends.
 _NOT_TYPED = ("<task-notification", "<task_notification", "<system_notification", "<system-notification")
+#: The slug of a chat that was started without a folder.
+_NO_FOLDER = "empty-window"
 #: A prompt closer than this to one the logs gave for the same project adds nothing.
 _SAME_WORK = timedelta(minutes=5)
 
@@ -165,10 +167,10 @@ def collect_cursor_transcripts(
     results: List[dict] = []
     for chat_id, (slug, times) in chats.items():
         composer = composers.get(chat_id, {})
-        folder = _composer_workspace_path(composer) or _folder_of(slug, known, home)
+        folder = _composer_workspace_path(composer) or ("" if slug == _NO_FOLDER else _folder_of(slug, known, home))
         name = _meaningful_label(composer.get("name"))
         leaf = _path_dir_leaf(folder)
-        label = name or leaf
+        label = name or leaf or ("Chat without a folder" if slug == _NO_FOLDER else "")
         if not label:
             continue
         attribution = classify_composer_conversation(

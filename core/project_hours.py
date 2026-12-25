@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict
 
 from core.domain import compute_sessions
 from core.events import event_anchors
-from core.sources import AI_SOURCES, session_is_presence_signal_only
+from core.sources import AI_SOURCES, OPEN_CHAT_SOURCES, session_is_presence_signal_only
 
 # Floor for Tier A (high-signal) sub-span claims in allocate_session_hours_by_project.
 # Weights at/above this own wall-clock from their own events first; below this they
@@ -289,6 +289,36 @@ def _allocate_with_explicit_blocks(
     return claimed
 
 
+def _is_loose_chat(event: dict) -> bool:
+    project = str(event.get("project") or "").strip() or "Uncategorized"
+    return project == "Uncategorized" and event.get("source") in OPEN_CHAT_SOURCES
+
+
+def _allocate_beside_loose_chats(placed: list, hours: float, **options) -> Dict[str, float]:
+    """Give ``placed`` events the hours they would have had alone; the rest has no project.
+
+    A chat without a project can make the session longer, but it neither takes a
+    customer's time nor adds to it.
+    """
+    out: dict[str, float] = defaultdict(float)
+    for start_ts, end_ts, events in compute_sessions(placed, gap_minutes=options["gap_minutes"]):
+        alone = options["session_duration_hours_fn"](
+            events,
+            start_ts,
+            end_ts,
+            options["min_session_minutes"],
+            options["min_session_passive_minutes"],
+            AI_SOURCES,
+        )
+        for project, chunk in allocate_session_hours_by_project(events, alone, **options).items():
+            out[project] += chunk
+    capped = dict(_cap_allocation_to_session_hours(out, hours))
+    rest = hours - sum(capped.values())
+    if rest > 1e-9:
+        capped["Uncategorized"] = capped.get("Uncategorized", 0.0) + rest
+    return capped
+
+
 def allocate_session_hours_by_project(
     session_events: list,
     hours: float,
@@ -303,9 +333,22 @@ def allocate_session_hours_by_project(
     Explicit time blocks (events with ``span_end``, e.g. a time-report calendar)
     are allocated first: each block's project keeps the time it covers, and
     only the rest of the session is split among the other events.
+    Chats without a project come last: see ``_allocate_beside_loose_chats``.
     """
     if hours <= 0 or not session_events:
         return {}
+
+    if session_duration_hours_fn is not None:
+        placed = [e for e in session_events if not _is_loose_chat(e) and _event_local_ts(e) is not None]
+        if placed and any(map(_is_loose_chat, session_events)):
+            return _allocate_beside_loose_chats(
+                placed,
+                hours,
+                session_duration_hours_fn=session_duration_hours_fn,
+                min_session_minutes=min_session_minutes,
+                min_session_passive_minutes=min_session_passive_minutes,
+                gap_minutes=gap_minutes,
+            )
 
     if any("span_end" in e for e in session_events):
         return _allocate_with_explicit_blocks(

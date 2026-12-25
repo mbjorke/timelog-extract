@@ -25,6 +25,9 @@
   the newest 200 per bot, so each report saves their times (never what they say) in
   `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
   day without a link to a repository waits for you to sort it.
+- Chats without a project, in Grok Bot or the Cursor and Grok Build agent, no longer
+  take time from a customer you worked for in the same session. Their own time is
+  shown without a project until you sort it.
 - Feat: the Claude plugin writes the email that tells a customer what the hours went
   to, and a list per day. Your rules for each customer stay on your computer, in
   `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or

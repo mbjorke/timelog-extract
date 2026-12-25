@@ -154,6 +154,11 @@ PASSIVE_DURATION_SOURCES = frozenset(
 # Copies from the saved log would count such work twice or bring it back.
 OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE})
 
+# Chats that are not tied to a folder or a customer. Without a project they say that
+# the person was at work, not for whom, so they never take time that other evidence
+# in the same session already places (core/project_hours.py).
+OPEN_CHAT_SOURCES = frozenset({GROK_BOT_SOURCE, "Cursor (agent)"})
+
 # Attendance categories per GH-284.
 # Attended: user is present (IDE focus, browser, manual logs, meetings).
 # Agent: autonomous work (GitHub merges, AI CLI loops, agent-mode IDE turns).

@@ -3,7 +3,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from core.domain import session_duration_hours
+from core.domain import compute_sessions, session_duration_hours
 from core.project_hours import allocate_session_hours_by_project, event_attribution_weight
 from core.sources import AI_SOURCES
 
@@ -297,6 +297,36 @@ class ProjectHoursTests(unittest.TestCase):
             split_wide.get("acme-news", 0.0),
             places=2,
         )
+
+    def test_chats_without_a_project_never_change_a_customers_hours(self):
+        base = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+
+        def event(minute, source, project, label=""):
+            anchors = {"anchors": {"label": label}} if label else {}
+            return {"source": source, "project": project, "detail": "x", "local_ts": base + timedelta(minutes=minute), **anchors}
+
+        def hours_of(events):
+            total = {}
+            for start, end, chunk in compute_sessions(events):
+                hours = session_duration_hours(chunk, start, end, 15, 5, AI_SOURCES)
+                split = allocate_session_hours_by_project(chunk, hours, session_duration_hours_fn=session_duration_hours)
+                self.assertAlmostEqual(sum(split.values()), hours)
+                for project, share in split.items():
+                    total[project] = total.get(project, 0.0) + share
+            return total
+
+        work = [event(m, "Cursor/Grok (cloud)", "portal", "Fix login") for m in (0, 10, 60, 70)]
+        work += [event(m, "GitHub", "bakery") for m in (20, 24)]
+        chats = [event(m, "Grok Bot", "Uncategorized", "Helper") for m in range(5, 120, 7)]
+        alone, beside = hours_of(work), hours_of(work + chats)
+        loose = beside.pop("Uncategorized")
+        self.assertEqual(set(alone), set(beside))
+        for project, hours in alone.items():
+            self.assertAlmostEqual(beside[project], hours)
+        self.assertGreater(loose, 0.5)
+
+        sorted_by_hand = [{**chat, "project": "bakery"} for chat in chats]
+        self.assertGreater(hours_of(work + sorted_by_hand)["bakery"], alone["bakery"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@
   (read-only), so the web view can show only the work that is missing in Toggl.
   Descriptions stay out of the answer, and answers are kept for ten minutes
   because Toggl allows 30 such requests an hour.
+- Fix: `gittan serve` no longer looks up the machine's name when it starts,
+  which on a Mac could take half a minute and raise a local network question.
 - Feat: `gittan mcp` lets Claude Desktop, Claude Code, Cursor and other MCP apps
   ask about your hours, save your answer about days waiting for approval, sort
   chats without a project and collect a customer's invoice basis. It runs on your
@@ -29,6 +31,9 @@
 - Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
   show which hours a change would move, and save it after your answer, with a
   backup and a way to undo it.
+- Feat: `gittan mcp` can add work Gittan cannot see, such as a meeting or a call
+  (`gittan_add_time`). It needs the day, the hours and what was done, counts as
+  approved, and can be changed or removed the same way.
 - Feat: `/__gittan/toggl-add` puts the hours missing in Toggl into Toggl at the
   time they happened, and takes them out again. Toggl is read right before
   writing, so an hour that is already there is never added twice.

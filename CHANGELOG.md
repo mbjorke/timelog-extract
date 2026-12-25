@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.9.0 - 2026-12-26
+## Unreleased
 
 - Feat: Safari history is a source (`safari` / `Safari`). Gittan reads
   `~/Library/Safari/History.db` on macOS as passive browser context, the same
   class as Chrome. `--safari-source auto/on/off` (default `auto`) and
   `gittan doctor` report a missing database or Full Disk Access.
+
+## 0.9.0 - 2026-12-26
+
 - Feat: Figma is a source. Gittan reads Figma Desktop `settings.json` for file
   titles and timestamps, and optional `FIGMA_TOKEN` for version history. Design
   document contents, comments, and desktop login tokens are never read. See

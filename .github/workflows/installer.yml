@@ -1,0 +1,33 @@
+# Runs packaging/install/gittan-install.sh on a real Mac the way a new user
+# would: only what macOS itself puts on PATH, so no Homebrew, pipx or uv and
+# Apple's old Python.
+name: One-line installer
+
+on:
+  pull_request:
+    paths:
+      - "packaging/install/**"
+      - ".github/workflows/installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install and start
+        run: |
+          mkdir "$RUNNER_TEMP/home"
+          clean() { env -i HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$@"; }
+          clean python3 --version || true
+          time clean /bin/bash packaging/install/gittan-install.sh
+          gittan="$RUNNER_TEMP/home/.local/bin/gittan"
+          clean "$gittan" -V
+          clean "$gittan" serve --no-open --port 8899 & serve=$!
+          for _ in $(seq 1 60); do curl -fs http://127.0.0.1:8899/__gittan/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8899/__gittan/health
+          kill "$serve"

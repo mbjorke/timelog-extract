@@ -13,8 +13,9 @@
 #   curl -fsSL https://gittan.sh/install | bash -s -- --help
 #
 # What it does:
-#   - verifies Python 3.10+ is available
-#   - installs gittan via pipx (preferred) or `pip install --user` as a fallback
+#   - installs gittan with pipx when that and Python 3.10+ are there
+#   - otherwise with uv, which brings its own Python, so a Mac with an old
+#     Python or none at all works too; `pip install --user` is the last resort
 #   - prints `gittan -V` to confirm
 #   - by default uninstalls other timelog-extract copies that would shadow PATH
 #     (Anaconda / old pip --user); use --no-fix-shadow to keep them
@@ -26,8 +27,10 @@ PACKAGE="timelog-extract"   # PyPI package name
 COMMAND="gittan"            # CLI command this puts on your PATH
 PY_MIN_MAJOR=3
 PY_MIN_MINOR=10
-PYPI_BASE="https://pypi.org/project"
 INSTALL_URL="https://gittan.sh/install"
+UV_INSTALLER="https://github.com/astral-sh/uv/releases/latest/download/uv-installer.sh"
+UV_HOME="$HOME/.local/share/gittan/uv"   # our own copy of uv, when the user has none
+PY="python3"                             # Python for this script's own small checks
 
 DRY_RUN=0
 PIN_VERSION=""
@@ -90,7 +93,7 @@ run() {
 }
 
 same_path() {
-  python3 -c 'import os,sys; print("yes" if os.path.realpath(sys.argv[1])==os.path.realpath(sys.argv[2]) else "no")' "$1" "$2" 2>/dev/null || echo no
+  "$PY" -c 'import os,sys; print("yes" if os.path.realpath(sys.argv[1])==os.path.realpath(sys.argv[2]) else "no")' "$1" "$2" 2>/dev/null || echo no
 }
 
 # List every gittan on PATH (first wins for a plain `gittan` invocation).
@@ -106,7 +109,7 @@ list_command_on_path() {
     [[ -z "$dir" ]] && continue
     candidate="${dir%/}/${name}"
     [[ -x "$candidate" || -f "$candidate" ]] || continue
-    real="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$candidate" 2>/dev/null || echo "$candidate")"
+    real="$("$PY" -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$candidate" 2>/dev/null || echo "$candidate")"
     already=0
     for s in "${seen[@]+"${seen[@]}"}"; do
       if [[ "$s" == "$real" ]]; then already=1; break; fi
@@ -168,16 +171,44 @@ uninstall_via_script() {
 }
 
 # --- Python ---
-if ! command -v python3 >/dev/null 2>&1; then
-  die "Python 3 not found. Install Python ${PY_MIN_MAJOR}.${PY_MIN_MINOR}+ first: https://www.python.org/downloads/"
+# On a Mac without Apple's developer tools, /usr/bin/python3 is a stand-in that
+# only opens a window offering to install them. Don't touch it.
+python_is_stand_in() {
+  [[ "$(uname -s)" == "Darwin" && "$(command -v python3)" == "/usr/bin/python3" ]] && ! xcode-select -p >/dev/null 2>&1
+}
+PY_VERSION_OUTPUT=""
+PY_OK=0
+if command -v python3 >/dev/null 2>&1 && ! python_is_stand_in; then
+  PY_VERSION_OUTPUT="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
 fi
-PY_VERSION_OUTPUT="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
-PY_MAJOR="${PY_VERSION_OUTPUT%%.*}"
-PY_MINOR="${PY_VERSION_OUTPUT##*.}"
-if [[ "$PY_MAJOR" -lt "$PY_MIN_MAJOR" ]] || { [[ "$PY_MAJOR" -eq "$PY_MIN_MAJOR" ]] && [[ "$PY_MINOR" -lt "$PY_MIN_MINOR" ]]; }; then
-  die "Python ${PY_VERSION_OUTPUT} found, but Gittan needs ${PY_MIN_MAJOR}.${PY_MIN_MINOR}+. Upgrade: https://www.python.org/downloads/"
+if [[ -n "$PY_VERSION_OUTPUT" ]]; then
+  PY_MAJOR="${PY_VERSION_OUTPUT%%.*}"
+  PY_MINOR="${PY_VERSION_OUTPUT##*.}"
+  if [[ "$PY_MAJOR" -gt "$PY_MIN_MAJOR" ]] || { [[ "$PY_MAJOR" -eq "$PY_MIN_MAJOR" ]] && [[ "$PY_MINOR" -ge "$PY_MIN_MINOR" ]]; }; then
+    PY_OK=1
+    note "Found Python ${PY_VERSION_OUTPUT}"
+  fi
 fi
-note "Found Python ${PY_VERSION_OUTPUT}"
+
+# uv: the user's own, or a private copy that leaves their shell setup alone.
+UV_BIN=""
+find_or_get_uv() {
+  local script
+  if command -v uv >/dev/null 2>&1; then UV_BIN="$(command -v uv)"; return 0; fi
+  if [[ -x "$UV_HOME/uv" ]]; then UV_BIN="$UV_HOME/uv"; return 0; fi
+  note "Fetching uv, a small installer that brings its own Python: ${UV_INSTALLER}"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf '   (dry-run) download uv to %s\n' "$UV_HOME"
+    UV_BIN="$UV_HOME/uv"
+    return 0
+  fi
+  script="$(mktemp)"
+  if curl -fsSL "$UV_INSTALLER" -o "$script" && UV_UNMANAGED_INSTALL="$UV_HOME" sh "$script" >/dev/null 2>&1 && [[ -x "$UV_HOME/uv" ]]; then
+    UV_BIN="$UV_HOME/uv"
+  fi
+  rm -f "$script"
+  [[ -n "$UV_BIN" ]]
+}
 
 # --- install spec ---
 INSTALL_SPEC="${PACKAGE}"
@@ -196,7 +227,9 @@ fi
 
 # --- pipx preferred ---
 PIPX_CMD=()
-if command -v pipx >/dev/null 2>&1; then
+if [[ "$PY_OK" -eq 0 ]]; then
+  :  # pipx would use the Python that is missing or too old
+elif command -v pipx >/dev/null 2>&1; then
   PIPX_CMD=(pipx)
 elif python3 -m pipx --version >/dev/null 2>&1; then
   PIPX_CMD=(python3 -m pipx)
@@ -208,8 +241,19 @@ if [[ "${#PIPX_CMD[@]}" -gt 0 ]]; then
   if [[ "$DRY_RUN" -eq 0 ]]; then
     "${PIPX_CMD[@]}" ensurepath || true
   fi
+elif find_or_get_uv; then
+  note "Installing ${COMMAND} with uv (about a minute the first time)"
+  # --managed-python: uv's own Python, so a later system or Homebrew upgrade can't break Gittan.
+  run "$UV_BIN" tool install --quiet --force --managed-python "$INSTALL_SPEC" || die "uv could not install ${INSTALL_SPEC}; see the message above."
+  if [[ "$DRY_RUN" -eq 0 ]]; then
+    "$UV_BIN" tool update-shell >/dev/null 2>&1 || true
+    [[ "$PY_OK" -eq 1 ]] || PY="$("$UV_BIN" tool dir)/${PACKAGE}/bin/python"
+  fi
+elif [[ "$PY_OK" -eq 0 ]]; then
+  die "Could not download uv, and Python ${PY_MIN_MAJOR}.${PY_MIN_MINOR}+ was not found${PY_VERSION_OUTPUT:+ (found ${PY_VERSION_OUTPUT})}.
+Check the connection and run this again, or install Python first: https://www.python.org/downloads/"
 else
-  warn "pipx not found; falling back to 'pip install --user'."
+  warn "Neither pipx nor uv could be used; falling back to 'pip install --user'."
   warn "For an isolated install with reliable PATH, install pipx: https://pypa.github.io/pipx/"
   if ! python3 -m pip --version >/dev/null 2>&1; then
     die "pip is unavailable for Python ${PY_VERSION_OUTPUT}. Install pip and retry, or use pipx."
@@ -242,6 +286,8 @@ INSTALLED_BIN=""
 if [[ "${#PIPX_CMD[@]}" -gt 0 ]]; then
   pipx_bin_dir="$("${PIPX_CMD[@]}" environment --value PIPX_BIN_DIR 2>/dev/null || true)"
   INSTALLED_BIN="${pipx_bin_dir:-${PIPX_BIN_DIR:-$HOME/.local/bin}}/${COMMAND}"
+elif [[ -n "$UV_BIN" ]]; then
+  INSTALLED_BIN="$("$UV_BIN" tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")/${COMMAND}"
 else
   user_base="$(python3 -m site --user-base 2>/dev/null || true)"
   [[ -n "$user_base" ]] && INSTALLED_BIN="${user_base}/bin/${COMMAND}"
@@ -306,5 +352,12 @@ else
   warn "Open a new terminal (or run 'pipx ensurepath' and restart your shell), then: ${COMMAND} -V"
 fi
 echo
-note "Docs: https://gittan.sh  ·  Run '${COMMAND} doctor' for setup hints."
-note "Package: ${PYPI_BASE}/${PACKAGE}/"
+if [[ "$DRY_RUN" -eq 0 && -n "$INSTALLED_BIN" && -x "$INSTALLED_BIN" ]] && ! command -v "$COMMAND" >/dev/null 2>&1; then
+  # This shell started before the install, so the plain command is not found here yet.
+  note "Start Gittan now:  $(printf '%q' "$INSTALLED_BIN") serve"
+  note "In a new terminal window it is just:  ${COMMAND} serve"
+else
+  note "Start Gittan:  ${COMMAND} serve"
+fi
+note "It opens in your browser and shows the week it found. Everything stays on this computer."
+note "Help: https://gittan.sh"

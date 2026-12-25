@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Install: the one-line installer no longer stops when Python is missing or too
+  old, as on a new Mac. It then uses uv, which brings its own Python, and ends
+  by saying how to start Gittan.
 - Feat: `/__gittan/toggl-entries` reads the person's own Toggl entries
   (read-only), so the web view can show only the work that is missing in Toggl.
   Descriptions stay out of the answer, and answers are kept for ten minutes

@@ -120,7 +120,7 @@ python -m build
 
 ## Install script (`https://gittan.sh/install`)
 
-The one-line installer [`packaging/install/gittan-install.sh`](../../packaging/install/gittan-install.sh) is **version-agnostic**: it runs `pipx install timelog-extract` (or `pip install --user`), which resolves the latest release from PyPI at install time. Consequences for releases:
+The one-line installer [`packaging/install/gittan-install.sh`](../../packaging/install/gittan-install.sh) is **version-agnostic**: it runs `pipx install timelog-extract` (or uv with its own Python, or `pip install --user`), which resolves the latest release from PyPI at install time. Consequences for releases:
 
 - **Normal release:** no change to the script. Bump → tag → PyPI as above; `curl -fsSL https://gittan.sh/install | bash` picks up the new version automatically.
 - **Only when installer behavior changes:** edit `packaging/install/gittan-install.sh` in this repo, then mirror the file to the separate [`gittan-home`](https://github.com/mbjorke/gittan-home) repo as `install`. `gittan.sh` is served from `gittan-home` (Cloudflare Pages deploys on push to its `main`), so the mirrored file goes live only after that repo's `main` deploys. Until that mirror lands, `curl … | bash` still serves the previous installer.

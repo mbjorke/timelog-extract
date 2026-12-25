@@ -11,6 +11,7 @@ from core import (
     cli_calendar_suggest,  # noqa: F401
     cli_capture,  # noqa: F401
     cli_cast,  # noqa: F401
+    cli_cloud_agents,  # noqa: F401
     cli_config,  # noqa: F401
     cli_customers,  # noqa: F401
     cli_doctor_sources_projects,  # noqa: F401
@@ -18,6 +19,7 @@ from core import (
     cli_global_timelog_setup,  # noqa: F401
     cli_intent,  # noqa: F401
     cli_jira_sync,  # noqa: F401
+    cli_lovable,  # noqa: F401
     cli_map,  # noqa: F401
     cli_mcp,  # noqa: F401
     cli_nocfo_invoice,  # noqa: F401

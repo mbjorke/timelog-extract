@@ -8,8 +8,8 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 42 |
-| Command groups | 2 |
+| Commands | 51 |
+| Command groups | 4 |
 | Collectors | 23 |
 | Per-project config fields | 18 |
 
@@ -53,8 +53,19 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | — | `statusline` | Print the agent statusline: project match and today's unreported hours. | [claude-code-plugin-task](../task-prompts/claude-code-plugin-task.md) · `built` |
 | — | `toggl-sync` | Post Gittan-derived hours to Toggl as time entries (one per project + day). | [toggl-posting-task](../task-prompts/toggl-posting-task.md) · built |
 | — | `ux-heroes` | Preview hero sections only for key CLI commands. | (no spec) |
+| **cloud-agents** | _(group)_ | Count work in your Cursor and Grok cloud agents. | |
+| cloud-agents | `connect` | Save your API key (one key covers Cursor and Grok Build) and read your cloud agents. | (no spec) |
+| cloud-agents | `disconnect` | Forget the key on this computer. Hours already read stay. | (no spec) |
+| cloud-agents | `sync` | Read new cloud agent work now, and further back than before if asked. | (no spec) |
 | **config** | _(group)_ | Inspect active config paths. | |
 | config | `path` | Print active projects-config path and source. | (no spec) |
+| **lovable** | _(group)_ | Count work in your Lovable projects. | |
+| lovable | `connect` | Sign in to Lovable in the browser (read-only) and read your projects. | (no spec) |
+| lovable | `disconnect` | Forget the Lovable sign-in on this computer. Hours already read stay. | (no spec) |
+| lovable | `exclude` | Stop counting a project. | (no spec) |
+| lovable | `include` | Count a project someone else owns, when you are the one who prompts in it. | (no spec) |
+| lovable | `projects` | List your Lovable projects and which of them count. | (no spec) |
+| lovable | `sync` | Read new Lovable work now, and further back than before if asked. | (no spec) |
 | **reported** | _(group)_ | Review observed time into confirmed reported time, or add manual time. | |
 | reported | `add` | Add net-new manual time gittan never observed (SFTP, mail, meetings). | (no spec) |
 | reported | `confirm` | Confirm observed project-days without prompts (for apps such as the Gittan web view). | (no spec) |

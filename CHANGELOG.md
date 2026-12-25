@@ -14,6 +14,10 @@
 - Perf: reports are much faster on a Mac with a large Lovable desktop cache. Gittan
   remembers the project names in `~/.gittan/cache/lovable-titles.json` (only on your
   computer) and reads only cache files that are new since the last report.
+- Feat: the JSON report carries the first 300 characters of each Claude Code comment
+  in `excerpt`, so an invoice text can say what was built. Keys and passwords are
+  masked, and the excerpt is kept out of the evidence store and the saved report.
+- Fix: new files in `~/.gittan/cache` stay out of git when that folder is a repository.
 
 ## 0.8.0 - 2026-12-25
 

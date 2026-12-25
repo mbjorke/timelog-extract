@@ -26,7 +26,7 @@ from collectors.lovable_desktop import (
 )
 from collectors.lovable_merge import _merge_storage_events, is_plausible_lovable_project_uuid
 from core.chromium_cache import CODEC_REINSTALL_HINT, codec_available, read_cache_entry
-from core.config import gittan_data_dir
+from core.config import gittan_data_dir, private_cache_root
 from core.integration_keys import StoreError, write_private_json
 
 _PROJECTS_SEARCH_MARKER = "projects/search"
@@ -180,6 +180,7 @@ def load_lovable_project_titles(home: Path, *, raw_cache: dict | None = None) ->
     # Without brotli the responses could not be read: scan again once it is there.
     if changed and codec_available()["brotli"]:
         try:
+            private_cache_root(index_path.parent.parent)
             write_private_json(
                 index_path,
                 {

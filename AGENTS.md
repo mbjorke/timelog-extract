@@ -188,6 +188,10 @@ parses:
 - **Do** reference maintained docs: typically `docs/runbooks/` for procedures, `docs/decisions/` for policy, `docs/specs/` for behavior contracts, `docs/product/` for product truth. If the right doc does not exist yet, add a short runbook and link optional history from there.
 - Markdown (README, `docs/README.md`, changelogs) may still mention `docs/legacy/` as secondary context.
 
+## Skills follow the program
+
+- When you add or change an MCP tool or a `gittan` command, check in the same PR whether `claude-plugin/skills/` should say something new. `tests/test_claude_plugin.py` makes you choose for each new MCP tool; it cannot see changed fields, changed commands or wording that no longer fits.
+
 ## Documentation privacy and path hygiene
 
 - In docs/specs/prompts, use **repo-relative paths** (for example

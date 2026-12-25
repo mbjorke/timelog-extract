@@ -46,18 +46,22 @@ There is **no single automated `release` command** in this repository — follow
 
 1. Set **`pyproject.toml`** → `[project] version` to `X.Y.Z`.
 2. Update the **dev fallback** in **`core/cli_options.py`** (`package_version()`) to `X.Y.Z-dev` so runs without an editable install still report a sensible string.
+   Set the same `X.Y.Z` in **`claude-plugin/.claude-plugin/plugin.json`**: Claude Code fetches a new copy of the plugin only when that version changes (`tests/test_claude_plugin.py` checks it).
 3. **GitHub HTTP `User-Agent`** is built from `package_version()` in `collectors/github.py` — no separate version string to edit.
 4. Add a **`CHANGELOG.md`** section `## X.Y.Z - YYYY-MM-DD` and move items out of **Unreleased** as appropriate.
 5. After the bump is on **`main`**: `git tag -a vX.Y.Z -m "Release X.Y.Z"` and `git push origin vX.Y.Z`.
 
 ### Gittan and its web view: publish the web view first
 
-`MIN_HIVE_VERSION` in `core/hive_release.py` is the oldest web view the engine can
-serve. When it has moved, publish that web view (gittan-hive's *Hive release*
+`MIN_HIVE_VERSION` in `core/hive_release.py` is the oldest downloaded web view the
+engine leaves in place. Raise it when an older one breaks, or when people should
+get the new one with the upgrade; nothing else tells them about it. When it has moved, publish that web view (gittan-hive's *Hive release*
 workflow) **before** tagging the engine: `gittan serve` then replaces an older
 downloaded web view at its next start. In the other order, upgraded users have a
-page without hours until the web view is out. `GITTAN_HIVE_DOWNLOAD=0` turns the
-replacement off; those users run `gittan hive-install` and restart `gittan serve`.
+failed update at every start until the web view is out. `GITTAN_HIVE_DOWNLOAD=0`
+turns the replacement off; those users run `gittan hive-install` and restart
+`gittan serve`. A pinned `GITTAN_HIVE_MANIFEST` or `hive_manifest` that is too old
+must be updated or removed first, or the same version is installed again.
 
 ### Git tag ≠ GitHub Release
 

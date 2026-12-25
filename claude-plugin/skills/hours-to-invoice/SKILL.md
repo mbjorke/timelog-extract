@@ -37,13 +37,13 @@ Show the chats of more than a few minutes by title, day and length, and ask whic
 
 ## 3. Show the hours and ask once
 
-One table per customer: day, project, hours, and a sum. Then the total. Above it, mention only what deserves a look:
+One table per customer: day, project, hours, and a sum. Then the total. Rows in `added_by_person` are time the person added before: put them in the table with their description, marked as added and already approved, and count them in the sum. Above it, mention only what deserves a look:
 
 - a day over 10 hours, or a weekend day
 - a day where Gittan saw much less than the days around it: meetings, calls and work on paper leave no traces
 - a `warning` in the answer, for example that hours of an older period may be too low: pass it on in plain words before asking for approval, and suggest comparing with their own notes
 
-End with one question that a short answer settles: "Is this right, or should any day be changed or left out?"
+End with one question that a short answer settles: "Is this right, or should any day be changed or left out? Is anything missing, such as a meeting?"
 
 If hours are on the wrong customer, do not approve them. See why with `gittan_explain_hours`, try a change with `gittan_preview_rule_change`, say in everyday words which hours would move, and save with `gittan_save_rule_change` when they agree. Then fetch the proposals again.
 
@@ -56,7 +56,14 @@ Call `gittan_reported_confirm` only after the person has seen the hours and answ
 - Pass `hours` only when they gave another number.
 - If it says that hours changed meanwhile, nothing was saved. Show the new hours and ask again.
 
-A day Gittan saw nothing on has no row and cannot be added this way. The person can add it with `gittan reported add` in a terminal, and it is then in the invoice basis. Say so when they mention such work.
+### Work Gittan could not see
+
+Meetings, calls and work on paper are added with `gittan_add_time`, on any day.
+
+- You need the day, the hours and what was done. Ask for what they left out, and never guess it.
+- If Gittan saw time on that project that day, ask whether this work is part of it. If it is, change that day's hours with `gittan_reported_confirm` instead, or it is billed twice.
+- The description is what the customer may read on the invoice, so keep it to what was done.
+- It is saved as approved, so when they gave all three, save it without asking again and say what you saved. To correct it, send the same day, project and description with `change_saved`; 0 hours removes it.
 
 ## 5. Collect the basis
 

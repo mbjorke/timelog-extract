@@ -5,6 +5,7 @@ itself. With it you can ask Claude Desktop, Claude Code or Cursor things like:
 
 - How many hours did I work last week, per customer?
 - Which days in November still need my approval? Monday was right, Tuesday was 3 hours.
+- I also had an hour's meeting with Customer A on Tuesday.
 - Give me the invoice basis for Customer A, November.
 
 ## Connect it
@@ -37,6 +38,7 @@ get only the second half from it, so run `gittan mcp-setup claude-desktop` for t
 | `gittan_report` | Hours per project and day for a period | no |
 | `gittan_reported_proposals` | Days you have not approved yet | no |
 | `gittan_reported_confirm` | Saves your answer: right, other hours, or leave out | your hours |
+| `gittan_add_time` | Adds work Gittan could not see, such as a meeting | your hours |
 | `gittan_invoice_basis` | Approved hours for one customer as rows, without prices | no |
 | `gittan_pending_sessions` | AI chats without a project | no |
 | `gittan_bind_session` | Saves which project a chat was for | your answer |
@@ -50,6 +52,14 @@ Hours are the ones the web view (`gittan serve`) shows, so approving in the chat
 and approving on screen is the same thing. A session that touched several
 projects counts for the one with most of its time; the table in `gittan report`
 splits it instead, so a single project can differ there while the total is the same.
+
+### Meetings, calls and other work Gittan cannot see
+
+Say what you did, which day and how long: "I had an hour's meeting with Atlas on
+Tuesday." The assistant saves it as approved time, and what you did becomes the text
+on the invoice basis. "The meeting was two hours" and "remove the meeting" work too.
+If Gittan already saw part of that work, correct the day's hours instead, so that it
+is not counted twice.
 
 ### Older periods
 

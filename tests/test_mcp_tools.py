@@ -313,6 +313,14 @@ class McpToolsTests(unittest.TestCase):
         self.add((TUE, "alpha-web", 2, "Meeting on site", True))
         self.assertEqual(reported_hours_by_project_day(data_dir=self.home), {("alpha-web", TUE): 2.0})
 
+    def test_time_added_for_a_project_outside_the_config_is_found_and_can_be_changed(self):
+        append_record(ReportedTimeRecord(TUE, "old-site", 1.0, "manual", "confirmed", note="Meeting"), data_dir=self.home)
+        for tool in ("gittan_report", "gittan_reported_proposals"):
+            self.assertEqual(self.call(tool, period=WEEK, name="old-site")["added_hours"], 1.0)
+        self.add((TUE, "old-site", 1, "Another call"), fails=True)
+        self.add((TUE, "old-site", 0, "Meeting", True))
+        self.assertEqual(reported_hours_by_project_day(data_dir=self.home), {})
+
     def test_a_period_with_only_added_time_leads_on_to_the_invoice_basis(self):
         self.add(("2026-11-10", "alpha-web", 1, "Meeting"))
         for tool in ("gittan_report", "gittan_reported_proposals"):

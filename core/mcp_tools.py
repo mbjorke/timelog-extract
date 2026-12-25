@@ -23,7 +23,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from core import mcp_rules
 from core.bridge_reported import BadRequest, ReportedApprovalItem, parse_text, plan_reported
@@ -150,7 +150,7 @@ class GittanTools:
         blocks = self._blocks(start, end)
         latest = latest_by_id(load_records(data_dir=self.config.data_dir)).values()
         rows = project_days(blocks, latest)
-        directory = self._directory(*(row.project for row in rows))
+        directory = self._directory(*(row.project for row in rows), *_added_projects(latest))
         wanted = set(directory.find(args["name"])) if args.get("name") is not None else None
         if wanted is not None:
             rows = [row for row in rows if row.project in wanted]
@@ -562,11 +562,13 @@ class GittanTools:
         if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_ENTRIES:
             raise ToolError(f"entries must be a list of 1-{MAX_ENTRIES} objects. Nothing was saved.")
         directory = self._directory()
+        # Time saved for a project that has left the config can still be changed, but not added to.
+        with_saved = self._directory(*_added_projects(latest_by_id(load_records(data_dir=self.config.data_dir)).values()))
         problems: List[Dict[str, Any]] = []
         wanted: List[Tuple[int, str, str, float, str, bool]] = []
         for number, entry in enumerate(entries, 1):
             try:
-                wanted.append((number, *_parse_entry(entry, directory)))
+                wanted.append((number, *_parse_entry(entry, directory, with_saved)))
             except (ToolError, BadRequest) as exc:
                 problems.append({"entry": number, "reason": str(exc), **getattr(exc, "details", {})})
         if problems:
@@ -876,12 +878,16 @@ def _parse_target(target: Any) -> Tuple[str, str, float, bool, Optional[float]]:
     return match.group(1), day, float(match.group(3)), action == "approve", hours
 
 
+def _added_projects(records: Iterable[ReportedTimeRecord]) -> List[str]:
+    return [r.project for r in records if r.source == "manual" and r.state in REPORTED_STATES]
+
+
 def _same_text(text: str) -> str:
     """For comparing descriptions: `gittan reported add` keeps the spaces as they were typed."""
     return " ".join(text.split()).casefold()
 
 
-def _parse_entry(entry: Any, directory: Directory) -> Tuple[str, str, float, str, bool]:
+def _parse_entry(entry: Any, directory: Directory, with_saved: Directory) -> Tuple[str, str, float, str, bool]:
     """``(project, day, hours, description, change a saved entry)``"""
     if not isinstance(entry, dict):
         raise ToolError("an entry must be an object with day, project, hours and description")
@@ -896,7 +902,7 @@ def _parse_entry(entry: Any, directory: Directory) -> Tuple[str, str, float, str
         raise ToolError("hours must be a number above 0 and at most 24")
     description = entry.get("description")
     text = parse_text(" ".join(description.split()) if isinstance(description, str) else description, "description")
-    projects = directory.find(entry.get("project") or "")
+    projects = (with_saved if change else directory).find(entry.get("project") or "")
     if len(projects) > 1:
         raise ToolError("this customer has more than one project. Ask the person which one it was.", candidates=projects)
     return projects[0], start, round(float(hours), 2), text, change

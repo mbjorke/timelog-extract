@@ -548,6 +548,13 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         from core.bridge_nocfo_options import nocfo_options
 
         return 200, nocfo_options(_data_dir(config))
+    if route == "toggl-entries":
+        from core.bridge_toggl_entries import toggl_entries
+
+        try:
+            return 200, toggl_entries(body, config.projects_config)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
     if route == "integration-keys":
         from core.integration_keys import handle_integration_keys
 

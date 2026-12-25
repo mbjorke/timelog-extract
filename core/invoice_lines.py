@@ -62,8 +62,13 @@ LABELS = {
 
 _ANSWER_RE = re.compile(r"^[\s*-]*(\d{1,3})\s*(?:[:|]|[.)](?=\s))\s*(.*)$")
 _LEADING_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.?(?:\d{4})?)\s*[,:·-]\s*")
-# No letter may touch a currency word, but a digit may: "500kr", "EUR95".
-_CURRENCY = r"(?:[€$£]|(?<![^\W\d_])(?:eur|euros?|sek|t?kr|kronor(?:s|na)?|usd|dollars?|gbp|pounds?|nok|dkk)(?![^\W\d_]))"
+# No letter may touch a currency word, but a digit may: "500kr", "EUR95". The codes in
+# capitals count only as capitals, since some are also words or names.
+_SIGN = "[€$£¥₹₺₽₩]"
+_CURRENCY = (
+    rf"(?:{_SIGN}|(?<![^\W\d_])(?:eur|euros?|sek|t?kr|kronor(?:s|na)?|usd|dollars?|gbp|pounds?|nok|dkk|isk|chf|francs?|zł|"
+    r"(?-i:AED|AUD|BGN|BRL|CAD|CNY|CZK|HKD|HUF|ILS|INR|JPY|KRW|MXN|NZD|PLN|RON|SGD|THB|TRY|UAH|ZAR))(?![^\W\d_]))"
+)
 _TIME = r"(?:h|tim|timm(?:e|es|en|ar|ars|arna|arnas)|hours?|hrs?|min|minut(?:s|en|er|ers|erna)?|minutes?)\b"
 _NUMBER = r"\d(?:[\d\s.,]*\d)?"
 _WORDS = (
@@ -72,11 +77,14 @@ _WORDS = (
 )
 #: Hours or money: "3,5 h", "95 €", "SEK 500", "two hours".
 _AMOUNT_RE = re.compile(
-    rf"{_CURRENCY}\s*{_NUMBER}|{_NUMBER}\s*(?:{_CURRENCY}|{_TIME})|{_WORDS}\s+{_TIME}|[€$£]", re.IGNORECASE
+    rf"{_CURRENCY}\s*{_NUMBER}|{_NUMBER}\s*(?:{_CURRENCY}|{_TIME})|{_WORDS}\s+{_TIME}|{_SIGN}", re.IGNORECASE
 )
+#: One sum: groups of three digits, or plain digits, with at most two decimals. In
+#: "300, 3 h" and "300 3 h" the 3 is not part of it.
+_SUM = r"(?:\d{1,3}(?:[\s.,'’]\d{3})+(?!\d)|\d+)(?:[.,]\d{1,2}(?!\d))?"
 #: Money alone: "300 €", "EUR 95", "$50", "5k€", "300:-".
 _MONEY_RE = re.compile(
-    rf"{_CURRENCY}\s*{_NUMBER}(?:\s*k\b)?|{_NUMBER}\s*(?:k\s*)?{_CURRENCY}|{_NUMBER}\s*[:,]-|[€$£]", re.IGNORECASE
+    rf"{_CURRENCY}\s*{_SUM}(?:\s*k\b)?|{_SUM}\s*(?:k\s*)?{_CURRENCY}|{_SUM}\s*[:,.]-|{_SIGN}", re.IGNORECASE
 )
 
 
@@ -115,7 +123,10 @@ def _masked(text: str) -> str:
 
 
 def without_prices(text: str) -> str:
-    """Sums of money become "…"; hours and the rest of the line stay."""
+    """Sums of money become "…"; hours and the rest of the line stay.
+
+    A sum is known by the currency beside it, so a bare "95 per hour" is not found.
+    """
     # Line by line, or a currency would take the hours that start the next line.
     return "\n".join(_MONEY_RE.sub("…", line) for line in text.splitlines())
 

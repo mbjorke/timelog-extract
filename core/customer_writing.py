@@ -5,7 +5,7 @@ person's own Gittan folder, next to the customer file:
 
 - ``<slug>.report.md``: rules for the email and the day list, in the person's words:
   who it goes to, the greeting, what a fixed fee covers, how hours are rounded.
-  Hours stay, since such rules need them; sums of money become "…".
+  Hours stay, since such rules need them; sums with a currency become "…".
 - ``<slug>.style.md``: wording of invoice lines. Lines with hours or money are left
   out here too, as ``core/invoice_lines.py`` promises.
 - Lines the person accepted for this customer before.

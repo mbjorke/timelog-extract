@@ -109,7 +109,8 @@ assistant asks. Rules for the wording of invoice lines go in `<name>.style.md`.
   or to see which pages a change would move. Your sorting rules are included when you ask about them.
 - Your own rules for writing to a customer, and invoice lines you accepted for that
   customer before, are included when a text to the customer or a draft invoice is to be written.
-  Sums of money in the rules are replaced by "…", and lines with hours or money are left
+  Sums of money in the rules are replaced by "…" when a currency stands beside them (write
+  "95 EUR an hour", not "95 an hour", or leave prices out), and lines with hours or money are left
   out of the earlier lines.
 - Text from your mail and calendar is not in any answer, and neither are the
   addresses of the pages you visited. Webmail and web calendars are recognised by

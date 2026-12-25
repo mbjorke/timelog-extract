@@ -411,6 +411,10 @@ class McpToolsTests(unittest.TestCase):
             "Currency: EUR\n3 h of upkeep are free": "Currency: EUR\n3 h of upkeep are free",
             "Round up to 15\n95 EUR/h": "Round up to 15\n…/h",
             "300:- or 5k€ or 500kr or EUR95 or 5 tkr": "… or … or … or … or …",
+            "Monthly fee EUR 300, 3 h included": "Monthly fee …, 3 h included",
+            "3 h, 300 EUR and 95 € 3 h": "3 h, … and … 3 h",
+            "CHF 1'200.50, 1.200,50 kr, 12 000 PLN, ¥900, 300.-": "…, …, …, …, …",
+            "API 2.0.2, Ron 3 h, try 4 h": "API 2.0.2, Ron 3 h, try 4 h",
             "Krister gets 3 h, room 12": "Krister gets 3 h, room 12",
         }.items():
             with self.subTest(text=text):

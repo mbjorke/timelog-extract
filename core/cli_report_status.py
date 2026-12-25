@@ -48,6 +48,7 @@ def report(
     ] = None,
     mail_source: Annotated[str, typer.Option(help="auto/on/off")] = "auto",
     github_source: Annotated[str, typer.Option(help="auto/on/off")] = "auto",
+    figma_source: Annotated[str, typer.Option(help="auto/on/off (Figma Desktop settings and optional FIGMA_TOKEN)")] = "auto",
     calendar_source: Annotated[str, typer.Option(help="on/off (opt-in; reads local macOS Calendar)")] = "off",
     calendar_names: Annotated[Optional[str], typer.Option(help="Calendars to read with roles, e.g. 'TimeReport:primary_claim,Work:scheduled_context'")] = None,
     github_user: Annotated[
@@ -208,6 +209,7 @@ def report(
             "safari_history": safari_history,
             "mail_source": mail_source,
             "github_source": github_source,
+            "figma_source": figma_source,
             "calendar_source": calendar_source,
             "calendar_names": calendar_names,
             "github_user": github_user,

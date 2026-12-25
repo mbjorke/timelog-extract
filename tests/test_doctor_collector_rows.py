@@ -60,6 +60,7 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             self.assertEqual(rows["Codex IDE"], "Not installed")
             self.assertEqual(rows["Gemini CLI"], "Not installed")
             self.assertEqual(rows["Claude Desktop"], "Not installed")
+            self.assertEqual(rows["Figma"], "Not installed")
 
     def test_web_url_sources_require_chrome_history(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -247,6 +247,18 @@ def _add_cloud_agents_row(ctx: DoctorCollectorContext) -> None:
         _row(ctx, CLOUD_AGENTS_SOURCE, ctx.na_icon, f"{detail}; {read} kept" if summary["runs"] else detail)
 
 
+def _add_figma_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.figma import detect_figma_settings
+
+    path, status = detect_figma_settings(ctx.home)
+    if path is not None:
+        _row(ctx, "Figma", ctx.ok_icon, "Readable")
+    elif status == "No read access":
+        _row(ctx, "Figma", ctx.warn_icon, "No read access")
+    else:
+        _row(ctx, "Figma", ctx.na_icon, "Not installed")
+
+
 def _add_lovable_row(ctx: DoctorCollectorContext, codec_blocked: list[str]) -> None:
     lh = lovable_desktop_history_candidates(ctx.home)
     if lh:
@@ -410,6 +422,7 @@ def add_collector_doctor_rows(
     _row_web_url_source(ctx, "WordPress", chrome_ok)
     _row_web_url_source(ctx, "Lovable (web)", chrome_ok)
     _add_lovable_row(ctx, codec_blocked)
+    _add_figma_row(ctx)
 
     # --- Opt-in scheduled ---
     _add_calendar_row(ctx)

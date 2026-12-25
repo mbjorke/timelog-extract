@@ -15,6 +15,7 @@ from safari_test_support import insert_visit, make_event, safari_home
 from collectors.safari import (
     SAFARI_SOURCE,
     SAFARI_SOURCE_KEY,
+    _safari_sqlite_snapshot,
     cocoa_to_utc,
     collect_safari,
     detect_safari_history,
@@ -186,6 +187,24 @@ class SafariCollectTests(unittest.TestCase):
             holder.close()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][2], "Locked")
+
+    def test_unfinished_backup_does_not_damage_the_fallback_copy(self):
+        ts = datetime(2026, 4, 10, 15, 0, tzinfo=timezone.utc)
+        insert_visit(self.db_path, "https://alpha.example.test/slow", "Slow", ts)
+        copies = []
+
+        def unfinished_backup(_source, dest, timeout_s=1.0):
+            Path(dest).write_bytes(b"half written")
+            Path(str(dest) + "-journal").write_bytes(b"journal still in use")
+            copies.append(Path(dest))
+            return False
+
+        with patch("collectors.safari._backup_safari_db", side_effect=unfinished_backup):
+            with _safari_sqlite_snapshot(self.db_path) as copy:
+                self.assertNotEqual(Path(copy), copies[0])
+                self.assertFalse(Path(copy + "-journal").exists())
+            rows = query_safari(self.db_path, WINDOW_FROM, WINDOW_TO)
+        self.assertEqual([row[2] for row in rows], ["Slow"])
 
     def test_mail_title_marked_private(self):
         insert_visit(

@@ -168,9 +168,9 @@ def _safari_sqlite_snapshot(source_path: Path) -> Iterator[str]:
     dest = Path(tmpdir) / "History.db"
     try:
         if not _backup_safari_db(source_path, dest):
-            for dest_side in (dest, Path(str(dest) + "-wal"), Path(str(dest) + "-shm")):
-                if dest_side.exists():
-                    dest_side.unlink()
+            # A slow backup may still be writing its file and journal. Copy to
+            # a new name, so SQLite never applies that journal to this copy.
+            dest = Path(tmpdir) / "History-copy.db"
             for _ in range(3):
                 before = _safari_sidecar_fingerprint(source_path)
                 _copy_safari_sidecars(source_path, dest)

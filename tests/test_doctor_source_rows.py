@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from rich.table import Table
 
 from core.doctor_source_rows import (
+    add_figma_doctor_row,
     add_gh_cli_doctor_row,
     add_github_doctor_row,
     add_jira_doctor_row,
@@ -364,6 +365,38 @@ class AddJiraDoctorRowTests(unittest.TestCase):
             add_jira_doctor_row(table, "off")
         label, icon, msg = rows[0]
         self.assertEqual(label, "Jira Sync")
+        self.assertEqual(icon, NA_ICON)
+        self.assertIn("off", msg)
+
+
+class AddFigmaDoctorRowTests(unittest.TestCase):
+    def test_figma_auto_without_prereqs_shows_not_configured(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"FIGMA_TOKEN": ""}, clear=False):
+            add_figma_doctor_row(table, "auto")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Figma Source")
+        self.assertEqual(icon, NA_ICON)
+        self.assertIn("Not configured", msg)
+        self.assertIn("FIGMA_TOKEN", msg)
+        self.assertNotIn("figd_", msg)
+
+    def test_figma_auto_with_token_shows_enabled_without_printing_token(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"FIGMA_TOKEN": "figd_secret_token_value"}, clear=False):
+            add_figma_doctor_row(table, "auto")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Figma Source")
+        self.assertEqual(icon, OK_ICON)
+        self.assertIn("token present", msg)
+        self.assertNotIn("figd_secret_token_value", msg)
+
+    def test_figma_off_shows_disabled(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"FIGMA_TOKEN": "figd_secret_token_value"}, clear=False):
+            add_figma_doctor_row(table, "off")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Figma Source")
         self.assertEqual(icon, NA_ICON)
         self.assertIn("off", msg)
 

@@ -69,6 +69,7 @@ class TimelogRunOptions:
     safari_history: Optional[str] = None
     mail_source: str = "auto"
     github_source: str = "auto"
+    figma_source: str = "auto"
     calendar_source: str = "off"
     git_source: bool = False
     calendar_names: Optional[str] = None

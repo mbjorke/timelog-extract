@@ -275,6 +275,16 @@ class McpToolsTests(unittest.TestCase):
                 out = self.call("gittan_invoice_basis", customer=name, period="2026-11")
                 self.assertEqual((out["customer"], out["total_hours"]), ("Client A Ltd", 2.0))
 
+    def test_two_customers_with_the_same_name_are_never_mixed(self):
+        (self.home / "invoice" / "customers" / "other.yaml").write_text(
+            "display_name: Client A Ltd\ngittan_customer_keys:\n  - client-b\n", encoding="utf-8")
+        for project in ("alpha-web", "beta-one"):
+            append_record(ReportedTimeRecord(MON, project, 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
+        out = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")
+        self.assertEqual([r["project"] for r in out["rows"]], ["alpha-web"])
+        out = self.call("gittan_invoice_basis", fails=True, customer="Client A Ltd", period="2026-11")
+        self.assertEqual(out["candidates"], ["client-a", "client-b"])
+
     def test_a_draft_that_was_turned_down_gives_no_warning(self):
         append_record(ReportedTimeRecord(MON, "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
         ask = {"customer": "client-a", "period": "2026-11"}

@@ -85,21 +85,41 @@ class Directory:
     projects: Dict[str, str]  # project -> customer key ("" when none is set)
     labels: Dict[str, str]  # customer key -> display name
     invoiced: Dict[str, List[str]] = field(default_factory=dict)  # customer key -> invoiced periods
+    groups: List[Set[str]] = field(default_factory=list)  # the keys of each customer; two may share a name
 
     @classmethod
     def from_billing(cls, billing: Dict[str, Any], projects: Iterable[str]) -> "Directory":
         customer_of = billing.get("projectToCustomer") or {}
         labels: Dict[str, str] = {}
         invoiced: Dict[str, List[str]] = {}
+        groups: List[Set[str]] = []
         for customer in billing.get("customers") or []:
+            groups.append(set(customer.get("customer_keys") or []))
             for key in customer.get("customer_keys") or []:
                 labels[key] = customer.get("display_name") or key
                 invoiced[key] = [str(p) for p in customer.get("invoiced_periods") or []]
-        return cls({name: str(customer_of.get(name) or "") for name in projects}, labels, invoiced)
+        return cls({name: str(customer_of.get(name) or "") for name in projects}, labels, invoiced, groups)
 
     def customer(self, project: str) -> Optional[str]:
         key = self.projects.get(project, "")
         return (self.labels.get(key) or key) or None
+
+    def _customer_keys(self, want: str) -> Set[str]:
+        """Every key of the customer with this key or name; a key is exact, so it goes before a name."""
+        used = {key for key in self.projects.values() if key}
+        found = {key for key in used if key.casefold() == want}
+        for group in self.groups:
+            if any(key.casefold() == want for key in group):
+                found |= group
+        if found:
+            return found
+        named = [g & used for g in self.groups if g & used and any(self.labels[key].casefold() == want for key in g)]
+        if len(named) > 1:
+            raise ToolError(
+                f"{want!r} is the name of more than one customer. Ask the person which one they mean.",
+                candidates=sorted(min(group) for group in named),
+            )
+        return named[0] if named else set()
 
     def find(self, name: str) -> List[str]:
         """The projects meant by a customer or project name.
@@ -110,10 +130,9 @@ class Directory:
         want = str(name).strip().casefold()
         if not want:
             raise ToolError("name is empty")
-        # A customer can have several keys; any of them, or its name, means all its projects.
-        meant = {want, *(label.casefold() for key, label in self.labels.items() if key.casefold() == want)}
+        keys = self._customer_keys(want)
         for hits in (
-            [p for p in self.projects if (self.customer(p) or "").casefold() in meant],
+            [p for p, key in self.projects.items() if key in keys],
             [p for p in self.projects if p.casefold() == want],
         ):
             if hits:

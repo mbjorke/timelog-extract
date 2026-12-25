@@ -46,7 +46,7 @@ One table per customer: day, project, hours, and a sum. Then the total. Above it
 
 End with one question that a short answer settles: "Is this right, or should any day be changed or left out?"
 
-If hours are on the wrong customer, do not approve them. Use `gittan_explain_hours` and `gittan_preview_rule_change` if you have them, and show what would move before saving. Otherwise leave that day waiting.
+If hours are on the wrong customer, do not approve them. See why with `gittan_explain_hours`, try a change with `gittan_preview_rule_change`, say in everyday words which hours would move, and save with `gittan_save_rule_change` when they agree. Then fetch the proposals again.
 
 ## 4. Save what they answered
 

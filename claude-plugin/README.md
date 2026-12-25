@@ -57,10 +57,11 @@ Otherwise `gittan mcp-setup claude-code --remove` takes it away from Claude Code
   GitHub for your activity, as `gittan report` does.
 - **Sends** what a tool answers to Claude: dates, hours, project names and customer
   names. Names of your AI chats are included when you ask what you did, and in the list of
-  chats without a project. With Gittan's tools for sorting rules, the words and web
-  addresses in your rules are included too, and titles of web pages if you ask for them.
-- **Saves** your approvals and corrections in Gittan's own folder on your computer,
-  together with your answer word for word. Nothing is overwritten.
+  chats without a project. The words and web addresses in your sorting
+  rules are included when you ask why hours landed on a customer, and titles of web
+  pages if you ask to see them.
+- **Saves** your approvals, corrections and changed sorting rules in Gittan's own folder
+  on your computer, together with your answer word for word. Rules are backed up first.
 - **Never** makes or sends an invoice by itself. Gittan has no prices and no keys to
   your accounting.
 

@@ -16,8 +16,6 @@ from core.mcp_tools import McpConfig, build_server
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "claude-plugin"
 START = PLUGIN / "server" / "start.sh"
-# The skill uses these only when the installed Gittan has them.
-OPTIONAL_TOOLS = {"gittan_explain_hours", "gittan_preview_rule_change"}
 
 
 class ClaudePluginTests(unittest.TestCase):
@@ -28,7 +26,7 @@ class ClaudePluginTests(unittest.TestCase):
             config = McpConfig(Path(tmp) / "p.json", Path(tmp), lambda _args: (True, "{}"), lambda *_a, **_k: [])
             real = set(build_server(config).tools)
         self.assertIn("gittan_reported_confirm", named)
-        self.assertEqual(named - real - OPTIONAL_TOOLS, set())
+        self.assertEqual(named - real, set())
 
     def test_marketplace_and_manifest_use_the_same_name(self):
         market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))

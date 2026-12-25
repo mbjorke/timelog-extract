@@ -89,7 +89,8 @@ def lint_projects_payload(payload: dict[str, Any]) -> list[LintWarning]:
                         code="broad-tracked-url",
                         message=(
                             f"Project '{name}' uses over-broad tracked_urls entry '{url}'. "
-                            "Remove it or narrow to a specific chat/session URL."
+                            "Every customer's work in that tool matches it. Remove it, or narrow it to "
+                            "one chat, project or document address."
                         ),
                     )
                 )

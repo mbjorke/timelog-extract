@@ -43,3 +43,14 @@ The spec said no tool makes a network request. Reading hours runs `gittan report
 which asks GitHub when a username is set. Leaving GitHub out would make the chat
 disagree with the web view about the same day. The rule is now: nothing beyond
 what `gittan report` does, and never an accounting tool.
+
+## 5. Rules are changed by chat, and previewed by running the report
+
+Sorting rules are too hard to read for the person whose hours they sort, so the
+assistant explains and changes them. The preview runs `gittan report` twice, with
+and without the change, instead of estimating: rules interact (a web address, a
+word and the lead project of a session), and an estimate that is wrong moves hours
+between customers. A change can only be saved from a preview of the current rules.
+
+The report carries which rules a web page matched (`rules` on an event), because
+the address itself is left out of it.

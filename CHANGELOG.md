@@ -19,6 +19,14 @@
   Code and Cowork, and teaches Claude the way from "what should I invoice?" to
   approved hours and an invoice basis. The status line plugin in
   `claude-code-plugin/` is now called `gittan-statusline`, so both can be installed.
+- Fix: a web address that every customer's work passes through, such as
+  `supabase.com/dashboard`, `docs.google.com/document` or `claude.ai/design`, no
+  longer beats a customer's own name in the page title. It counts only when nothing
+  else fits. **This can move hours between projects** that have such a rule;
+  `gittan doctor` now lists them.
+- Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
+  show which hours a change would move, and save it after your answer, with a
+  backup and a way to undo it.
 
 ## 0.7.0 - 2026-12-24
 

@@ -37,7 +37,8 @@ USER_AGENT = (
     "(+https://github.com/mbjorke/timelog-extract)"
 )
 PER_PAGE = 100
-MAX_PAGES = 10
+# GitHub serves the newest 300 events and answers HTTP 422 for the page after them.
+MAX_PAGES = 3
 
 DEFAULT_GITHUB_API_BASE = "https://api.github.com"
 _ENV_API_BASE = "GITHUB_API_BASE_URL"
@@ -191,9 +192,8 @@ def collect_public_events(
     falls back to `/events/public`, the only path used without a token.
 
     What the person wrote is kept in ``text`` (``collectors/github_text.py``). Pull request
-    texts that could not be read are named in ``notes``.
-
-    Events outside the API window will not appear — sparse for old ranges.
+    texts that could not be read are named in ``notes``, and so is the day the events
+    begin when GitHub has no older ones to give for the period.
     """
     if not username:
         return []
@@ -213,6 +213,8 @@ def collect_public_events(
     dt_from_utc = dt_from.astimezone(timezone.utc)
     dt_to_utc = dt_to.astimezone(timezone.utc)
 
+    oldest: Optional[datetime] = None
+    reached_limit = False
     feed = "events" if token else "events/public"
     for page in range(1, MAX_PAGES + 1):
         query = f"per_page={PER_PAGE}&page={page}"
@@ -225,6 +227,10 @@ def collect_public_events(
                 feed = "events/public"
                 batch = _fetch_page(f"{base}/users/{username}/{feed}?{query}", token)
         except HTTPError as exc:
+            if page > 1 and exc.code == 422:
+                # The end of what GitHub serves; the pages already read are good.
+                reached_limit = True
+                break
             raise RuntimeError(f"GitHub API HTTP {exc.code}: {exc.reason}") from exc
         except (OSError, HTTPException, ValueError) as exc:
             # A connection lost while reading is no URLError, and must cost only this account.
@@ -240,6 +246,7 @@ def collect_public_events(
             if not created:
                 continue
             ts = _parse_github_ts(created)
+            oldest = ts
             if ts > dt_to_utc:
                 continue
             if ts < dt_from_utc:
@@ -251,6 +258,12 @@ def collect_public_events(
             break
         if len(batch) < PER_PAGE:
             break
+    else:
+        reached_limit = True
+
+    if reached_limit and oldest is not None and notes is not None:
+        first_day = oldest.astimezone(dt_from.tzinfo).date().isoformat()
+        notes.append(f"GitHub only gives the newest events, so activity before {first_day} may be missing")
 
     pulls = read_pulls(
         [ev for ev, _ts in wanted],

@@ -6,6 +6,9 @@
   to, and a list per day. Your rules for each customer stay on your computer, in
   `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or
   a draft is to be written (`include_writing` in `gittan_invoice_basis`).
+- Fix: a long report for a busy GitHub account no longer loses all of its GitHub
+  activity. GitHub only gives the newest 300 events; Gittan now keeps those and
+  says from which day they begin.
 
 ## 0.8.0 - 2026-12-25
 

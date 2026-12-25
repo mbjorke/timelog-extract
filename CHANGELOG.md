@@ -2,8 +2,8 @@
 
 ## 0.8.0 - 2026-12-25
 
-- `gittan serve` fetches web view 0.3.0 by itself when an older one is installed.
-
+- Upgrading: `gittan serve` fetches web view 0.3.0 by itself when an older one is
+  installed.
 - Install: the one-line installer no longer stops when Python is missing or too
   old, as on a new Mac. It then uses uv, which brings its own Python, and ends
   by saying how to start Gittan.

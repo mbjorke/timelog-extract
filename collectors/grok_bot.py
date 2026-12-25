@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-from core.integration_keys import read_private_json, write_private_json
+from core.integration_keys import StoreError, read_private_json, write_private_json
 from core.sources import GROK_BOT_SOURCE
 
 APP_STORE = Path("Library") / "Application Support" / "Grok Bot" / "sand-client-persistence"
@@ -124,18 +124,26 @@ def load_history(data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], Optional[st
 
 
 @contextmanager
-def _history_lock(data_dir: Path) -> Iterator[None]:
-    """One report at a time adds to the history, also across processes."""
+def _history_lock(data_dir: Path) -> Iterator[bool]:
+    """One report at a time adds to the history, also across processes.
+
+    Answers False when the folder cannot be written to: then nothing may be saved.
+    """
     folder = history_path(data_dir).parent
-    folder.mkdir(parents=True, exist_ok=True)
-    with open(folder / ".lock", "a", encoding="utf-8") as fh:
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        fh = open(folder / ".lock", "a", encoding="utf-8")
+    except OSError:
+        yield False
+        return
+    with fh:
         try:
             import fcntl
 
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)  # released when the file closes
         except (ImportError, OSError):
             pass
-        yield
+        yield True
 
 
 def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
@@ -144,11 +152,11 @@ def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str
     A file that could not be read is left as it is: writing over it would lose the
     messages that the app has dropped since.
     """
-    with _history_lock(data_dir):
-        return _merge(home, data_dir)
+    with _history_lock(data_dir) as can_save:
+        return _merge(home, data_dir, can_save)
 
 
-def _merge(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
+def _merge(home: Path, data_dir: Path, can_save: bool) -> Tuple[Dict[str, Dict[str, Any]], str]:
     kept, warning = load_history(data_dir)
     changed = False
     for bot_id, bot in read_app(home).items():
@@ -159,7 +167,12 @@ def _merge(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
     if warning:
         return kept, f"{warning}. Only the messages still in the Grok Bot app are counted."
     if changed:
-        write_private_json(history_path(data_dir), {"bots": kept}, STORE_DISPLAY)
+        try:
+            if not can_save:
+                raise PermissionError
+            write_private_json(history_path(data_dir), {"bots": kept}, STORE_DISPLAY)
+        except (OSError, StoreError):
+            return kept, f"{STORE_DISPLAY} could not be saved. New messages are lost when the Grok Bot app drops them."
     return kept, ""
 
 

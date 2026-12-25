@@ -116,6 +116,22 @@ class GrokBotTests(unittest.TestCase):
         events, _note = collect_grok_bot(bound, *SPAN, self.home, self.data, _classify, _make_event)
         self.assertEqual([e["project"] for e in events], ["Kettu"])
 
+    def test_a_folder_that_cannot_be_written_to_is_still_read(self):
+        self.messages((0, {}))
+        self.assertEqual(len(self.events()), 1)
+        path = grok_bot.history_path(self.data)
+        before = path.read_text(encoding="utf-8")
+        lock = path.parent / ".lock"
+        lock.unlink()
+        lock.mkdir()  # cannot be opened, whoever runs the test
+        _events, note = collect_grok_bot(PROFILES, *SPAN, self.home, self.data, _classify, _make_event)
+        self.assertEqual(note, "")  # nothing new to save
+        self.messages((60, {}))
+        events, note = collect_grok_bot(PROFILES, *SPAN, self.home, self.data, _classify, _make_event)
+        self.assertEqual(len(events), 2)
+        self.assertIn("could not be saved", note)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
     def test_reports_at_the_same_time_never_lose_each_others_messages(self):
         self.messages((0, {}))
         real, second = grok_bot.read_app, []

@@ -154,9 +154,9 @@ Feature: Slack source collector
 - implementation_status: built
 - created_at: 2026-12-25
 - last_updated_at: 2026-12-25
-- implementation.pr: pending
+- implementation.pr: https://github.com/mbjorke/timelog-extract/pull/668
 - implementation.branch: cursor/slack-source-collector-2198
-- implementation.commits: []
+- implementation.commits: ["b1bbf4f"]
 - validation.evidence: tests/test_slack.py, bash scripts/run_autotests.sh
 - validation.decision: GO
 - covers: Slack

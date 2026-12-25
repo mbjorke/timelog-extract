@@ -73,6 +73,8 @@ _WORDS = (
 _AMOUNT_RE = re.compile(
     rf"{_CURRENCY}\s*{_NUMBER}|{_NUMBER}\s*(?:{_CURRENCY}|{_TIME})|{_WORDS}\s+{_TIME}|[€$£]", re.IGNORECASE
 )
+#: Money alone: "300 €", "EUR 95", "$50".
+_MONEY_RE = re.compile(rf"{_CURRENCY}\s*{_NUMBER}|{_NUMBER}\s*{_CURRENCY}|[€$£]", re.IGNORECASE)
 
 
 class InvoiceLinesError(ValueError):
@@ -107,6 +109,11 @@ def _owner(billing: Dict[str, Any], project: str) -> tuple[Optional[str], str]:
 def _masked(text: str) -> str:
     """Amounts become "…". Run before any cut, so half an amount cannot slip through."""
     return _AMOUNT_RE.sub("…", " ".join(text.split()))
+
+
+def without_prices(text: str) -> str:
+    """Sums of money become "…"; hours and the rest of the line stay."""
+    return _MONEY_RE.sub("…", text)
 
 
 def _customer_keys(billing: Dict[str, Any], owner: tuple[Optional[str], str]) -> List[str]:

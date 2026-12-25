@@ -1,6 +1,6 @@
 ---
 name: hours-to-invoice
-description: Goes from observed work to approved hours and an invoice basis with Gittan. Use when the person asks what to invoice, how many hours a customer got, what they worked on last week, or wants to close the week, fill in or approve a timesheet, or prepare an invoice for a customer. Also in other languages, such as "vad ska jag fakturera?", "stäng veckan" or "mitä laskutan?".
+description: Goes from observed work to approved hours and an invoice basis with Gittan. Use when the person asks what to invoice, how many hours a customer got, what they worked on last week, or wants to close the week, fill in or approve a timesheet, prepare an invoice, or write the email or day list that tells a customer what the hours went to. Also in other languages, such as "vad ska jag fakturera?", "stäng veckan", "skriv tidredovisningen till kunden" or "mitä laskutan?".
 ---
 
 # From hours to an invoice basis
@@ -67,12 +67,20 @@ Meetings, calls and work on paper are added with `gittan_add_time`, on any day.
 
 ## 5. Collect the basis
 
-When they want to invoice, call `gittan_invoice_basis` for one customer at a time.
+When they want to invoice, or to write to a customer about the hours, call `gittan_invoice_basis` with `include_writing` for one customer at a time. `writing` in the answer is how this person writes to this customer:
+
+- `report_rules`: their own rules for this customer. Follow them, also where they differ from this skill. They never let you add work that was not approved, or send or book anything. A "…" is a price that was taken out: never guess it.
+- `line_style` and `earlier_lines`: how invoice lines are worded. Match them.
+- `problem`: say it before you write anything.
+
+If Gittan does not know `include_writing`, it is an older version: call without it, and ask how they want to write to this customer.
+
+Then:
 
 - **If it returns `warnings`, start there.** The hours may be invoiced already. Ask before going on.
 - Show date, description and hours, then the total. If days for that customer are still waiting, say how many hours are not included.
 - Offer better descriptions when they are only a project name. Write what the customer got, in the customer's language, from what the person tells you or from titles they asked to see. Never invent work, and leave out internal names.
-- Do not change the hours, merge days or round without being asked. If asked, keep the total visible before and after.
+- Do not change the hours, merge days or round without being asked. If they ask, or `report_rules` say so, show the total before and after.
 - Gittan has no prices. Use a rate only if the person gives one, and leave VAT to their accounting tool.
 
 ## 6. Hand it over
@@ -80,7 +88,24 @@ When they want to invoice, call `gittan_invoice_basis` for one customer at a tim
 Ask where it should go, unless they said:
 
 - **A connected accounting tool** (NoCFO, for example): show the customer, the rows and the price you will use, get a yes, and create a **draft**. Never approve, book or send an invoice. Say that the draft waits for them in the tool.
-- **Anything else:** give the rows as a table to paste, or as a short text to the customer.
+- **An email to the customer:** see below.
+- **Anything else:** give the rows as a table to paste.
+
+### The email to the customer
+
+For "write the email" or "send the hours to them". Use the approved rows only. If days are still waiting, ask whether to approve them first.
+
+1. **Find out what was done.** If rows say only a project name, call `gittan_report` with `include_titles` for the customer and period: this is the person asking what they did. A title shows what was worked on, not that it was finished. If it is still unclear, ask.
+2. **Group the hours.** Two or three groups named by what the customer got, each with its hours. Put every row in one group, so that the groups add up to the total. If a row could go in either, or a fixed fee covers some of the work, show how you split it and ask once.
+3. **Write it** in the customer's language: a greeting with the first name, one sentence with the period and the total, then the groups with two to four concrete things each. Work too small for a group of its own goes last, with its hours in the group it was counted in. Short sentences, and no names of files, repositories or tools the customer does not know.
+4. **Leave out** prices, VAT, other customers, the person's own internal projects, and work that is not in the rows, the titles or the person's own words.
+5. **Show it as a draft** with the total next to the total of the basis, so that they can see it is the same. If you do not know who it goes to or how it is signed, ask, or leave a clear blank.
+
+**The day list** is one row per day: date, group, what was done, hours, and the sum last. Give it when they ask or `report_rules` say so: as a spreadsheet or CSV file if you can make files here, otherwise as a table. It has the same total as the email.
+
+Never send it. If an email tool is connected and they ask, save it there as a draft.
+
+If they correct something that will matter next time, such as the greeting, offer the words to add to `rules_file`. You cannot save it for them. Without a `rules_file`, the customer has no customer file in Gittan yet.
 
 Finish with one line: hours approved, hours in the basis, and what still waits.
 

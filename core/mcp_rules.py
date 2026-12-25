@@ -310,7 +310,8 @@ def _reverse(before: Dict[str, Any], after: Dict[str, Any]) -> List[Dict[str, An
                 back[f"add_{what}"] = sorted(had - has)
             if has - had:
                 back[f"remove_{what}"] = sorted(has - had)
-        undo.append(back)
+        if len(back) > 1:  # the same rules in another order need no undoing
+            undo.append(back)
     return undo
 
 

@@ -215,6 +215,10 @@ class McpRulesTests(unittest.TestCase):
             MOVE,
             [{"project": "northwind-web", "remove_web_addresses": ["supabase.com/dashboard"], "add_words": ["orders"]}],
             [{"project": "northwind-web", "remove_words": ["db-main"]}, {"project": "northwind-web", "add_words": ["db-main", "extra"]}],
+            [
+                {"project": "northwind-web", "remove_words": ["northwind"]}, {"project": "northwind-web", "add_words": ["northwind"]},
+                {"project": "atlas-shop", "add_words": ["extra"]},
+            ],
         ):
             with self.subTest(changes):
                 self.preview_and_save(*self.preview_and_save(*changes)["undo"])

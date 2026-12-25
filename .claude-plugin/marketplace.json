@@ -1,0 +1,15 @@
+{
+  "name": "gittan",
+  "description": "Gittan for Claude: from the traces of your work to approved hours and an invoice basis.",
+  "owner": {
+    "name": "Gittan",
+    "url": "https://gittan.sh"
+  },
+  "plugins": [
+    {
+      "name": "gittan",
+      "source": "./claude-plugin",
+      "description": "Ask what you worked on, approve your hours and get the basis for an invoice."
+    }
+  ]
+}

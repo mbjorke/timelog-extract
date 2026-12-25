@@ -1,0 +1,64 @@
+# Gittan for Claude
+
+Ask Claude "what should I invoice?" and get an answer built on what you actually did.
+
+[Gittan](https://gittan.sh) is a free program that reads the traces your work leaves
+on your own computer, such as AI chats, editors, browser history and commits, and
+suggests hours per customer. This plugin connects Claude to it and teaches Claude the
+way from suggested hours to an invoice basis.
+
+## What you can say
+
+- "Close the week." Claude shows last week per customer, asks if it is right and saves your answer.
+- "How many hours did Customer A get in November?"
+- "What should I invoice?" Claude collects your approved hours as rows with date,
+  description and hours. If your accounting tool is connected to Claude, it can put
+  them in a draft there after you say yes.
+
+## What you need
+
+Gittan on the same computer, in a version that has `gittan mcp` (newer than 0.7.0).
+The plugin starts the program you installed. It does not download or install anything.
+
+| Where you use Claude | What to do |
+| --- | --- |
+| Claude Code | Install the plugin |
+| Cowork, on your computer | Install the plugin |
+| Ordinary chats in the Claude desktop app | Install the plugin, then run `gittan mcp-setup claude-desktop` and restart Claude. Ordinary chats cannot start a plugin's program |
+| Windows | Run `gittan mcp-setup` for your app. The plugin's own start file is for Mac and Linux |
+| The web and phones | Does not work, because the hours are on your computer |
+
+In Claude Code:
+
+```bash
+claude plugin marketplace add mbjorke/timelog-extract
+claude plugin install gittan@gittan
+```
+
+In the Claude app: **Customize > Plugins > Add > Add marketplace**, then the address
+`https://github.com/mbjorke/timelog-extract`.
+
+If you already ran `gittan mcp-setup`, you may see Gittan's tools twice.
+`gittan mcp-setup <app> --remove` takes away the older connection.
+
+## What it runs, reads and sends
+
+- **Runs** `gittan mcp` on your computer, through `server/start.sh`. There are no hooks
+  and nothing runs in the background after Claude closes it.
+- **Reads** what Gittan reads. If you have set a GitHub user name in Gittan, it asks
+  GitHub for your activity, as `gittan report` does.
+- **Sends** what a tool answers to Claude: dates, hours, project names and customer
+  names. Names of your AI chats are included when you ask what you did, and in the list of
+  chats without a project. With Gittan's tools for sorting rules, the words and web
+  addresses in your rules are included too, and titles of web pages if you ask for them.
+- **Saves** your approvals and corrections in Gittan's own folder on your computer,
+  together with your answer word for word. Nothing is overwritten.
+- **Never** makes or sends an invoice by itself. Gittan has no prices and no keys to
+  your accounting.
+
+More detail and help when something does not work:
+[Ask about your hours in an AI chat](https://github.com/mbjorke/timelog-extract/blob/main/docs/runbooks/gittan-mcp.md).
+
+## License
+
+GPL-3.0-or-later, like Gittan.

@@ -17,6 +17,26 @@
   computer, holds no accounting keys, and saves nothing without your own answer,
   which is stored with the record. Connect an app with `gittan mcp-setup`. See
   `docs/runbooks/gittan-mcp.md`.
+- Feat: a plugin for Claude in `claude-plugin/`. It connects `gittan mcp` in Claude
+  Code and Cowork, and teaches Claude the way from "what should I invoice?" to
+  approved hours and an invoice basis. The status line plugin in
+  `claude-code-plugin/` is now called `gittan-statusline`, so both can be installed.
+- Fix: a web address that every customer's work passes through, such as
+  `supabase.com/dashboard`, `docs.google.com/document` or `claude.ai/design`, no
+  longer beats a customer's own name in the page title. It counts only when nothing
+  else fits. **This can move hours between projects** that have such a rule;
+  `gittan doctor` now lists them.
+- Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
+  show which hours a change would move, and save it after your answer, with a
+  backup and a way to undo it.
+- Fix: reports no longer shrink as other apps delete their history. When
+  `"shadow_log": "on"` keeps Gittan's own copy, `gittan report`, the web view and
+  `gittan mcp` now count it (`--shadow-replay auto`, the new default). **Older
+  periods can show more hours than before**, and a day you approved can ask again.
+  Commits by cloud agents stay out; `--shadow-replay on` still adds them. Without
+  the log, `gittan mcp` warns that hours older than a month may be too low.
+- Fix: `gittan mcp` asks about AI chats without a project before hours are
+  approved. Their time is in nobody's hours, so it was easy to bill too little.
 
 ## 0.7.0 - 2026-12-24
 

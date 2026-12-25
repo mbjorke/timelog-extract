@@ -108,6 +108,19 @@ class CommandTests(unittest.TestCase):
         self.assertFalse(answer["ok"])
         self.assertIn("not found", answer["error"])
 
+    def test_failure_shows_what_the_command_said(self):
+        def error_from(code):
+            command = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+            with patch.dict(os.environ, {"GITTAN_SUMMARIZE_CMD": command}):
+                answer = summarize({"rows": ROWS})
+            self.assertFalse(answer["ok"])
+            return answer["error"]
+
+        # claude -p writes its own errors on stdout and leaves stderr empty.
+        self.assertEqual(error_from("print('Session expired'); raise SystemExit(1)"), "Session expired")
+        self.assertEqual(error_from("import sys; print('part'); sys.exit('Broken')"), "Broken")
+        self.assertIn("exit code 3", error_from("raise SystemExit(3)"))
+
 
 if __name__ == "__main__":
     unittest.main()

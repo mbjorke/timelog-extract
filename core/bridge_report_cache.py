@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from core.config import private_cache_root
+
 Runner = Callable[[list[str]], tuple[bool, str]]
 
 # Shared with tests through core.local_bridge: key -> (time.monotonic() when built, JSON text).
@@ -122,16 +124,43 @@ def _read_disk(data_dir: Optional[Path], disk_name: str) -> Optional[tuple[float
     return age, output
 
 
+def _without_excerpts(output: str) -> Optional[str]:
+    """The report without chat excerpts, or None when it cannot be read.
+
+    The data directory can be a git repository that is pushed, and the person agreed
+    to excerpts on this computer only. The next build has them again.
+    """
+    if '"excerpt"' not in output:
+        return output
+
+    def strip(node: object) -> None:
+        if isinstance(node, dict):
+            node.pop("excerpt", None)
+            node = list(node.values())
+        if isinstance(node, list):
+            for item in node:
+                strip(item)
+
+    try:
+        report = json.loads(output)
+    except ValueError:
+        return None
+    strip(report)
+    return json.dumps(report, ensure_ascii=False)
+
+
 def _write_disk(data_dir: Optional[Path], disk_name: str, output: str) -> None:
-    if data_dir is None:
+    kept = _without_excerpts(output)
+    if data_dir is None or kept is None:
         return
     folder = cache_dir(data_dir)
     try:
+        private_cache_root(data_dir)
         folder.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".report-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"built": time.time(), "output": output}, fh)
+                json.dump({"built": time.time(), "output": kept}, fh)
             os.chmod(tmp, 0o600)
             os.replace(tmp, _disk_path(data_dir, disk_name))
         except BaseException:

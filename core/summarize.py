@@ -214,7 +214,9 @@ def run_ai(prompt: str, data_dir: Optional[Path] = None) -> dict:
         return {"ok": False, "configured": True, "error": f"{command[0]} took longer than {TIMEOUT_S} seconds"}
     text = done.stdout.strip()
     if done.returncode != 0 or not text:
-        return {"ok": False, "configured": True, "error": (done.stderr.strip() or "no output")[:2000]}
+        # `claude -p` prints its own errors, such as an expired sign-in, on stdout.
+        reason = done.stderr.strip() or text or f"{command[0]} gave no output (exit code {done.returncode})"
+        return {"ok": False, "configured": True, "error": reason[:2000]}
     return {"ok": True, "configured": True, "text": text, "engine": Path(command[0]).name}
 
 

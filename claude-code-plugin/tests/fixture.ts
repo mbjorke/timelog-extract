@@ -79,6 +79,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": ""
     },
+    "Cursor/Grok (cloud)": {
+      "enabled": false,
+      "events": 0,
+      "reason": "No Cursor/Grok key saved (gittan cloud-agents connect)"
+    },
     "Devin Desktop": {
       "enabled": true,
       "events": 0,
@@ -108,6 +113,11 @@ export const TODAY_PAYLOAD = {
       "enabled": true,
       "events": 0,
       "reason": ""
+    },
+    "Lovable (account)": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Lovable is not connected (gittan lovable connect)"
     },
     "Lovable (desktop)": {
       "enabled": true,

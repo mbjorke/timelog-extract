@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Feat: `gittan lovable connect` signs in to your own Lovable account in the
+  browser (read-only, on any Lovable plan) and counts the work in your Lovable
+  projects, also what you did on the phone or another computer. Each prompt you
+  sent becomes an event named after the project and what Lovable changed. Prompt
+  text is never stored. Projects someone else owns count only after
+  `gittan lovable include`, because Lovable does not say who wrote a prompt.
+  `/__gittan/lovable-account` does the same from the web view.
+- Feat: `Lovable (desktop)` rows show the project's name instead of its id once
+  the account is connected.
+- Feat: `gittan cloud-agents connect` counts your Cursor and Grok Build cloud
+  agents, which leave no trace on your computer. One API key covers both. Each
+  prompt you sent becomes an event with the agent's name and repository; the time
+  the agent then worked alone is not counted, and prompts and answers are never
+  stored. Agents a program started, such as reviewers of every pull request, are
+  kept apart from your hours and listed per project in the web view. See
+  `docs/runbooks/cloud-agents.md`.
 - Fix: comparing with Toggl for a period more than three months back no longer
   says that Toggl is not answering. Toggl refuses such days, and
   `/__gittan/toggl-entries` now says so with `too_old` and the first day it has.
@@ -9,6 +25,18 @@
   to, and a list per day. Your rules for each customer stay on your computer, in
   `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or
   a draft is to be written (`include_writing` in `gittan_invoice_basis`).
+- Fix: a long report for a busy GitHub account no longer loses all of its GitHub
+  activity. GitHub only gives the newest 300 events; Gittan now keeps those and
+  says from which day they begin.
+- Fix: when the AI command for summaries and invoice texts fails, the web view shows
+  the command's own message, such as an expired Claude sign-in, instead of "no output".
+- Perf: reports are much faster on a Mac with a large Lovable desktop cache. Gittan
+  remembers the project names in `~/.gittan/cache/lovable-titles.json` (only on your
+  computer) and reads only cache files that are new since the last report.
+- Feat: the JSON report carries the first 300 characters of each Claude Code comment
+  in `excerpt`, so an invoice text can say what was built. Keys and passwords are
+  masked, and the excerpt is kept out of the evidence store and the saved report.
+- Fix: new files in `~/.gittan/cache` stay out of git when that folder is a repository.
 
 ## 0.8.0 - 2026-12-25
 

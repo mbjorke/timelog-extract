@@ -28,6 +28,7 @@ NO_PRIVATE = "no_private_access"  # GitHub: right login, but the token may not r
 OTHER_ACCOUNT = "other_account"  # the token belongs to another GitHub login
 UNREACHABLE = "unreachable"  # no answer, or an error on the service's side
 MISSING = "missing"
+NO_PLAN = "no_plan"  # the key works, but the account's plan has no cloud agents
 
 _NO_ARGS = SimpleNamespace()
 
@@ -87,6 +88,22 @@ def _check_toggl() -> Dict[str, Any]:
     return {"state": OK}
 
 
+def _check_cursor(data_dir: Optional[Path]) -> Dict[str, Any]:
+    from core import cloud_agents
+
+    key = cloud_agents.api_key(data_dir)
+    if not key:
+        return {"state": MISSING}
+    try:
+        cloud_agents.CloudAgentsClient(key).get("/v1/agents", limit=1)
+    except cloud_agents.CloudAgentsError as exc:
+        if not exc.http_status:
+            return {"state": UNREACHABLE}
+        state = NO_PLAN if str(exc) == cloud_agents.NO_PLAN else _state_for(exc.http_status)
+        return {"state": state, "httpStatus": exc.http_status}
+    return {"state": OK}
+
+
 def _check_github(login: str, data_dir: Optional[Path]) -> Dict[str, Any]:
     from collectors import github
     from core.github_accounts import stored_token
@@ -128,8 +145,8 @@ def handle_connection_check(body: dict, *, data_dir: Optional[Path]) -> tuple[in
     if service == "github":
         if not isinstance(login, str) or not login.strip():
             return 400, {"error": "login must be a GitHub user name"}
-    elif service not in ("nocfo", "jira", "toggl"):
-        return 400, {"error": "service must be nocfo, jira, toggl or github"}
+    elif service not in ("nocfo", "jira", "toggl", "cursor"):
+        return 400, {"error": "service must be nocfo, jira, toggl, cursor or github"}
     try:
         if service == "nocfo":
             result = _check_nocfo(data_dir)
@@ -137,6 +154,8 @@ def handle_connection_check(body: dict, *, data_dir: Optional[Path]) -> tuple[in
             result = _check_jira()
         elif service == "toggl":
             result = _check_toggl()
+        elif service == "cursor":
+            result = _check_cursor(data_dir)
         else:
             result = _check_github(login.strip(), data_dir)
     except HTTPError as exc:

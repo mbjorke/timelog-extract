@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from collectors.chat_excerpt import chat_excerpt
 from core.repo_slug import resolve_path_repo_slug
 
 
@@ -209,22 +210,24 @@ def collect_claude_code(profiles, dt_from, dt_to, home, classify_project, make_e
                 project = classify_project(
                     f"{slug} {dir_name} {meta_title} {branch or ''} {detail}", profiles
                 )
-                results.append(
-                    make_event(
-                        "Claude Code CLI", ts, detail, project,
-                        anchors=_anchors(
-                            repo=slug or meta_slug or None,
-                            dir=dir_leaf,
-                            branch=branch,
-                            label=label,
-                            # Session identity: the one key that names *this*
-                            # conversation and nothing else, so a human decision
-                            # about it can be bound without inventing a
-                            # match_term that would leak into everything.
-                            session=cli_id or None,
-                        ),
-                    )
+                event = make_event(
+                    "Claude Code CLI", ts, detail, project,
+                    anchors=_anchors(
+                        repo=slug or meta_slug or None,
+                        dir=dir_leaf,
+                        branch=branch,
+                        label=label,
+                        # Session identity: the one key that names *this*
+                        # conversation and nothing else, so a human decision
+                        # about it can be bound without inventing a
+                        # match_term that would leak into everything.
+                        session=cli_id or None,
+                    ),
                 )
+                excerpt = chat_excerpt(obj)
+                if len(excerpt) > len(detail):
+                    event["excerpt"] = excerpt
+                results.append(event)
     return results
 
 

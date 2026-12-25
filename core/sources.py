@@ -7,6 +7,8 @@ TOGGL_SOURCE = "Toggl"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
 GIT_COMMITS_SOURCE = "Git commits"
+LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
+CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
 
 SOURCE_ORDER = [
     "Claude Code CLI",
@@ -17,6 +19,7 @@ SOURCE_ORDER = [
     "Gemini (web)",
     "Cursor",
     "Cursor (agent)",
+    CLOUD_AGENTS_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Antigravity",
     "Devin Desktop",
@@ -30,6 +33,7 @@ SOURCE_ORDER = [
     "Apple Mail",
     "Chrome",
     "WordPress",
+    LOVABLE_ACCOUNT_SOURCE,
     "Lovable (web)",
     "Lovable (desktop)",
     GITHUB_SOURCE,
@@ -48,6 +52,8 @@ AI_SOURCES = {
     "Claude Desktop (Code)",
     "Gemini CLI",
     "Lovable (desktop)",
+    LOVABLE_ACCOUNT_SOURCE,
+    CLOUD_AGENTS_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Codex IDE",
     "Conductor",
@@ -78,6 +84,11 @@ SOURCE_ROLES = {
     # One event per message typed into a cloud session (phone, web, desktop
     # app); see collectors/cloud_sessions.py.
     "Claude Code (cloud)": DIRECT_WORK_EVIDENCE,
+    # One event per prompt the person sent to Lovable, read from their own
+    # account; see collectors/lovable_account.py.
+    LOVABLE_ACCOUNT_SOURCE: DIRECT_WORK_EVIDENCE,
+    # One event per run the person started; see collectors/cloud_agents.py.
+    CLOUD_AGENTS_SOURCE: DIRECT_WORK_EVIDENCE,
     "Claude.ai (web)": PASSIVE_CONTEXT,
     "Gemini (web)": PASSIVE_CONTEXT,
     "Gemini CLI": DIRECT_WORK_EVIDENCE,
@@ -133,6 +144,12 @@ PASSIVE_DURATION_SOURCES = frozenset(
     name for name, role in SOURCE_ROLES.items() if role == PASSIVE_CONTEXT
 )
 
+# These keep their whole history in a file of their own, where an event's text can
+# change later (Lovable names a change when it is done, an agent is renamed or pushes
+# a branch) and work can be left out (a project switched off, an automatic run).
+# Copies from the saved log would count such work twice or bring it back.
+OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE})
+
 # Attendance categories per GH-284.
 # Attended: user is present (IDE focus, browser, manual logs, meetings).
 # Agent: autonomous work (GitHub merges, AI CLI loops, agent-mode IDE turns).
@@ -148,6 +165,10 @@ ATTENDED_SOURCES = {
     "Lovable (desktop)",
     # Lovable (web) is the same product in Chrome (lovable.dev / *.lovableproject.com).
     "Lovable (web)",
+    # Each event is a prompt the person sent, so the person was there.
+    LOVABLE_ACCOUNT_SOURCE,
+    # Each event is the start of a run, not the time the agent then worked alone.
+    CLOUD_AGENTS_SOURCE,
     "Chrome",
     "WordPress",
     "Apple Mail",

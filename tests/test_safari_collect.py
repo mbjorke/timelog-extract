@@ -98,6 +98,20 @@ class SafariCollectTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["detail"], "Inside")
 
+    def test_gemini_and_claude_hosts_are_excluded(self):
+        ts = datetime(2026, 4, 10, 14, 0, tzinfo=timezone.utc)
+        insert_visit(self.db_path, "https://gemini.google.com/app/abc", "alpha gemini", ts)
+        insert_visit(self.db_path, "https://claude.ai/chat/xyz", "alpha claude", ts)
+        insert_visit(
+            self.db_path,
+            "https://evil.example.test/?q=gemini.google.com",
+            "alpha lookalike",
+            ts,
+        )
+        results = self._collect()
+        self.assertEqual(len(results), 1)
+        self.assertIn("lookalike", results[0]["detail"])
+
     def test_keyword_filter_matches_chrome(self):
         insert_visit(
             self.db_path,

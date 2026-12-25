@@ -15,6 +15,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlparse
 
 from collectors.ai_logs import _anchors
 from collectors.chrome import (
@@ -37,6 +38,17 @@ _PERMISSION_MARKERS = (
     "authorization denied",
     "unable to open database file",
 )
+
+
+def _host_matches(url: str, domain: str) -> bool:
+    """True when the URL host is *domain* or a subdomain of it."""
+    host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    return host == domain or host.endswith("." + domain)
+
+
+def _is_dedicated_ai_web_visit(url: str) -> bool:
+    """Claude.ai and Gemini web visits belong to their own collectors, not Safari."""
+    return _host_matches(url, "claude.ai") or _host_matches(url, "gemini.google.com")
 
 
 def cocoa_to_utc(visit_time: float) -> datetime:
@@ -207,12 +219,7 @@ def collect_safari(
             return []
     rows = query_safari(path, dt_from, dt_to)
     if include_all:
-        filtered = [
-            row
-            for row in rows
-            if "claude.ai" not in (row[1] or "").lower()
-            and "gemini.google.com" not in (row[1] or "").lower()
-        ]
+        filtered = [row for row in rows if not _is_dedicated_ai_web_visit(row[1] or "")]
     else:
         keywords = sorted(
             {
@@ -228,7 +235,7 @@ def collect_safari(
         for visit_time, url, title in rows:
             hay = f"{url or ''} {title or ''}".lower()
             if any(kw in hay for kw in keywords):
-                if "claude.ai" in (url or "").lower() or "gemini.google.com" in (url or "").lower():
+                if _is_dedicated_ai_web_visit(url or ""):
                     continue
                 filtered.append((visit_time, url, title))
     filtered = _thin_safari_rows(filtered, collapse_minutes)

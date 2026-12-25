@@ -70,7 +70,9 @@ tool it used; the ones here start with `gittan_`.
 - Titles of web pages are included only when you ask why hours landed on a project,
   or to see which pages a change would move. Your sorting rules are included when you ask about them.
 - Text from your mail and calendar is not in any answer, and neither are the
-  addresses of the pages you visited.
+  addresses of the pages you visited. Webmail and web calendars are recognised by
+  their address (`mail.`, `/webmail`, `outlook.`...); one at an unusual address counts
+  as an ordinary web page.
 - Gittan itself sends nothing. Reading the hours is the same as `gittan report`,
   which asks GitHub for your activity if you have set a GitHub username.
 - The server has no accounting keys and cannot make an invoice. The assistant can

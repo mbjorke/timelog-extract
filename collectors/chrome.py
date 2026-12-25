@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -15,15 +16,29 @@ WORDPRESS_SOURCE = "WordPress"
 LOVABLE_WEB_SOURCE = "Lovable (web)"
 
 
-def _with_rules(event, text: str, profiles):
-    """Remember which of the person's own rules a page matched.
+_MAIL_AND_CALENDAR = frozenset(
+    {"calendar", "exchange", "gmail", "hey", "mail", "outlook", "owa", "proton", "rainloop", "roundcube", "roundcubemail", "webmail", "zimbra"}
+)
 
-    The address is left out of ``detail``, so this is the only trace of why a page
-    counts for a project. It holds the rule, never the address.
+
+def is_mail_or_calendar_visit(url: str) -> bool:
+    """True for a webmail or web calendar page, whose title is a subject or a meeting."""
+    parsed = urlparse((url or "").lower())
+    parts = re.split(r"[./:-]", f"{parsed.netloc}/{parsed.path}")
+    return not _MAIL_AND_CALENDAR.isdisjoint(parts)
+
+
+def _with_rules(event, url: str, title: str, profiles):
+    """Remember what the address told, since ``detail`` leaves it out.
+
+    That is which of the person's own rules the page matched (the rule, never the
+    address), and whether its title is somebody's mail or meeting.
     """
-    rules = matching_rules(text, profiles)
+    rules = matching_rules(f"{url} {title}", profiles)
     if rules:
         event["rules"] = rules
+    if is_mail_or_calendar_visit(url):
+        event["private_title"] = True
     return event
 
 
@@ -310,7 +325,7 @@ def collect_claude_ai_urls(
             uncategorized,
         )
         detail = f"chat/{chat_id}… — {(title or '')[:40]}"
-        results.append(_with_rules(make_event("Claude.ai (web)", ts, detail, project), f"{url} {title}", profiles))
+        results.append(_with_rules(make_event("Claude.ai (web)", ts, detail, project), url, title, profiles))
     return results
 
 
@@ -352,7 +367,7 @@ def collect_gemini_web_urls(
         project = match or uncategorized
         chat_id = url.split("/app/")[-1].split("?")[0][:20] if "/app/" in url else url[-24:]
         detail = f"gemini/app/{chat_id}… — {(title or '')[:40]}"
-        results.append(_with_rules(make_event("Gemini (web)", ts, detail, project), f"{url} {title}", profiles))
+        results.append(_with_rules(make_event("Gemini (web)", ts, detail, project), url, title, profiles))
     return results
 
 
@@ -410,5 +425,5 @@ def collect_chrome(
         anchors = _anchors(label=page_label) if page_label else None
         source = _chrome_derived_source(title or "", url or "")
         event = make_event(source, ts, detail, project, anchors=anchors)
-        results.append(_with_rules(event, f"{url} {title}", profiles))
+        results.append(_with_rules(event, url, title, profiles))
     return results

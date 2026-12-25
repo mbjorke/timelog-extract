@@ -336,11 +336,11 @@ class GittanTools:
         for project, day in sorted(old.keys() | new.keys(), key=lambda key: (key[1], key[0])):
             was, now = (rows[(project, day)].hours if (project, day) in rows else 0.0 for rows in (old, new))
             if day in days and _hours(was) != _hours(now):
-                row = old.get((project, day))
+                approved = max(rows[(project, day)].approved_hours for rows in (old, new) if (project, day) in rows)
                 hours.append(
                     {
                         "day": day, "project": project, "hours_before": _hours(was), "hours_after": _hours(now),
-                        **({"approved_hours": row.approved_hours} if row and row.approved_hours else {}),
+                        **({"approved_hours": approved} if approved else {}),
                     }
                 )
         with_titles = args.get("include_titles") is True
@@ -379,14 +379,18 @@ class GittanTools:
         if handle not in self.config.previews:
             raise ToolError("tool_handle is not one from gittan_preview_rule_change. Preview the change first. Nothing was saved.")
         base, changes = self.config.previews[handle]
-        payload = mcp_rules.load_payload(self.config.projects_config)
-        if mcp_rules.fingerprint(payload) != base:
-            raise ToolError("the rules changed since the preview. Preview the change again. Nothing was saved.")
-        changed, undo = mcp_rules.apply_changes(payload, changes)
-        backup = mcp_rules.save_changes(
-            self.config.projects_config, changed, data_dir=self.config.data_dir,
-            entry={"changes": changes, "undo": undo, "via": VIA, "answer_quote": quote},
-        )
+        try:
+            with mcp_rules.rules_lock(self.config.data_dir):
+                payload = mcp_rules.load_payload(self.config.projects_config)
+                if mcp_rules.fingerprint(payload) != base:
+                    raise ToolError("the rules changed since the preview. Preview the change again. Nothing was saved.")
+                changed, undo = mcp_rules.apply_changes(payload, changes)
+                backup = mcp_rules.save_changes(
+                    self.config.projects_config, payload, changed, data_dir=self.config.data_dir,
+                    entry={"changes": changes, "undo": undo, "via": VIA, "answer_quote": quote},
+                )
+        except OSError as exc:
+            raise ToolError(f"Gittan could not save the rules: {exc}. Nothing was saved.") from exc
         self.config.previews.clear()
         self._forget_reports()
         return {

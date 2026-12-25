@@ -16,11 +16,13 @@ import json
 import os
 import re
 import tempfile
+import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from core.config import (
@@ -35,6 +37,12 @@ from core.mcp_protocol import ToolError
 from core.rule_explain import matching_rules
 from core.tracked_url_policy import is_over_broad_tracked_url, is_shared_tool_name
 
+try:
+    import fcntl
+except ImportError:  # Windows: only threads of one process are kept apart
+    fcntl = None  # type: ignore[assignment]
+
+_THREAD_LOCK = threading.Lock()
 RULE_LOG = "rule-changes.jsonl"
 MAX_CHANGES = 10
 MAX_RULE = 200
@@ -180,8 +188,8 @@ def _title(event: Dict[str, Any]) -> str:
         return label[:120]
     if source in WEB_SOURCES:
         page = str(event.get("detail") or "").strip()
-        if _MAIL_PAGE.search(f"{label} {page}"):
-            return ""  # the title of a webmail tab is the subject of a mail
+        if event.get("private_title") or _MAIL_PAGE.search(f"{label} {page}"):
+            return ""  # the title of such a page is somebody's subject line or meeting
         return "" if "://" in page else " | ".join(dict.fromkeys(p for p in (label, page) if p))[:120]
     return ""
 
@@ -236,7 +244,6 @@ def apply_changes(payload: Dict[str, Any], changes: Any) -> Tuple[Dict[str, Any]
         for p in out["projects"]
         if isinstance(p, dict) and str(p.get("name", "")).strip()
     }
-    undo: Dict[str, Dict[str, Any]] = {}
     for change in changes:
         if not isinstance(change, dict) or set(change) - {"project", *_FIELDS}:
             raise ToolError(f"a change has project and any of {', '.join(_FIELDS)}")
@@ -251,7 +258,6 @@ def apply_changes(payload: Dict[str, Any], changes: Any) -> Tuple[Dict[str, Any]
             "match_terms": as_list(raw["match_terms"]) if "match_terms" in raw else [name.lower()],
             "tracked_urls": as_list(raw.get("tracked_urls")),
         }
-        back = undo.setdefault(name, {"project": name})
         touched = set()
         for field, (key, adding) in _FIELDS.items():
             values = change.get(field) or []
@@ -259,18 +265,15 @@ def apply_changes(payload: Dict[str, Any], changes: Any) -> Tuple[Dict[str, Any]
                 raise ToolError(f"{field} must be a list")
             for value in values:
                 rule = _clean(value, field)
-                same = _address if key == "tracked_urls" else (lambda t: " ".join(str(t).split()).lower())
-                present = [t for t in stored[key] if same(t) == rule]
+                present = [t for t in stored[key] if _same(key, t) == rule]
                 if adding and not present:
                     stored[key].append(rule)
-                    back.setdefault(field.replace("add_", "remove_"), []).append(rule)
                 elif not adding:
                     if not present:
                         raise ToolError(f"{name} has no rule {rule!r}", rules_of_project=stored[key])
                     if key == "match_terms" and rule == name.lower():
                         raise ToolError(f"{name} always matches on its own name; that word cannot be removed")
                     stored[key] = [t for t in stored[key] if t not in present]
-                    back.setdefault(field.replace("remove_", "add_"), []).extend(present)
                 touched.add(key)
         if not touched:
             raise ToolError(f"the change for {name} adds and removes nothing")
@@ -284,7 +287,31 @@ def apply_changes(payload: Dict[str, Any], changes: Any) -> Tuple[Dict[str, Any]
             raise ToolError(str(exc)) from exc
     if out == payload:
         raise ToolError("the rules are already like that; there is nothing to change")
-    return out, [c for c in undo.values() if len(c) > 1]
+    return out, _reverse(payload, out)
+
+
+def _same(key: str, rule: Any) -> str:
+    return _address(rule) if key == "tracked_urls" else " ".join(str(rule).split()).lower()
+
+
+def _reverse(before: Dict[str, Any], after: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The changes that lead from ``after`` back to ``before``, whatever order led there."""
+    undo = []
+    for old, new in zip(before["projects"], after["projects"]):
+        if old == new:
+            continue
+        back: Dict[str, Any] = {"project": str(old["name"]).strip()}
+        for key, what in (("match_terms", "words"), ("tracked_urls", "web_addresses")):
+            if key not in new:
+                continue
+            was = as_list(old[key]) if key in old else ([back["project"].lower()] if key == "match_terms" else [])
+            had, has = ({_same(key, rule) for rule in rules} for rules in (was, as_list(new[key])))
+            if had - has:
+                back[f"add_{what}"] = sorted(had - has)
+            if has - had:
+                back[f"remove_{what}"] = sorted(has - had)
+        undo.append(back)
+    return undo
 
 
 def reports_before_and_after(runner: Any, args: List[str], config: Path, changed: Dict[str, Any]) -> Tuple[Dict, Dict]:
@@ -354,12 +381,31 @@ def moved_traces(
     return {key: sorted(out[key]) for key in sorted(out, key=lambda k: (k[0], k[1] or "", k[2] or ""))}
 
 
-def save_changes(config: Path, changed: Dict[str, Any], *, data_dir: Path, entry: Dict[str, Any]) -> Optional[Path]:
-    """Write the rules, with a backup first and a line in the log of what was answered."""
-    backup = backup_projects_config_if_exists(config)
-    save_projects_config_payload(config, changed)
+@contextmanager
+def rules_lock(data_dir: Path) -> Iterator[None]:
+    """Held from reading the rules to saving them, so two AI apps cannot undo each other's change."""
+    with _THREAD_LOCK, (data_dir / ".rules.lock").open("a+", encoding="utf-8") as handle:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield  # closing the file releases the lock
+
+
+def save_changes(
+    config: Path, before: Dict[str, Any], changed: Dict[str, Any], *, data_dir: Path, entry: Dict[str, Any]
+) -> Optional[Path]:
+    """Write the rules, with a backup first and a line in the log of what was answered.
+
+    Both or neither: without the line, nobody could see who asked for the change or undo it.
+    """
     line = json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **entry}, ensure_ascii=False)
     fd = os.open(data_dir / RULE_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as handle:
-        handle.write(line + "\n")
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:  # opened first: it may not be writable
+        backup = backup_projects_config_if_exists(config)
+        save_projects_config_payload(config, changed)
+        try:
+            handle.write(line + "\n")
+            handle.flush()
+        except OSError:
+            save_projects_config_payload(config, before)
+            raise
     return backup

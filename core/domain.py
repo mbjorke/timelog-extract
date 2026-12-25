@@ -314,6 +314,7 @@ def classify_project(text: str, profiles: List[Dict[str, Any]], fallback: str) -
     counts = [0] * num_profs
     bindings = [0] * num_profs
     binding_lens = [0] * num_profs
+    broad_urls = [False] * num_profs
 
     # Issue-key evidence also has to clear the floor below, or a profile matched
     # only by its key would be dropped before ranking ever sees the tier.
@@ -365,8 +366,14 @@ def classify_project(text: str, profiles: List[Dict[str, Any]], fallback: str) -
                 scores[idx] += 2.0
                 specifics[idx] += 1
             elif impact == _IMPACT_URL_BROAD:
-                scores[idx] += _BROAD_URL_WEIGHT
-                specifics[idx] += 1
+                broad_urls[idx] = True
+
+    # Counted once however many such entries a project lists: `supabase.com` and
+    # `supabase.com/dashboard` are one hint, and must not add up to a term.
+    for idx, broad in enumerate(broad_urls):
+        if broad:
+            scores[idx] += _BROAD_URL_WEIGHT
+            specifics[idx] += 1
 
     best_name = fallback
     # Rank, most significant first:

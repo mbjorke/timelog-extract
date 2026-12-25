@@ -87,6 +87,8 @@ def _serialize_event(
     rules = event.get("rules")
     if isinstance(rules, list) and rules:
         out["rules"] = rules
+    if event.get("private_title"):  # a webmail or calendar page
+        out["private_title"] = True
     if local_ts is not None:
         out["local_time"] = local_ts.isoformat()
     return out

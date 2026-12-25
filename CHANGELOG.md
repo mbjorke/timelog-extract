@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists
+  the time no session covers, with app and window title, for work in apps that leave
+  no log. Off by default, and it never changes hours or what is billable.
+  `gittan doctor` warns when ActivityWatch has stopped recording. See
+  `docs/sources/activitywatch-integration.md`.
 - Feat: Gittan remembers which hours were invoiced, with text, price and where they
   went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
   are left out of the next NoCFO draft and of `gittan_invoice_basis`.

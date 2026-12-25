@@ -119,6 +119,9 @@ SOURCE_ROLES = {
     # Opt-in presence buffer (read-only, timestamps only); see
     # core/timely_memory.py. Comparator context, never billable input.
     "Timely Memory": COVERAGE_COMPARATOR,
+    # Opt-in app, title and idle data; see core/activitywatch.py. Shown beside the
+    # report, never part of it.
+    "ActivityWatch": COVERAGE_COMPARATOR,
 }
 
 # Legacy display names that must keep the same role / attendance semantics as

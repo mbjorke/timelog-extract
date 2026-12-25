@@ -125,7 +125,8 @@ Scenario: Anchors name a block including its anonymous events
 
 ### 3. ActivityWatch ingest as opt-in Tier B presence source
 
-- priority: next (after 2)
+- priority: built 2026-12-25, ahead of item 2 (comparison only; block mode does not
+  use it yet)
 - problem: work in surfaces that emit no local logs (registrar dashboards,
   waiting, account admin) leaves presence holes.
 - approach: read AW's local SQLite (`aw-server/peewee-sqlite.v2.db`,
@@ -147,6 +148,8 @@ Scenario: Anchors name a block including its anonymous events
   this machine: capture stopped silently in April and the app asked for
   Rosetta again at next launch months later). Doctor's liveness warning is
   the mitigation; the onboarding doc must mention the Rosetta requirement.
+  **Resolved 2026-12-25:** ActivityWatch 0.14.0 (2026-10-06) ships signed Apple
+  Silicon builds.
 
 ### 3b. Own presence sampler
 
@@ -193,13 +196,13 @@ Scenario: Anchors name a block including its anonymous events
 
 - story_id: GH-410 (https://github.com/mbjorke/timelog-extract/issues/410)
 - spec_status: draft
-- implementation_status: not built
+- implementation_status: in progress
 - created_at: 2026-07-20
-- last_updated_at: 2026-07-21
+- last_updated_at: 2026-12-25
 - implementation.pr: pending
-- implementation.branch: pending
+- implementation.branch: claude/project-thread-x52y1i (item 3)
 - implementation.commits: []
-- validation.evidence: pending
+- validation.evidence: tests/test_activitywatch.py (item 3, made-up data)
 - validation.decision: NO-GO
 - changelog:
   - 2026-07-20: Initial draft from product-owner pass after the 2026-07-13
@@ -210,3 +213,6 @@ Scenario: Anchors name a block including its anonymous events
     made a hard requirement after a third silent capture death was found.
     AW macOS reality documented: x86_64-only under Rosetta; Rosetta sunset
     (post-macOS 27) recorded as the explicit revisit trigger for item 3b.
+  - 2026-12-25: Item 3 built as an opt-in comparator that lists time outside
+    sessions; the Apple Silicon blocker is gone. Items 1, 2 and 4 not built. Not
+    yet tried on a real installation.

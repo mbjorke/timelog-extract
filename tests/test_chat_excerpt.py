@@ -40,6 +40,15 @@ class ChatExcerptTests(unittest.TestCase):
             self.assertIn("…", said)
             self.assertNotIn("abc123", said)
             self.assertNotIn("hunter2", said)
+        lead = "The booking form is ready and can be tried on the staging site by anyone who signs in. "
+        for secret in (
+            '{"password": "hunter2"}', "**password**: hunter2", "**password:** hunter2", "`password` = `hunter2`", "'token': 'hunter2'",
+            'DB_PASSWORD="my hunter2 pass"', "password is **hunter2**", "Authorization: Bearer hunter2", "client_secret => hunter2",
+        ):
+            said = chat_excerpt(_row(lead + secret))
+            self.assertTrue(said.startswith(lead.strip()), secret)
+            self.assertNotIn("hunter2", said, secret)
+            self.assertNotIn("pass\"", said, secret)
         self.assertEqual(chat_excerpt(_row("The token count is lower now")), "The token count is lower now")
 
     def test_in_the_report_but_not_in_detail_or_on_disk(self):

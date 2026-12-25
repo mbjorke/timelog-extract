@@ -17,8 +17,11 @@ from collectors.github_text import plain_text
 MAX_EXCERPT = 300
 #: Written by a program: a message envelope (`<relay from=…`), an attached file's path, a status row.
 _MACHINE_RE = re.compile(r"""^(?:</?[a-z]|@?["']?[/~]|\[(?:image|request interrupted)\b)""", re.IGNORECASE)
+#: "password: x", also as JSON, in bold or in code: {"password": "x"}, **password**: `x`. A quoted value goes whole.
 _NAMED_SECRET_RE = re.compile(
-    r"\b((?:[\w-]*(?:password|passwd|secret|token|api[ _-]?key)|lösenord(?:et)?)\s*(?:[:=]|is\b|är\b)\s*)\S+", re.IGNORECASE
+    r"""((?:password|passwd|passphrase|pwd|secret|token|api[ _-]?key|credentials?|lösenord(?:et)?|salasana)"""
+    r"""["'`*_]*\s*(?:[:=]+>?|is\b|är\b|on\b)[\s*_]*)(?![\s*_])(?:"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)|(\bbearer\s+)\S+""",
+    re.IGNORECASE,
 )
 #: A long run with both letters and digits is a key or an id, never a word.
 _KEY_RE = re.compile(r"(?<![\w+/=-])(?=[\w+/=.-]*\d)(?=[\w+/=.-]*[A-Za-z])[\w+/=.-]{20,}")
@@ -36,5 +39,5 @@ def chat_excerpt(row: Any) -> str:
     if not isinstance(content, str) or _MACHINE_RE.match(content.strip()):
         return ""
     # Keys go before the cut, so that half a key cannot slip through.
-    text = _KEY_RE.sub("…", _NAMED_SECRET_RE.sub(r"\1…", content[:20_000]))
+    text = _KEY_RE.sub("…", _NAMED_SECRET_RE.sub(lambda m: (m[1] or m[2]) + "…", content[:20_000]))
     return plain_text(text, MAX_EXCERPT)

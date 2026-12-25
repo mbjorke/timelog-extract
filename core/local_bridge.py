@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
+from socketserver import TCPServer
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
@@ -796,7 +797,19 @@ def make_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class LoopbackServer(ThreadingHTTPServer):
+    """``HTTPServer`` looks up the machine's name for its address when it binds.
+
+    Nothing here uses the name, and on a Mac the lookup can go out on the local
+    network: it takes long and can make macOS ask for local network access.
+    """
+
+    def server_bind(self) -> None:
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def make_server(config: BridgeConfig) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", config.port), make_handler(config))
+    server = LoopbackServer(("127.0.0.1", config.port), make_handler(config))
     config.port = server.server_address[1]
     return server

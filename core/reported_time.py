@@ -38,7 +38,7 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None  # type: ignore[assignment]
 
-from core.config import gittan_data_dir
+from core.config import PROJECTS_CONFIG_FILENAME, as_list, gittan_data_dir
 
 _LOGGER = logging.getLogger(__name__)
 _REPORTED_THREAD_LOCKS: Dict[str, threading.Lock] = {}
@@ -291,6 +291,52 @@ def update_records(
         return _append_locked(base, planned)
 
 
+def renamed_projects(base: Path) -> Dict[str, str]:
+    """Earlier project name -> name now, from ``aliases`` in the config beside the store.
+
+    A name that is still a project, or that two projects claim, says nothing.
+    """
+    try:
+        payload = json.loads((base.parent / PROJECTS_CONFIG_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    listed = payload.get("projects") if isinstance(payload, dict) else payload
+    projects = [p for p in listed if isinstance(p, dict)] if isinstance(listed, list) else []
+    names = {str(p.get("name") or "").strip() for p in projects}
+    claims: Dict[str, set] = {}
+    for project in projects:
+        name = str(project.get("name") or "").strip()
+        for alias in as_list(project.get("aliases")):
+            if name and alias not in names:
+                claims.setdefault(alias, set()).add(name)
+    return {alias: next(iter(owners)) for alias, owners in claims.items() if len(owners) == 1}
+
+
+def _under_current_names(records: List[ReportedTimeRecord], renamed: Dict[str, str]) -> List[ReportedTimeRecord]:
+    """The records with each renamed project under its name now; ids and files stay as they are.
+
+    A day that was answered again after a rename has two decisions. The later one
+    counts, or the same hours would be billed twice. Decisions about two different
+    issues are about different hours, so both stay.
+    """
+    later: Dict[Tuple[str, str], List[Tuple[str, Optional[str]]]] = {}
+    out: List[ReportedTimeRecord] = []
+    for rec in reversed(records):
+        stored = rec.project
+        rec.project = renamed.get(stored, stored)
+        if rec.source == "session":
+            answers = later.setdefault((rec.project, rec.date), [])
+            if any(
+                name != stored and (issue == rec.issue_key or issue is None or rec.issue_key is None)
+                for name, issue in answers
+            ):
+                continue
+            answers.append((stored, rec.issue_key))
+        out.append(rec)
+    out.reverse()
+    return out
+
+
 def load_records(
     home: Optional[Path] = None,
     months: Optional[List[str]] = None,
@@ -298,7 +344,9 @@ def load_records(
     data_dir: Optional[Path] = None,
 ) -> List[ReportedTimeRecord]:
     """Load all stored records (optionally only given ``YYYY-MM`` months), in
-    write order. Garbled/unreadable lines are skipped, never raised."""
+    write order. Garbled/unreadable lines are skipped, never raised.
+
+    A project that was renamed answers to its name now (see ``renamed_projects``)."""
     base = _resolve_reported_dir(home, data_dir)
     if not base.is_dir():
         return []
@@ -322,7 +370,8 @@ def load_records(
                         _LOGGER.warning("Skipping unreadable reported_time line in %s", path.name)
         except OSError as exc:
             _LOGGER.warning("Could not read reported_time file %s: %s", path, exc)
-    return out
+    renamed = renamed_projects(base) if out else {}
+    return _under_current_names(out, renamed) if renamed else out
 
 
 def latest_by_id(records: List[ReportedTimeRecord]) -> Dict[str, ReportedTimeRecord]:

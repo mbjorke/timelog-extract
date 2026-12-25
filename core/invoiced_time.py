@@ -29,7 +29,7 @@ import logging
 import os
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -153,9 +153,18 @@ def _load_all(data_dir: Optional[Path]) -> Tuple[Dict[str, Invoiced], set[str]]:
 
 
 def load_invoiced(data_dir: Optional[Path] = None) -> List[Invoiced]:
-    """Records in force, oldest first."""
+    """Records in force, oldest first. A project that was renamed answers to its name now,
+
+    as approved hours do; otherwise a rename would make them look not invoiced.
+    """
+    from core.reported_time import renamed_projects
+
     records, undone = _load_all(data_dir)
-    return [r for r in records.values() if r.id not in undone]
+    renamed = renamed_projects(invoiced_path(data_dir).parent.parent / "reported") if records else {}
+    return [
+        replace(r, rows=tuple(replace(row, project=renamed.get(row.project, row.project)) for row in r.rows))
+        for r in records.values() if r.id not in undone
+    ]
 
 
 def recorded_refs(to: str, data_dir: Optional[Path] = None) -> set[str]:

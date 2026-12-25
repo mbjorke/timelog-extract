@@ -307,6 +307,14 @@ class InvoicedTimeTests(unittest.TestCase):
             (200, {"ok": True, "data": {"records": []}, "output": ""}),
         )
 
+    def test_a_renamed_project_does_not_make_its_hours_billable_again(self):
+        self.approve(MON, 3.0)
+        self.nocfo("2026-11-23", "2026-11-29")
+        renamed = {**PROJECTS["projects"][0], "name": "kettu-app", "aliases": ["kettu-portal"]}
+        self.config_file.write_text(json.dumps({"projects": [renamed]}), encoding="utf-8")
+        reply, sent = self.nocfo("2026-11-01", "2026-11-30")
+        self.assertEqual((reply["data"]["code"], sent), ("already_invoiced", []))
+
     # --- the file ---------------------------------------------------------------
 
     def test_the_file_is_private_and_a_damaged_line_stops_new_invoices(self):

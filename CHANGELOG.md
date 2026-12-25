@@ -27,6 +27,9 @@
 - Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
   show which hours a change would move, and save it after your answer, with a
   backup and a way to undo it.
+- Feat: `gittan mcp` can add work Gittan cannot see, such as a meeting or a call
+  (`gittan_add_time`). It needs the day, the hours and what was done, counts as
+  approved, and can be changed or removed the same way.
 - Feat: `/__gittan/toggl-add` puts the hours missing in Toggl into Toggl at the
   time they happened, and takes them out again. Toggl is read right before
   writing, so an hour that is already there is never added twice.

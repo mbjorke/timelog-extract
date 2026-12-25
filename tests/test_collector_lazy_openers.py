@@ -24,6 +24,7 @@ _COLLECTORS = (
     ("collectors.github", "_github_opener", "build_https_opener", "GitHub"),
     ("collectors.jira", "_jira_opener", "build_opener", None),
     ("collectors.toggl", "_toggl_opener", "build_https_opener", "Toggl"),
+    ("collectors.figma", "_figma_opener", "build_https_opener", "Figma"),
 )
 
 

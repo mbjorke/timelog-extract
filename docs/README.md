@@ -43,6 +43,7 @@ For **code and script layout** (not doc taxonomy), see [`meta/structure.md`](met
 - **Source evidence roles and weighting** → [`specs/source-evidence-policy.md`](specs/source-evidence-policy.md)
 - **Cursor honest evidence ceiling (no per-turn local store)** → [`specs/cursor-evidence-ceiling.md`](specs/cursor-evidence-ceiling.md)
 - **Collector/source implementation contract** → [`specs/source-collector-contract.md`](specs/source-collector-contract.md)
+- **Figma source (Desktop settings + optional API)** → [`sources/figma.md`](sources/figma.md)
 - **Scheduled → reported time bridge (shared `reported_time` for Calendar/Toggl/Jira)** → [`specs/scheduled-reported-time-bridge.md`](specs/scheduled-reported-time-bridge.md)
 - **Timelog capture health and future menu bar counter** → [`specs/timelog-health-monitor.md`](specs/timelog-health-monitor.md)
 - **Local retained evidence / shadow log** → [`specs/local-evidence-shadow-log.md`](specs/local-evidence-shadow-log.md)

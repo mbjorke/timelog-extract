@@ -18,6 +18,13 @@
   stored. Agents a program started, such as reviewers of every pull request, are
   kept apart from your hours and listed per project in the web view. See
   `docs/runbooks/cloud-agents.md`.
+- Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
+  months back. Before, only Cursor's own logs were read, and those are gone within
+  days. The text of a prompt is never used.
+- Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
+  the newest 200 per bot, so each report saves their times (never what they say) in
+  `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
+  day without a link to a repository waits for you to sort it.
 - Feat: the Claude plugin writes the email that tells a customer what the hours went
   to, and a list per day. Your rules for each customer stay on your computer, in
   `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or

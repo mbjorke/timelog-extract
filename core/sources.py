@@ -9,6 +9,7 @@ CALENDAR_SOURCE = "Calendar"
 GIT_COMMITS_SOURCE = "Git commits"
 LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
 CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
+GROK_BOT_SOURCE = "Grok Bot"
 
 SOURCE_ORDER = [
     "Claude Code CLI",
@@ -20,6 +21,7 @@ SOURCE_ORDER = [
     "Cursor",
     "Cursor (agent)",
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Antigravity",
     "Devin Desktop",
@@ -54,6 +56,7 @@ AI_SOURCES = {
     "Lovable (desktop)",
     LOVABLE_ACCOUNT_SOURCE,
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Codex IDE",
     "Conductor",
@@ -89,6 +92,7 @@ SOURCE_ROLES = {
     LOVABLE_ACCOUNT_SOURCE: DIRECT_WORK_EVIDENCE,
     # One event per run the person started; see collectors/cloud_agents.py.
     CLOUD_AGENTS_SOURCE: DIRECT_WORK_EVIDENCE,
+    GROK_BOT_SOURCE: DIRECT_WORK_EVIDENCE,
     "Claude.ai (web)": PASSIVE_CONTEXT,
     "Gemini (web)": PASSIVE_CONTEXT,
     "Gemini CLI": DIRECT_WORK_EVIDENCE,
@@ -148,7 +152,7 @@ PASSIVE_DURATION_SOURCES = frozenset(
 # change later (Lovable names a change when it is done, an agent is renamed or pushes
 # a branch) and work can be left out (a project switched off, an automatic run).
 # Copies from the saved log would count such work twice or bring it back.
-OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE})
+OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE})
 
 # Attendance categories per GH-284.
 # Attended: user is present (IDE focus, browser, manual logs, meetings).
@@ -169,6 +173,7 @@ ATTENDED_SOURCES = {
     LOVABLE_ACCOUNT_SOURCE,
     # Each event is the start of a run, not the time the agent then worked alone.
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     "Chrome",
     "WordPress",
     "Apple Mail",

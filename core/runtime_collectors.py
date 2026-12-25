@@ -242,6 +242,15 @@ class RuntimeCollectors:
             logging.warning(note)
         return NotedEvents(events, note)
 
+    def collect_grok_bot(self, profiles, dt_from, dt_to):
+        from collectors.grok_bot import collect_grok_bot
+        from core.config import gittan_data_dir
+
+        data_dir = gittan_data_dir(None if self.home == Path.home() else self.home)
+        return collect_grok_bot(
+            profiles, dt_from, dt_to, self.home, data_dir, self.classify_project, self.make_event
+        )
+
     def collect_conductor(self, profiles, dt_from, dt_to):
         from collectors.conductor import collect_conductor
 

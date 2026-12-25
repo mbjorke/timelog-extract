@@ -172,7 +172,7 @@ def collect_cursor_transcripts(
     source: str,
     logged_events: Iterable[dict] = (),
 ) -> Tuple[List[dict], Set[str]]:
-    """One event per prompt that the logs did not give, and the ids of all chats found."""
+    """One event per prompt that the logs did not give, and the ids of the chats they are from."""
     composers = {
         str(c.get("composerId") or ""): c for c in _read_composer_headers(cursor_state_db_path(home)) if isinstance(c, dict)
     }
@@ -190,6 +190,7 @@ def collect_cursor_transcripts(
     for stamps in logged.values():
         stamps.sort()
     results: List[dict] = []
+    given: Set[str] = set()
     for chat_id, (slug, times) in chats.items():
         composer = composers.get(chat_id, {})
         folder = _composer_workspace_path(composer) or ("" if slug == _NO_FOLDER else _folder_of(slug, known, home))
@@ -208,7 +209,9 @@ def collect_cursor_transcripts(
         for sent in sorted(set(times)):
             if not _near(sent, logged.get(attribution.project, [])):
                 results.append(make_event(source, sent, label, attribution.project, anchors=dict(anchors)))
-    return results, set(chats)
+                given.add(chat_id)
+    # A chat that gave nothing is not replaced: what else is known about it still counts.
+    return results, given
 
 
 def _near(sent: datetime, logged: List[datetime]) -> bool:

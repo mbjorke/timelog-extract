@@ -91,10 +91,14 @@ class GrokBotTests(unittest.TestCase):
         path = history_path(self.data)
         path.chmod(0o644)
         before = path.read_bytes()
-        self.messages((60, {}))
+        self.messages((60, {"content": "https://github.com/example/portal/pull/4"}))
         events, note = collect_grok_bot(PROFILES, *SPAN, self.home, self.data, _classify, _make_event)
         self.assertEqual((len(events), path.read_bytes()), (1, before))
         self.assertIn("chmod 600", note)
+        # A link in what is missing could lead elsewhere, so nobody guesses or is asked.
+        self.assertEqual(events[0]["project"], "Uncategorized")
+        with mock.patch("core.config.gittan_data_dir", return_value=self.data):
+            self.assertEqual(grok_bot.grok_bot_events(PROFILES, *SPAN, home=self.home), ([], note))
         path.chmod(0o600)
         self.assertEqual(len(self.events()), 3)
 
@@ -131,6 +135,11 @@ class GrokBotTests(unittest.TestCase):
         self.assertEqual(len(events), 2)
         self.assertIn("could not be saved", note)
         self.assertEqual(path.read_text(encoding="utf-8"), before)
+        lock.rmdir()
+        with mock.patch("fcntl.flock", side_effect=OSError):
+            events, note = collect_grok_bot(PROFILES, *SPAN, self.home, self.data, _classify, _make_event)
+        self.assertEqual((len(events), path.read_text(encoding="utf-8")), (2, before))
+        self.assertIn("could not be saved", note)
 
     def test_reports_at_the_same_time_never_lose_each_others_messages(self):
         self.messages((0, {}))

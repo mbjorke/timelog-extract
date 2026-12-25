@@ -127,7 +127,7 @@ def load_history(data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], Optional[st
 def _history_lock(data_dir: Path) -> Iterator[bool]:
     """One report at a time adds to the history, also across processes.
 
-    Answers False when the folder cannot be written to: then nothing may be saved.
+    Answers False when the lock cannot be had: then nothing may be saved.
     """
     folder = history_path(data_dir).parent
     try:
@@ -141,13 +141,18 @@ def _history_lock(data_dir: Path) -> Iterator[bool]:
             import fcntl
 
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)  # released when the file closes
-        except (ImportError, OSError):
-            pass
+        except ImportError:
+            pass  # the app is on a Mac, where the module exists
+        except OSError:
+            yield False
+            return
         yield True
 
 
-def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
-    """Add what the app has now to what was kept before. Answers all of it, and a note.
+def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str, bool]:
+    """Add what the app has now to what was kept before.
+
+    Answers all of it, a note, and whether what was kept could be read.
 
     A file that could not be read is left as it is: writing over it would lose the
     messages that the app has dropped since.
@@ -156,7 +161,7 @@ def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str
         return _merge(home, data_dir, can_save)
 
 
-def _merge(home: Path, data_dir: Path, can_save: bool) -> Tuple[Dict[str, Dict[str, Any]], str]:
+def _merge(home: Path, data_dir: Path, can_save: bool) -> Tuple[Dict[str, Dict[str, Any]], str, bool]:
     kept, warning = load_history(data_dir)
     changed = False
     for bot_id, bot in read_app(home).items():
@@ -165,15 +170,15 @@ def _merge(home: Path, data_dir: Path, can_save: bool) -> Tuple[Dict[str, Dict[s
         if new != old and new["messages"]:
             kept[bot_id], changed = new, True
     if warning:
-        return kept, f"{warning}. Only the messages still in the Grok Bot app are counted."
+        return kept, f"{warning}. Only the messages still in the Grok Bot app are counted.", False
     if changed:
         try:
             if not can_save:
                 raise PermissionError
             write_private_json(history_path(data_dir), {"bots": kept}, STORE_DISPLAY)
         except (OSError, StoreError):
-            return kept, f"{STORE_DISPLAY} could not be saved. New messages are lost when the Grok Bot app drops them."
-    return kept, ""
+            return kept, f"{STORE_DISPLAY} could not be saved. New messages are lost when the Grok Bot app drops them.", True
+    return kept, "", True
 
 
 def _day_project(messages: Iterable[Dict[str, Any]], classify: Callable[[str], str]) -> str:
@@ -194,7 +199,7 @@ def collect_grok_bot(
 ) -> Tuple[List[Dict[str, Any]], str]:
     """(events, note). The note says why older messages are missing."""
     results: List[Dict[str, Any]] = []
-    bots, note = save_new(home, data_dir)
+    bots, note, complete = save_new(home, data_dir)
     for bot_id, bot in bots.items():
         name = str(bot.get("name") or "").strip() or "Grok Bot"
         days: Dict[str, List[Tuple[datetime, Dict[str, Any]]]] = {}
@@ -204,7 +209,9 @@ def collect_grok_bot(
             sent = datetime.fromtimestamp(message["at"] / 1000, tz=timezone.utc)
             days.setdefault(sent.astimezone().date().isoformat(), []).append((sent, message))
         for day, sent_messages in days.items():
-            project = _day_project((m for _sent, m in sent_messages), lambda text: classify_project(text, profiles))
+            # A link that is missing could have led to another project, so a guess waits.
+            known = (message for _sent, message in sent_messages) if complete else ()
+            project = _day_project(known, lambda text: classify_project(text, profiles))
             # Sorted by hand per bot and day, since the next day can be about another customer.
             anchors = {"session": f"grok-bot:{bot_id}:{day}", "label": f"{name} {day}"}
             for sent, _message in sent_messages:
@@ -223,4 +230,6 @@ def grok_bot_events(
 
     user_home = Path(home or Path.home())
     data_dir = gittan_data_dir(None if user_home == Path.home() else user_home)
-    return collect_grok_bot(list(profiles), dt_from, dt_to, user_home, data_dir, _classify, _make_event)
+    events, note = collect_grok_bot(list(profiles), dt_from, dt_to, user_home, data_dir, _classify, _make_event)
+    # Nobody should choose for a day of which only a part can be read.
+    return ([] if load_history(data_dir)[1] else events), note

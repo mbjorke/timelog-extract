@@ -121,6 +121,8 @@ class TranscriptTests(TranscriptCase):
         same, _ = self.events(logged_events=[_make_event("Cursor (agent)", at, "x", "Portal")])
         other, _ = self.events(logged_events=[_make_event("Cursor (agent)", at, "x", "Bakery")])
         self.assertEqual((len(same), len(other)), (1, 2))
+        both = [_make_event("Cursor (agent)", at + timedelta(minutes=m), "x", "Portal") for m in (0, 20)]
+        self.assertEqual(self.events(logged_events=both), ([], set()))  # what else is known of the chat still counts
         # One without a project stays, or it could not be sorted by hand.
         self.chat("c2", prompt("11:00 AM", "c"), slug="empty-window")
         logged = [_make_event("Cursor (agent)", at + timedelta(hours=1), "x", "Uncategorized")]

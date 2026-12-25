@@ -84,6 +84,21 @@ An app that has a terminal, or an extension such as Desktop Commander, may run
 `gittan report` there instead. Say "use the Gittan tools" once. The app shows which
 tool it used; the ones here start with `gittan_`.
 
+## How you write to each customer
+
+Put your rules for a customer in `~/.gittan/invoice/customers/<name>.report.md`, next to
+the customer's `.yaml` file and with the same name. Plain text, in your own words:
+
+```
+To: Kim. Sign with: Best, Alex
+Round each day to a quarter of an hour.
+Upkeep is covered by the monthly fee up to 3 h. List it apart from the rest.
+Offer the day list only if they ask.
+```
+
+Then "write the email to Customer A for November" follows them. Without the file the
+assistant asks. Rules for the wording of invoice lines go in `<name>.style.md`.
+
 ## What leaves your computer
 
 - What a tool answers goes to the AI app you asked in, and to the company that
@@ -92,6 +107,11 @@ tool it used; the ones here start with `gittan_`.
   without a project has their names too, or the first line of a chat without a name.
 - Titles of web pages are included only when you ask why hours landed on a project,
   or to see which pages a change would move. Your sorting rules are included when you ask about them.
+- Your own rules for writing to a customer, and invoice lines you accepted for that
+  customer before, are included when a text to the customer or a draft invoice is to be written.
+  Sums of money in the rules are replaced by "…" when a currency stands beside them (write
+  "95 EUR an hour", not "95 an hour", or leave prices out), and lines with hours or money are left
+  out of the earlier lines.
 - Text from your mail and calendar is not in any answer, and neither are the
   addresses of the pages you visited. Webmail and web calendars are recognised by
   their address (`mail.`, `/webmail`, `outlook.`...); one at an unusual address counts

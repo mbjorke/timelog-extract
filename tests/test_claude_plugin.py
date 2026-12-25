@@ -27,7 +27,7 @@ LEFT_OUT = {
 class ClaudePluginTests(unittest.TestCase):
     def _named_and_real(self) -> tuple[set, set]:
         text = (PLUGIN / "skills" / "hours-to-invoice" / "SKILL.md").read_text(encoding="utf-8")
-        named = set(re.findall(r"`(gittan_[a-z_]*[a-z])`", text))
+        named = set(re.findall(r"`(gittan_[a-z0-9_]*[a-z0-9])`", text))
         with tempfile.TemporaryDirectory() as tmp:
             config = McpConfig(Path(tmp) / "p.json", Path(tmp), lambda _args: (True, "{}"), lambda *_a, **_k: [])
             real = set(build_server(config).tools)
@@ -43,6 +43,7 @@ class ClaudePluginTests(unittest.TestCase):
         self.assertEqual(
             real - named, set(LEFT_OUT), "Name the tool in the skill, or add it to LEFT_OUT with the reason."
         )
+        self.assertTrue(all(reason.strip() for reason in LEFT_OUT.values()))
 
     def test_the_plugin_has_gittans_version(self):
         # Claude Code fetches a new copy of the plugin only when its version changes.

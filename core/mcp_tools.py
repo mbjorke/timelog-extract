@@ -625,6 +625,7 @@ class GittanTools:
 
     def invoice_basis(self, args: Dict[str, Any]) -> Dict[str, Any]:
         from core.block_edits import invoice_texts
+        from core.customer_writing import writing_for
 
         start, end = parse_period(args["period"])
         records = load_records(data_dir=self.config.data_dir)
@@ -659,6 +660,8 @@ class GittanTools:
         }
         if not rows:
             return {**out, **_next("gittan_reported_proposals", "No approved hours for this customer and period. The person has to approve them first.")}
+        if args.get("include_writing"):
+            out["writing"] = writing_for((directory.projects[p] for p in projects), self.config.data_dir)
         warnings = self._billed_before(directory, projects, {r["date"][:7] for r in rows}, start, end)
         if warnings:
             return {**out, "warnings": warnings, **_next(None, "This may be invoiced already. Ask the person before making another draft.")}
@@ -771,9 +774,17 @@ class GittanTools:
             Tool(
                 "gittan_invoice_basis", "Invoice basis for a customer",
                 "The approved hours of one customer and period as invoice rows: date, description, hours. No prices. "
-                "Only approved hours are in it. Use the rows for a draft invoice in the person's accounting tool.",
+                "Only approved hours are in it. Use the rows for a draft invoice in the person's accounting tool, "
+                "or for an email to the customer.",
                 self.invoice_basis,
-                {"customer": {"type": "string", "description": "The customer or project, as the person says it."}, "period": _PERIOD},
+                {
+                    "customer": {"type": "string", "description": "The customer or project, as the person says it."}, "period": _PERIOD,
+                    "include_writing": {
+                        "type": "boolean",
+                        "description": "Also return the person's own rules for writing to this customer, and earlier invoice lines. "
+                        "Only when a text to the customer or a draft invoice is to be written.",
+                    },
+                },
                 ("customer", "period"),
             ),
             Tool(

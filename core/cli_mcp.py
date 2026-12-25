@@ -83,4 +83,10 @@ def mcp_setup(
         typer.echo(f"Gittan is disconnected from {label}." if changed else f"Gittan was not connected to {label}.")
         return
     typer.echo(f"Gittan is connected to {label}." if changed else f"Gittan was already connected to {label}.")
+    secrets = setup.secrets_not_copied()
+    if secrets:
+        typer.echo(
+            f"Not copied to {label}, because they are secret: {', '.join(secrets)}. "
+            "If its hours need them, save the keys under Settings in the web view (`gittan serve`)."
+        )
     typer.echo(f"Quit and reopen {label}, then ask: How many hours did I work last week, per customer?")

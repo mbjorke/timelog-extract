@@ -68,6 +68,9 @@ record; nothing is overwritten.
   per app, and here it is the AI app that starts Gittan, not your terminal. Allow it
   under System Settings > Privacy & Security > Full Disk Access, or approve those
   days in the web view.
+- **GitHub or Toggl work is missing:** the app does not see variables from your
+  shell. `gittan mcp-setup` copies your GitHub user name, but never keys such as
+  `GITHUB_TOKEN` or `TOGGL_API_TOKEN`. Save those under Settings in the web view.
 - **The first question is slow:** Gittan reads all sources for the period, which can
   take a minute. Follow-up questions about the same period are quick. Saving an
   answer reads those days again, so that hours that changed meanwhile are not approved.

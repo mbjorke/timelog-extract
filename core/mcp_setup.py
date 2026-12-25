@@ -22,6 +22,10 @@ from core.config import ENV_GITTAN_HOME, ENV_PROJECTS_CONFIG
 SERVER_NAME = "gittan"
 CLAUDE_CODE = "claude-code"
 
+# Which sources are read can depend on the shell's variables; an app started from the Dock has none of them.
+PLAIN_SETTINGS = ("GITHUB_USER", "GITHUB_LOGIN", "GITHUB_API_BASE_URL")
+SECRET_SETTINGS = ("GITHUB_TOKEN", "TOGGL_API_TOKEN")
+
 
 class McpSetupError(Exception):
     """Nothing was changed; the message says why."""
@@ -47,6 +51,11 @@ def json_apps(home: Path, *, platform: str = sys.platform, env: Mapping[str, str
         App("cursor", "Cursor", home / ".cursor" / "mcp.json"),
     )
     return {app.key: app for app in apps}
+
+
+def secrets_not_copied(env: Mapping[str, str] = os.environ) -> List[str]:
+    """Keys set in this shell that the app will not see, since its settings file is no place for them."""
+    return [name for name in SECRET_SETTINGS if env.get(name, "").strip()]
 
 
 def _importable_anywhere() -> bool:
@@ -75,9 +84,10 @@ def server_entry(argv0: str, *, env: Mapping[str, str] = os.environ) -> Dict[str
     # A relative path means this folder here, but some other folder once the app starts Gittan.
     keep = {
         name: os.path.abspath(os.path.expanduser(env[name].strip()))
-        for name in (ENV_GITTAN_HOME, ENV_PROJECTS_CONFIG)
+        for name in (ENV_GITTAN_HOME, ENV_PROJECTS_CONFIG, "COPILOT_HOME")
         if env.get(name, "").strip()
     }
+    keep.update({name: env[name].strip() for name in PLAIN_SETTINGS if env.get(name, "").strip()})
     if keep:
         entry["env"] = keep
     return entry

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 - 2026-12-26
 
 - Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
   local classic and new-Teams History titles and timestamps, and optional Graph
@@ -21,6 +21,8 @@
 - Fix: hours approved before a project was renamed count again. When the earlier name
   is among the project's `aliases`, they are in the invoice basis and drafts under the
   name it has now, and Gittan no longer asks about those days a second time.
+- Upgrading: `gittan serve` fetches web view 0.4.0 by itself when an older one is
+  installed.
 - Feat: `gittan lovable connect` signs in to your own Lovable account in the
   browser (read-only, on any Lovable plan) and counts the work in your Lovable
   projects, also what you did on the phone or another computer. Each prompt you

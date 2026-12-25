@@ -38,6 +38,11 @@ def _sync(console: Console, days: int) -> None:
         f"{OK_ICON} [{CLR_VALUE_ORANGE}]{summary['runs']}[/{CLR_VALUE_ORANGE}] prompts "
         f"to [{CLR_VALUE_ORANGE}]{summary['agents']}[/{CLR_VALUE_ORANGE}] cloud agents."
     )
+    if summary["automatic"]:
+        console.print(
+            f"[{STYLE_MUTED}]{summary['automatic']} more were started by a program, seconds after one another. "
+            f"They are not in your hours; the web view lists them per project.[/{STYLE_MUTED}]"
+        )
 
 
 @cloud_agents_app.command("connect")

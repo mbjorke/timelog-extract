@@ -236,6 +236,10 @@ def _add_cloud_agents_row(ctx: DoctorCollectorContext) -> None:
     data_dir = gittan_data_dir(None if ctx.home == Path.home() else ctx.home)
     summary = history_summary(data_dir)
     read = f"{summary['runs']} prompts to {summary['agents']} agents"
+    if summary["automatic"]:
+        read += f"; {summary['automatic']} automatic runs kept apart"
+    if summary["unread"]:
+        read += "; older ones are still being read (gittan cloud-agents sync)"
     if api_key(data_dir):
         _row(ctx, CLOUD_AGENTS_SOURCE, ctx.ok_icon, f"Key saved, {read}")
     else:

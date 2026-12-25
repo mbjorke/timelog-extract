@@ -5,6 +5,11 @@ this computer. Cursor's app became Grok Build in November 2026, and both use the
 same Cloud Agents API with the same key:
 https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints
 
+Agents that a program starts, such as a set of reviewers for each pull request,
+look the same in the API. They are told apart by starting seconds after one
+another, and kept apart: seen per project (core/bridge_automations.py), never
+part of the person's hours.
+
 Stored per agent: its short name, repository and when each run was started. A
 run starts when the person sends a prompt, so its start is the time they were
 there. The API does not send prompts in these lists, and the one text it can
@@ -14,11 +19,13 @@ send along, a run's final answer, is never kept.
 from __future__ import annotations
 
 import json
+import logging
+import threading
 import time
-from datetime import datetime, timezone
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Lock
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request
@@ -40,11 +47,21 @@ MAX_ANSWER_BYTES = 16 * 1024 * 1024
 FRESH_SECONDS = 600
 #: How long one report may wait. The rest is read the next time.
 REPORT_BUDGET_SECONDS = 20.0
+#: A request takes about a second, and each agent needs one or two.
+PARALLEL_READS = 6
+#: This many agents, each started within this long of the one before, are a program's work.
+BATCH_SIZE = 3
+BATCH_GAP_SECONDS = 20
+#: A run this soon after its agent was made is the one that started it.
+FIRST_RUN_SECONDS = 60
+#: The whole list is slow to page through, so in between only its new part is asked
+#: for. A follow-up to an agent further down the list is found this much later at most.
+FULL_LIST_SECONDS = 6 * 3600
 
 KEY_REJECTED = "The Cursor/Grok key was not accepted. Create a new one and save it again."
 NO_PLAN = "Cloud agents need a paid Cursor or Grok Build plan."
 
-_SYNC_LOCK = Lock()
+_SYNC_LOCK = threading.Lock()
 
 
 class CloudAgentsError(RuntimeError):
@@ -101,9 +118,16 @@ def load_history(data_dir: Path) -> Dict[str, Any]:
 
 
 def history_summary(data_dir: Path) -> Dict[str, int]:
-    agents = load_history(data_dir)["agents"].values()
-    with_runs = [agent for agent in agents if agent.get("runs")]
-    return {"agents": len(with_runs), "runs": sum(len(agent["runs"]) for agent in with_runs)}
+    """Prompts counted, automatic runs kept apart, and whether some are still unread."""
+    history = load_history(data_dir)
+    prompts = [len(own_runs(agent)) for agent in history["agents"].values()]
+    unread = history.get("unread")
+    return {
+        "agents": sum(1 for count in prompts if count),
+        "runs": sum(prompts),
+        "automatic": sum(len(automatic_runs(agent)) for agent in history["agents"].values()),
+        "unread": unread if isinstance(unread, int) else 0,
+    }
 
 
 class CloudAgentsClient:
@@ -167,12 +191,21 @@ def _items(answer: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 class _Sync:
-    def __init__(self, data_dir: Path, since: datetime, client: CloudAgentsClient, budget: Optional[float]) -> None:
+    def __init__(
+        self, data_dir: Path, since: datetime, client: CloudAgentsClient, budget: Optional[float], whole_list: bool = False
+    ) -> None:
         self.data_dir = data_dir
         self.since = since
         self.client = client
         self.deadline = None if budget is None else time.monotonic() + budget
         self.history = load_history(data_dir)
+        self.whole_list = whole_list
+        self.read: set = set()
+        self.known: Dict[str, Dict[str, Any]] = {
+            agent_id: {"id": agent_id, "createdAt": agent.get("created_at")}
+            for agent_id, agent in self.history["agents"].items()
+        }
+        self.batched: set = set()
 
     def get(self, path: str, **query: Any) -> Dict[str, Any]:
         if self.deadline is not None and time.monotonic() > self.deadline:
@@ -194,53 +227,191 @@ class _Sync:
         if updated is None or updated < self.since:
             return False
         covered = parse_time(agent.get("runs_from"))
+        if "worked" not in agent:  # read before the time an agent worked was kept
+            return True
         return agent.get("read_at") != _version(row) or covered is None or covered > self.since
 
-    def _read_agent(self, agent_id: str, row: Dict[str, Any]) -> None:
-        # Stored only when all of it is read: half an agent would look complete.
-        path = f"/v1/agents/{quote(agent_id, safe='')}"
-        agent = dict(self.history["agents"].get(agent_id) or {})
-        if "repos" not in agent:
-            repos = self.get(path).get("repos")
-            repos = repos if isinstance(repos, list) else []
-            slugs = [repo_slug(repo.get("url")) for repo in repos if isinstance(repo, dict)]
-            agent["repos"] = [slug for slug in slugs if slug]
+    def _repos(self, path: str, row: Dict[str, Any], runs: List[Dict[str, Any]]) -> List[str]:
+        # The list or a pushed branch usually names the repository, which saves a request.
+        if isinstance(row.get("repos"), list):
+            return _slugs(repo.get("url") for repo in row["repos"] if isinstance(repo, dict))
+        found = _slugs(
+            branch.get("repoUrl")
+            for run in runs
+            if isinstance(run.get("git"), dict)
+            for branch in run["git"].get("branches") or []
+            if isinstance(branch, dict)
+        )
+        if found:
+            return found
+        repos = self.get(path).get("repos")
+        return _slugs(repo.get("url") for repo in repos if isinstance(repo, dict)) if isinstance(repos, list) else []
+
+    def _read_agent(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        """The agent as it is to be stored. All of it is read: half an agent would look complete."""
+        path = f"/v1/agents/{quote(str(row['id']), safe='')}"
+        agent = dict(self.history["agents"].get(str(row["id"])) or {})
         runs = dict(agent.get("runs") or {})
+        worked = dict(agent.get("worked") or {})
+        covered = parse_time(agent.get("runs_from"))
+        # Runs since the last reading are needed too, or a gap would look like no work.
+        known = [ts for at in runs.values() if (ts := parse_time(at)) is not None]
+        back_to = min(self.since, max(known)) if covered and known else self.since
+        rows: List[Dict[str, Any]] = []
         for page in self.pages(f"{path}/runs"):
+            rows.extend(page)
             times = []
             for run in page:
                 started = parse_time(run.get("createdAt"))
                 if started is not None:
                     times.append(started)
                     runs[str(run["id"])] = _stamp(started)
-            if times and min(times) < self.since:
+                    if (seconds := _worked_seconds(run, started)) is not None:
+                        worked[str(run["id"])] = seconds
+            if times and min(times) <= back_to:
                 break
-        covered = parse_time(agent.get("runs_from"))
+        if "repos" not in agent:
+            agent["repos"] = self._repos(path, row, rows)
         agent["name"] = " ".join(str(row.get("name") or "").split())[:120]
         agent["runs"] = runs
+        agent["worked"] = worked
         agent["runs_from"] = _stamp(min(self.since, covered) if covered else self.since)
         agent["read_at"] = _version(row)
-        self.history["agents"][agent_id] = agent
+        agent["created_at"] = str(row.get("createdAt") or "")
+        return agent
+
+    def _read_agents(self, rows: List[Dict[str, Any]]) -> None:
+        failed: Optional[Exception] = None
+        with ThreadPoolExecutor(max_workers=PARALLEL_READS) as pool:
+            waiting = {pool.submit(self._read_agent, row): str(row["id"]) for row in rows}
+            for done in as_completed(waiting):
+                try:
+                    self.history["agents"][waiting[done]] = done.result()
+                    self.read.add(waiting[done])
+                except CancelledError:
+                    continue
+                except (_OutOfTime, CloudAgentsError) as exc:
+                    failed = failed or exc
+                    pool.shutdown(wait=False, cancel_futures=True)
+        if failed is not None:
+            raise failed
+
+    def _listed_to(self) -> Optional[datetime]:
+        """Agents made after this are all that is asked for, or None for the whole list."""
+        listed_at, listed_from = (parse_time(self.history.get(k)) for k in ("listed_at", "listed_from"))
+        if self.whole_list or self.history.get("unread") or listed_at is None or listed_from is None or listed_from > self.since:
+            return None
+        age = (datetime.now(timezone.utc) - listed_at).total_seconds()
+        return listed_at if 0 <= age < FULL_LIST_SECONDS else None
 
     def run(self) -> bool:
         started = datetime.now(timezone.utc)
-        complete = False
+        listed_to = self._listed_to()
+        unread, complete, whole_list = 0, False, True
         try:
-            # An old agent can have a new run, so the whole list is looked through.
+            # Newest first. Each page is read before the next is asked for, so that a
+            # report that runs out of time still has something to show for it.
             for page in self.pages("/v1/agents", includeArchived="true"):
-                for row in page:
-                    agent_id = str(row["id"])
-                    if self._needs_reading(self.history["agents"].get(agent_id) or {}, row):
-                        self._read_agent(agent_id, row)
+                self.known.update((str(row["id"]), row) for row in page)
+                self.batched = started_in_batches(list(self.known.values()))
+                agents = self.history["agents"]
+                wanted = [row for row in page if self._needs_reading(agents.get(str(row["id"])) or {}, row)]
+                # The person's own agents first, in case the time runs out.
+                wanted.sort(key=lambda row: str(row["id"]) in self.batched)
+                unread = len(wanted)
+                before = len(self.read)
+                try:
+                    self._read_agents(wanted)
+                finally:
+                    unread -= len(self.read) - before
+                    self._save(max(1, unread))
+                made = [ts for row in page if (ts := parse_time(row.get("createdAt"))) is not None]
+                if listed_to is not None and made and min(made) < listed_to:
+                    whole_list = False
+                    break
             complete = True
         except _OutOfTime:
             pass
-        finally:  # what was read before an error or the time limit is worth keeping
-            if complete:
-                self.history["synced_at"] = _stamp(started)
-                self.history["synced_from"] = _stamp(self.since)
-            write_private_json(history_path(self.data_dir), self.history, STORE_DISPLAY)
+        if complete:
+            stamps = {"synced_at": _stamp(started), "synced_from": _stamp(self.since)}
+            if whole_list:
+                stamps.update(listed_at=_stamp(started), listed_from=_stamp(self.since))
+            self._save(0, **stamps)
         return complete
+
+    def _save(self, unread: int, **stamps: str) -> None:
+        """Keep what is read so far. A report in another process may have saved meanwhile."""
+        stored = load_history(self.data_dir)
+        for agent_id in self.read:
+            stored["agents"][agent_id] = self.history["agents"][agent_id]
+        for agent_id, agent in stored["agents"].items():
+            if agent_id in self.known:
+                agent["batch"] = agent_id in self.batched
+                agent["created_at"] = str(self.known[agent_id].get("createdAt") or "")
+        stored.update(stamps, unread=unread)
+        self.history = stored
+        write_private_json(history_path(self.data_dir), stored, STORE_DISPLAY)
+
+
+def _slugs(urls: Iterable[Any]) -> List[str]:
+    return list(dict.fromkeys(slug for slug in map(repo_slug, urls) if slug))
+
+
+def started_in_batches(rows: List[Dict[str, Any]]) -> set:
+    """Ids of agents a program started: several, seconds apart, such as reviewers of a pull request.
+
+    The API does not say who or what started an agent, but a person does not
+    write three different prompts within seconds of each other.
+    """
+    times = sorted((ts, str(row["id"])) for row in rows if (ts := parse_time(row.get("createdAt"))) is not None)
+    found: set = set()
+    group: List[tuple] = []
+    for entry in [*times, None]:
+        if entry is not None and group and (entry[0] - group[-1][0]).total_seconds() <= BATCH_GAP_SECONDS:
+            group.append(entry)
+            continue
+        if len(group) >= BATCH_SIZE:
+            found.update(agent_id for _ts, agent_id in group)
+        group = [entry] if entry is not None else []
+    return found
+
+
+def _worked_seconds(run: Dict[str, Any], started: datetime) -> Optional[int]:
+    """How long the agent worked on a finished run."""
+    if run.get("status") not in ("FINISHED", "ERROR", "CANCELLED", "EXPIRED"):
+        return None
+    duration = run.get("durationMs")
+    if isinstance(duration, (int, float)) and duration >= 0:
+        return round(duration / 1000)
+    ended = parse_time(run.get("updatedAt"))
+    return max(0, round((ended - started).total_seconds())) if ended else None
+
+
+def _runs(agent: Dict[str, Any], *, automatic: bool) -> List[tuple]:
+    runs, worked = agent.get("runs"), agent.get("worked")
+    worked = worked if isinstance(worked, dict) else {}
+    created = parse_time(agent.get("created_at"))
+    found = []
+    for run_id, at in (runs if isinstance(runs, dict) else {}).items():
+        started = parse_time(at)
+        if started is None:
+            continue
+        # In a batch the start is a program's; what follows is the person's.
+        first = created is not None and (started - created).total_seconds() <= FIRST_RUN_SECONDS
+        if (bool(agent.get("batch")) and first) == automatic:
+            seconds = worked.get(run_id)
+            found.append((started, seconds if isinstance(seconds, int) else None))
+    return sorted(found, key=lambda run: run[0])
+
+
+def own_runs(agent: Dict[str, Any]) -> List[datetime]:
+    """When the person prompted this agent."""
+    return [started for started, _seconds in _runs(agent, automatic=False)]
+
+
+def automatic_runs(agent: Dict[str, Any]) -> List[tuple]:
+    """``(started, seconds worked or None)`` for the runs a program started."""
+    return _runs(agent, automatic=True)
 
 
 def _version(row: Dict[str, Any]) -> str:
@@ -255,7 +426,10 @@ def sync_history(
     budget: Optional[float] = None,
     force: bool = False,
 ) -> bool:
-    """Bring the stored history up to date from ``since``. True when nothing is left to read."""
+    """Bring the stored history up to date from ``since``. True when nothing is left to read.
+
+    ``force`` asks for the whole list of agents, however lately it was asked for.
+    """
     with _SYNC_LOCK:
         since = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
         _data, warning = read_private_json(history_path(data_dir), STORE_DISPLAY)
@@ -267,4 +441,20 @@ def sync_history(
             age = (datetime.now(timezone.utc) - synced_at).total_seconds()
             if 0 <= age < FRESH_SECONDS and synced_from <= since:
                 return True
-        return _Sync(data_dir, since, client or CloudAgentsClient(api_key(data_dir)), budget).run()
+        return _Sync(data_dir, since, client or CloudAgentsClient(api_key(data_dir)), budget, force).run()
+
+
+def read_in_background(data_dir: Path, on_read: Callable[[], None], days: int = 90) -> threading.Thread:
+    """The first reading takes longer than a report can wait, so a newly saved key starts it at once."""
+
+    def read() -> None:
+        try:
+            sync_history(data_dir, datetime.now(timezone.utc) - timedelta(days=days), force=True)
+        except (CloudAgentsError, StoreError, OSError) as exc:
+            logging.warning("Cursor/Grok history: %s", exc)
+        finally:
+            on_read()
+
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    return thread

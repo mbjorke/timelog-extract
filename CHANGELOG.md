@@ -15,7 +15,9 @@
   agents, which leave no trace on your computer. One API key covers both. Each
   prompt you sent becomes an event with the agent's name and repository; the time
   the agent then worked alone is not counted, and prompts and answers are never
-  stored. See `docs/runbooks/cloud-agents.md`.
+  stored. Agents a program started, such as reviewers of every pull request, are
+  kept apart from your hours and listed per project in the web view. See
+  `docs/runbooks/cloud-agents.md`.
 
 ## 0.8.0 - 2026-12-25
 

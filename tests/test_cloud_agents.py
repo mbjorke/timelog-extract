@@ -1,5 +1,6 @@
 """Cursor and Grok cloud agents become hours: one event per prompt, no text kept, nothing written there."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -12,6 +13,8 @@ from typer.testing import CliRunner
 
 from collectors.cloud_agents import cloud_agents_enabled, collect_cloud_agents, events_from_history
 from core import cloud_agents
+from core.bridge_automations import cloud_automations
+from core.bridge_reported import BadRequest
 from core.cloud_agents import CloudAgentsClient, CloudAgentsError, repo_slug, sync_history
 from core.connection_check import handle_connection_check
 from core.domain import classify_project
@@ -125,7 +128,8 @@ class ReadingTests(CloudAgentsCase):
             self.api.run("bc-1", f"{at}T08:00:00Z")
         self.sync()
         self.sync(datetime(2026, 8, 1, tzinfo=timezone.utc))
-        self.assertEqual(cloud_agents.history_summary(self.dir), {"agents": 1, "runs": 6})
+        summary = cloud_agents.history_summary(self.dir)
+        self.assertEqual((summary["agents"], summary["runs"], summary["unread"]), (1, 6, 0))
 
     def test_an_error_halfway_keeps_what_was_read_and_continues_next_time(self):
         self.two_agents()
@@ -140,6 +144,134 @@ class ReadingTests(CloudAgentsCase):
     def test_out_of_time_says_there_is_more(self):
         self.two_agents()
         self.assertFalse(self.sync(budget=-1))
+
+    def test_the_repository_is_asked_for_only_when_nothing_else_names_it(self):
+        self.two_agents()
+        self.sync()
+        self.assertEqual({p for _m, p in self.api.requests if not p.endswith("runs")}, {"/v1/agents"})
+
+        self.api.agent("bc-3", "Unnamed", at="2026-11-07T08:00:00Z")
+        self.api.run("bc-3", "2026-11-07T08:00:00Z")
+        self.api.names_repos = False
+        self.sync()
+        self.assertIn(("GET", "/v1/agents/bc-3"), self.api.requests)
+        self.assertEqual(self.events()[-1]["project"], "Portal")
+
+    def many_agents(self, count=6):
+        for number in range(count):
+            at = f"2026-11-{number + 2:02d}T08:00:00Z"
+            self.api.agent(f"bc-{number}", f"Agent {number}", at=at)
+            self.api.run(f"bc-{number}", at)
+
+    def list_requests(self):
+        return sum(1 for _method, path in self.api.requests if path == "/v1/agents")
+
+    def test_the_whole_list_is_asked_for_only_now_and_then(self):
+        self.many_agents()
+        self.sync()
+        self.assertEqual(self.list_requests(), 3)
+        self.api.requests.clear()
+        with mock.patch("core.cloud_agents.FRESH_SECONDS", 0):
+            self.sync(force=False)
+            self.assertEqual(self.list_requests(), 1)
+            self.api.requests.clear()
+            with mock.patch("core.cloud_agents.FULL_LIST_SECONDS", 0):
+                self.sync(force=False)
+            self.assertEqual(self.list_requests(), 3)
+
+    def test_running_out_of_time_keeps_the_newest_and_the_next_report_goes_on(self):
+        self.many_agents()
+        whole_page, calls = cloud_agents._Sync._read_agents, []
+
+        def one_page(sync, rows):
+            if calls:
+                raise cloud_agents._OutOfTime
+            calls.append(rows)
+            whole_page(sync, rows)
+
+        with mock.patch.object(cloud_agents._Sync, "_read_agents", one_page):
+            self.assertFalse(self.sync())
+        self.assertEqual([e["detail"].split(" · ")[0] for e in self.events()], ["Agent 4", "Agent 5"])
+        self.assertTrue(cloud_agents.history_summary(self.dir)["unread"])
+        self.assertTrue(self.sync(force=False))
+        self.assertEqual(len(self.events()), 6)
+        self.assertEqual(cloud_agents.history_summary(self.dir)["unread"], 0)
+
+    def test_what_another_process_read_meanwhile_is_kept(self):
+        self.two_agents()
+        slow = cloud_agents._Sync(self.dir, SINCE, CloudAgentsClient(self.api.key), None)
+        self.sync()
+        self.api.agents, self.api.runs = [], {}
+        self.api.agent("bc-9", "Later", at="2026-11-09T08:00:00Z")
+        self.api.run("bc-9", "2026-11-09T08:00:00Z")
+        slow.run()
+        self.assertEqual(len(self.events()), 4)
+
+    def test_a_short_period_never_leaves_a_hole_in_what_was_read(self):
+        self.api.agent("bc-1", "Long lived")
+        for day in range(5, 12):
+            self.api.run("bc-1", f"2026-11-{day:02d}T08:00:00Z")
+        self.sync()
+        for day in range(12, 20):
+            self.api.run("bc-1", f"2026-11-{day:02d}T08:00:00Z")
+        self.sync(datetime(2026, 11, 19, tzinfo=timezone.utc))
+        self.sync()
+        self.assertEqual(len(self.events()), 15)
+
+    def test_the_repository_of_a_pushed_branch_saves_a_request(self):
+        self.two_agents()
+        self.api.names_repos = False
+        self.api.runs["bc-1"][0]["git"] = {"branches": [{"repoUrl": "https://github.com/example/portal", "branch": "x"}]}
+        self.sync()
+        self.assertEqual(self.events()[0]["project"], "Portal")
+        self.assertNotIn(("GET", "/v1/agents/bc-1"), self.api.requests)
+
+    def reviewers(self, count=4, gap=7):
+        for number in range(count):
+            at = f"2026-11-07T10:00:{number * gap:02d}Z"
+            self.api.agent(f"bc-review-{number}", f"Security reviewer {number}", at=at)
+            self.api.run(f"bc-review-{number}", at)
+
+    def test_agents_a_program_starts_are_not_the_persons_time(self):
+        self.two_agents()
+        self.reviewers()
+        self.sync()
+        self.assertEqual(len(self.events()), 3)
+        self.assertEqual(cloud_agents.history_summary(self.dir)["automatic"], 4)
+
+    def test_automatic_agents_are_listed_per_project_with_the_time_they_worked(self):
+        self.reviewers(count=3)
+        self.api.runs["bc-review-0"][0]["updatedAt"] = "2026-11-07T10:05:00Z"
+        self.sync()
+        config = self.dir / "timelog_projects.json"
+        config.write_text(json.dumps({"projects": PROFILES}), encoding="utf-8")
+        rows = cloud_automations({"from": "2026-11-07", "to": "2026-11-07"}, config, self.dir)["data"]["runs"]
+        self.assertEqual([(r["project"], r["name"], r["seconds"]) for r in rows][0], ("Portal", "Security reviewer 0", 300))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(cloud_automations({"from": "2026-11-08", "to": "2026-11-08"}, config, self.dir)["data"]["runs"], [])
+        with self.assertRaises(BadRequest):
+            cloud_automations({"from": "2026-11-08"}, config, self.dir)
+
+    def test_a_follow_up_to_an_automatic_agent_counts(self):
+        self.reviewers()
+        self.api.run("bc-review-1", "2026-11-07T10:30:00Z")
+        self.sync()
+        self.assertEqual([e["detail"] for e in self.events()], ["Security reviewer 1 · example/portal"])
+
+    def test_two_agents_started_together_still_count(self):
+        self.reviewers(count=2)
+        self.sync()
+        self.assertEqual(len(self.events()), 2)
+
+    def test_a_batch_is_recognised_when_its_first_agents_were_already_read(self):
+        self.reviewers(count=2)
+        self.sync()
+        for number in (2, 3):
+            at = f"2026-11-07T10:00:{number * 7:02d}Z"
+            self.api.agent(f"bc-review-{number}", f"Security reviewer {number}", at=at)
+            self.api.run(f"bc-review-{number}", at)
+        self.sync()
+        self.assertEqual(self.events(), [])
 
     def test_a_fresh_history_is_not_asked_for_again(self):
         self.two_agents()
@@ -188,6 +320,25 @@ class KeyTests(CloudAgentsCase):
         answer = self.save_key()
         self.assertTrue(answer["data"]["cursor"]["configured"])
         self.assertNotIn(self.api.key, str(answer))
+
+    def test_a_key_saved_in_the_web_view_starts_the_first_reading(self):
+        from core import local_bridge
+
+        config = mock.Mock(data_dir=self.dir, lock=Lock())
+        body = {"action": "set", "service": "cursor", "apiToken": self.api.key}
+        with mock.patch.object(local_bridge, "_data_dir", return_value=self.dir), mock.patch(
+            "core.cloud_agents.read_in_background"
+        ) as start:
+            local_bridge.handle("integration-keys", {**body, "action": "show"}, config)
+            start.assert_not_called()
+            local_bridge.handle("integration-keys", body, config)
+        start.assert_called_once()
+
+        self.two_agents()
+        done = mock.Mock()
+        cloud_agents.read_in_background(self.dir, done, days=3650).join(10)
+        done.assert_called_once()
+        self.assertEqual(len(self.events()), 3)
 
     def test_check_tells_a_wrong_key_from_a_plan_without_cloud_agents(self):
         self.assertEqual(self.check()["state"], "missing")

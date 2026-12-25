@@ -13,6 +13,7 @@ class FakeCloudAgents:
         self.runs = {}
         self.requests = []
         self.page_size = 2
+        self.names_repos = True  # the real list does, though its documentation does not say so
         self.refuse = None  # (status, code) for every request
         self.fail_on = ""  # a path that answers 500
 
@@ -41,13 +42,19 @@ class FakeCloudAgents:
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         parts = url.path.strip("/").split("/")
         if parts == ["v1", "agents"]:
-            answer = self._page([{k: v for k, v in a.items() if k != "repo"} for a in self.agents], query)
+            answer = self._page([self._row(a) for a in self.agents], query)
         elif parts[-1] == "runs":
             answer = self._page(self.runs[parts[2]], query)
         else:
             agent = next(a for a in self.agents if a["id"] == parts[2])
-            answer = {**agent, "repos": [{"url": agent["repo"], "startingRef": "main"}] if agent["repo"] else []}
+            answer = self._row(agent, True)
         return io.BytesIO(json.dumps(answer).encode())
+
+    def _row(self, agent, with_repos=None):
+        row = {k: v for k, v in agent.items() if k != "repo"}
+        if self.names_repos if with_repos is None else with_repos:
+            row["repos"] = [{"url": agent["repo"], "startingRef": "main"}] if agent["repo"] else []
+        return row
 
     def _page(self, rows, query):
         rows = list(reversed(rows))

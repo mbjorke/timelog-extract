@@ -22,7 +22,7 @@ One key covers both.
   no read-only user key, so keep it as safe as a password.
 - `~/.gittan/integrations.json` (mode 0600) holds the key.
   `~/.gittan/cloud-agents/history.json` holds each agent's name, repository and
-  the time each run started. Prompts and answers are never stored.
+  when each run started and how long it took. Prompts and answers are never stored.
 
 ## Behavior contract
 
@@ -36,6 +36,12 @@ Feature: Work in cloud agents reaches the report
     When the agent works for two hours after my prompt
     Then those hours are not counted as mine
 
+  Scenario: A program starts the agents
+    When three or more agents start seconds after one another, such as reviewers of a pull request
+    Then their start is not counted in my hours
+    But the web view lists them per project, with the time the agents worked
+    And what I write to one of them afterwards is
+
   Scenario: The repository belongs to a customer
     Then the repository decides the project, never a word in the agent's name
 
@@ -46,10 +52,13 @@ Feature: Work in cloud agents reaches the report
 
 ## Known limits
 
-- Built from the public documentation and tested against a pretend service. It
-  has not yet been run against a real account.
-- The API does not say how a run was started. A scheduled automation looks the
-  same as a prompt you typed.
+- The API does not say how a run was started. Batches are recognised by their
+  timing, so an automation that starts one or two agents at a time still looks
+  like prompts you typed. `gittan doctor` says how many runs were kept apart.
 - The documentation says the list holds the signed-in user's agents, but not
   whether that includes every agent started from the phone, Slack or GitHub.
+- The service lists agents slowly (several seconds per hundred), so the whole list
+  is asked for at most every six hours. A follow-up to an agent that is not among
+  the newest hundred can show up that much later. `gittan cloud-agents sync` asks
+  for the whole list at once.
 - Agents that run locally in Grok Build's command line tool are not read.

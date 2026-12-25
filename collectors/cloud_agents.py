@@ -17,7 +17,7 @@ from core.cloud_agents import (
     api_key,
     history_path,
     load_history,
-    parse_time,
+    own_runs,
     sync_history,
 )
 from core.integration_keys import StoreError
@@ -56,9 +56,8 @@ def events_from_history(
         if repos:
             anchors["repo"] = repos[0]
         detail = " · ".join([name, *repos[:1]])
-        runs = agent.get("runs")
-        for started in map(parse_time, (runs if isinstance(runs, dict) else {}).values()):
-            if started is not None and dt_from <= started <= dt_to:
+        for started in own_runs(agent):
+            if dt_from <= started <= dt_to:
                 results.append(make_event(CLOUD_AGENTS_SOURCE, started, detail, project, dict(anchors)))
     results.sort(key=lambda event: event["timestamp"])
     return results

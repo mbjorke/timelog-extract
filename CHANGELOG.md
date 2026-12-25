@@ -18,6 +18,9 @@
   stored. Agents a program started, such as reviewers of every pull request, are
   kept apart from your hours and listed per project in the web view. See
   `docs/runbooks/cloud-agents.md`.
+- Fix: comparing with Toggl for a period more than three months back no longer
+  says that Toggl is not answering. Toggl refuses such days, and
+  `/__gittan/toggl-entries` now says so with `too_old` and the first day it has.
 - Feat: the Claude plugin writes the email that tells a customer what the hours went
   to, and a list per day. Your rules for each customer stay on your computer, in
   `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or

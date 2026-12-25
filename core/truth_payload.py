@@ -50,6 +50,7 @@ def _serialize_event(
     detail_raw = str(event.get("detail", "") or "")
     if redact_chrome_raw_json and str(event.get("source", "")) in {
         "Chrome",
+        "Safari",
         "WordPress",
         "Lovable (web)",
     }:

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feat: Safari history is a source (`safari` / `Safari`). Gittan reads
+  `~/Library/Safari/History.db` on macOS as passive browser context, the same
+  class as Chrome. `--safari-source auto/on/off` (default `auto`) and
+  `gittan doctor` report a missing database or Full Disk Access.
 - Fix: hours approved before a project was renamed count again. When the earlier name
   is among the project's `aliases`, they are in the invoice basis and drafts under the
   name it has now, and Gittan no longer asks about those days a second time.

@@ -18,7 +18,7 @@ from core.sources import AI_SOURCES, session_is_presence_signal_only
 # Status: heuristic — not invoice-calibrated. Change only with a named fixture /
 # operator day that shows the failure mode (see event_attribution_weight docstring).
 _HIGH_SIGNAL_MIN_WEIGHT = 5.0
-_BROWSER_TAB_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+_BROWSER_TAB_SOURCES = frozenset({"Chrome", "Safari", "WordPress", "Lovable (web)"})
 
 
 def event_attribution_weight(event: dict) -> float:
@@ -52,7 +52,7 @@ def event_attribution_weight(event: dict) -> float:
     4       Lovable (desktop)      Strong but not Tier A (idle Electron pings)
     3       WordPress, AI tools    Span-capable browser / agent context
     2       Lovable (web), other   Weaker browser signal than WP / desktop
-    0       Chrome                 Project hint only; never owns duration
+    0       Chrome, Safari         Project hint only; never owns duration
     ======  =====================  ===========================================
     """
     if str(event_anchors(event).get("label") or "").strip():
@@ -70,7 +70,7 @@ def event_attribution_weight(event: dict) -> float:
         return 2.0
     if source in AI_SOURCES:
         return 3.0
-    if source == "Chrome":
+    if source in {"Chrome", "Safari"}:
         return 0.0
     return 2.0
 

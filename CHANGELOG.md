@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
+  keep a copy without git.
+- Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
+  placeholder that opens the install dialog. Git commits are then simply not read.
 - Feat: Gittan remembers which hours were invoiced, with text, price and where they
   went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
   are left out of the next NoCFO draft and of `gittan_invoice_basis`.

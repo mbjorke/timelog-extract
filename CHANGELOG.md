@@ -2,6 +2,13 @@
 
 ## 0.9.0 - 2026-12-26
 
+- Feat: Gittan remembers which hours were invoiced, with text, price and where they
+  went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
+  are left out of the next NoCFO draft and of `gittan_invoice_basis`.
+- Fix: a NoCFO draft for one week and then one for the whole month no longer puts
+  that week on two invoices.
+- Feat: `/__gittan/invoiced` makes a work report as PDF for hours you invoice in
+  another system, and takes it back if you change your mind.
 - Fix: hours approved before a project was renamed count again. When the earlier name
   is among the project's `aliases`, they are in the invoice basis and drafts under the
   name it has now, and Gittan no longer asks about those days a second time.

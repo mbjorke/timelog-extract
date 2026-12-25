@@ -291,7 +291,7 @@ def update_records(
         return _append_locked(base, planned)
 
 
-def _renamed_projects(base: Path) -> Dict[str, str]:
+def renamed_projects(base: Path) -> Dict[str, str]:
     """Earlier project name -> name now, from ``aliases`` in the config beside the store.
 
     A name that is still a project, or that two projects claim, says nothing.
@@ -346,7 +346,7 @@ def load_records(
     """Load all stored records (optionally only given ``YYYY-MM`` months), in
     write order. Garbled/unreadable lines are skipped, never raised.
 
-    A project that was renamed answers to its name now (see ``_renamed_projects``)."""
+    A project that was renamed answers to its name now (see ``renamed_projects``)."""
     base = _resolve_reported_dir(home, data_dir)
     if not base.is_dir():
         return []
@@ -370,7 +370,7 @@ def load_records(
                         _LOGGER.warning("Skipping unreadable reported_time line in %s", path.name)
         except OSError as exc:
             _LOGGER.warning("Could not read reported_time file %s: %s", path, exc)
-    renamed = _renamed_projects(base) if out else {}
+    renamed = renamed_projects(base) if out else {}
     return _under_current_names(out, renamed) if renamed else out
 
 

@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,7 @@ from collectors.chrome import (
     normalize_chrome_url,
     split_chrome_tab_title,
 )
+from core.sqlite_backup import backup_sqlite_db
 
 SAFARI_SOURCE = "Safari"
 SAFARI_SOURCE_KEY = "safari"
@@ -111,25 +113,69 @@ def detect_safari_history(
     return path, "ok"
 
 
+def _safari_sidecar_fingerprint(source_path: Path) -> tuple:
+    parts = []
+    for path in (source_path, Path(str(source_path) + "-wal"), Path(str(source_path) + "-shm")):
+        try:
+            stat = path.stat()
+            parts.append((path.name, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            parts.append((path.name, None, None))
+    return tuple(parts)
+
+
+def _copy_safari_sidecars(source_path: Path, dest: Path) -> None:
+    shutil.copy2(source_path, dest)
+    for suffix in ("-wal", "-shm"):
+        side = Path(str(source_path) + suffix)
+        dest_side = Path(str(dest) + suffix)
+        try:
+            sidecar_exists = side.exists()
+        except OSError:
+            sidecar_exists = False
+        if sidecar_exists:
+            shutil.copy2(side, dest_side)
+        elif dest_side.exists():
+            dest_side.unlink()
+
+
+def _backup_safari_db(source_path: Path, dest: Path, timeout_s: float = 1.0) -> bool:
+    """Return True when the Online Backup API finishes before ``timeout_s``."""
+    outcome: dict[str, BaseException | bool] = {}
+
+    def _run() -> None:
+        try:
+            backup_sqlite_db(source_path, str(dest))
+            outcome["ok"] = True
+        except BaseException as exc:  # noqa: BLE001 - surfaced to the waiter
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=_run, daemon=True)
+    worker.start()
+    worker.join(timeout_s)
+    return bool(outcome.get("ok")) and not worker.is_alive()
+
+
 @contextmanager
 def _safari_sqlite_snapshot(source_path: Path) -> Iterator[str]:
-    """Copy History.db plus WAL/SHM sidecars without opening the live database.
+    """Prefer a SQLite online backup; fall back to a retried sidecar copy.
 
-    File copies avoid Safari's lock. Including the sidecars keeps committed
-    visits that still sit in ``History.db-wal``.
+    Safari can hold an exclusive lock, and ``backup()`` then blocks instead of
+    failing. A short wait keeps collection moving, then a fingerprint-checked
+    copy of ``History.db`` plus WAL/SHM avoids opening the live file.
     """
     tmpdir = tempfile.mkdtemp(prefix="gittan-safari-")
     dest = Path(tmpdir) / "History.db"
     try:
-        shutil.copy2(source_path, dest)
-        for suffix in ("-wal", "-shm"):
-            side = Path(str(source_path) + suffix)
-            try:
-                sidecar_exists = side.exists()
-            except OSError:
-                sidecar_exists = False
-            if sidecar_exists:
-                shutil.copy2(side, Path(str(dest) + suffix))
+        if not _backup_safari_db(source_path, dest):
+            for dest_side in (dest, Path(str(dest) + "-wal"), Path(str(dest) + "-shm")):
+                if dest_side.exists():
+                    dest_side.unlink()
+            for _ in range(3):
+                before = _safari_sidecar_fingerprint(source_path)
+                _copy_safari_sidecars(source_path, dest)
+                if _safari_sidecar_fingerprint(source_path) == before:
+                    break
         yield str(dest)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

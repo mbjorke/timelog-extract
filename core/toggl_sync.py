@@ -207,8 +207,9 @@ def existing_marker_tags(creds: TogglCredentials, start_date: str, end_date: str
     tags: set = set()
     for entry in list_toggl_time_entries(creds, first, last):
         own = [t for t in entry.get("tags") or [] if isinstance(t, str)]
-        tags.update(t for t in own if t.startswith(f"{GITTAN_TAG}:"))
-        if GITTAN_TAG in own and entry.get("project_id"):
+        markers = {t for t in own if t.startswith(f"{GITTAN_TAG}:")}
+        tags |= markers
+        if GITTAN_TAG in own and not markers and entry.get("project_id"):
             try:
                 started = datetime.fromisoformat(str(entry.get("start")).replace("Z", "+00:00"))
             except ValueError:

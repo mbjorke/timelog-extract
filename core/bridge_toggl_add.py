@@ -158,7 +158,8 @@ def _already_there(item: Dict[str, Any], entries: List[Dict[str, Any]], now: dat
         if GITTAN_TAG in tags and start == item["start"]:
             return True  # the same row again, also when it is too short to overlap
         end = now if duration < 0 else start + timedelta(seconds=duration)
-        if (min(end, item_end) - max(start, item["start"])).total_seconds() > OVERLAP_SECONDS:
+        shared = min(end, item_end) - max(start, item["start"])
+        if shared.total_seconds() > OVERLAP_SECONDS or shared == item_end - item["start"]:
             return True
     return False
 

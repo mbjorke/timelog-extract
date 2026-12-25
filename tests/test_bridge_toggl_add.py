@@ -161,6 +161,10 @@ class TogglAddTests(unittest.TestCase):
         self.assertEqual(self.add(short, after)["data"]["added"], [0, 1])
         self.assertEqual(self.add(short, after)["data"]["skipped"], [0, 1])
 
+    def test_a_minute_inside_a_timer_is_covered(self):
+        self.toggl.entries = [{"id": 1, "start": "2026-12-16T08:00:00Z", "duration": 60, "tags": None}]
+        self.assertEqual(self.add({**ITEM, "end": "2026-12-16T10:01:00", "seconds": 60})["data"]["skipped"], [0])
+
     def test_the_length_written_must_be_free_too(self):
         self.toggl.entries = [{"id": 1, "start": "2026-12-16T08:05:00Z", "duration": 3600, "tags": None}]
         out = self.add({**ITEM, "end": "2026-12-16T10:01:00", "seconds": 900})["data"]
@@ -188,6 +192,11 @@ class TogglAddTests(unittest.TestCase):
         self.add()
         creds = route.toggl.resolve_toggl_credentials(object())
         self.assertIn("gittan:8001:2026-12-16", existing_marker_tags(creds, "2026-12-16", "2026-12-17"))
+
+    def test_a_days_sum_marks_only_the_day_it_names(self):
+        self.toggl.entries = [{"id": 1, "start": "2026-12-15T22:15:00Z", "duration": 900, "project_id": 8001, "tags": ["gittan", "gittan:8001:2026-12-15"]}]
+        creds = route.toggl.resolve_toggl_credentials(object())
+        self.assertEqual(existing_marker_tags(creds, "2026-12-15", "2026-12-17"), {"gittan:8001:2026-12-15"})
 
     def test_toggl_sync_counts_days_as_the_report_does_across_a_clock_change(self):
         with patch.dict(os.environ, {"TZ": "CET-1CEST,M3.5.0,M10.5.0/3"}):

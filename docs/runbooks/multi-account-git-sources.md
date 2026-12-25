@@ -30,7 +30,7 @@ Scenario: One customer's words stay with that customer
   Then nothing from that pull request is in the prompt
 ```
 
-**Limits:** GitHub only retains roughly the **300 most recent** events per user, 30 days back; older ranges stay sparse.
+**Limits:** GitHub only retains roughly the **300 most recent** events per user, 30 days back; older ranges stay sparse. When a busy account reaches that limit inside the period, the report keeps the events it got and `collector_status` names the day they begin.
 
 ## GitHub Enterprise Server (custom hostname)
 

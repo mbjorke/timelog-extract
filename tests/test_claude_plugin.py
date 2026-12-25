@@ -17,16 +17,40 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "claude-plugin"
 START = PLUGIN / "server" / "start.sh"
 
+# Tools the skill leaves out on purpose, and why. A new tool goes here or in the skill.
+LEFT_OUT = {
+    "gittan_list_projects": "the tools that take a project name already point to it",
+    "gittan_sorting_rules": "the weekly routine explains hours and previews a change, it does not list rules",
+}
+
 
 class ClaudePluginTests(unittest.TestCase):
-    def test_the_skill_names_only_tools_that_exist(self):
+    def _named_and_real(self) -> tuple[set, set]:
         text = (PLUGIN / "skills" / "hours-to-invoice" / "SKILL.md").read_text(encoding="utf-8")
         named = set(re.findall(r"`(gittan_[a-z_]*[a-z])`", text))
         with tempfile.TemporaryDirectory() as tmp:
             config = McpConfig(Path(tmp) / "p.json", Path(tmp), lambda _args: (True, "{}"), lambda *_a, **_k: [])
             real = set(build_server(config).tools)
+        return named, real
+
+    def test_the_skill_names_only_tools_that_exist(self):
+        named, real = self._named_and_real()
         self.assertIn("gittan_reported_confirm", named)
         self.assertEqual(named - real, set())
+
+    def test_every_tool_is_in_the_skill_or_left_out_on_purpose(self):
+        named, real = self._named_and_real()
+        self.assertEqual(
+            real - named, set(LEFT_OUT), "Name the tool in the skill, or add it to LEFT_OUT with the reason."
+        )
+
+    def test_the_plugin_has_gittans_version(self):
+        # Claude Code fetches a new copy of the plugin only when its version changes.
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        version = re.search(r'^version = "([^"]+)"$', project, re.MULTILINE)
+        manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        self.assertIsNotNone(version)
+        self.assertEqual(manifest["version"], version.group(1))
 
     def test_marketplace_and_manifest_use_the_same_name(self):
         market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))

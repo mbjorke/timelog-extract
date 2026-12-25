@@ -18,6 +18,7 @@ from core.cloud_agents import (
     history_path,
     load_history,
     own_runs,
+    run_project,
     sync_history,
 )
 from core.integration_keys import StoreError
@@ -47,18 +48,19 @@ def events_from_history(
 ) -> List[Dict[str, Any]]:
     results: List[Dict[str, Any]] = []
     for agent_id, agent in load_history(data_dir)["agents"].items():
-        repos = [str(repo) for repo in agent.get("repos") or []]
         name = str(agent.get("name") or "").strip() or "Cloud agent"
-        # Only the repository decides the project: a word in the name could move
-        # the hour to another customer.
-        project = classify_project(" ".join(repos), profiles)
-        anchors = {"session": f"cloud-agent:{agent_id}", "label": name}
-        if repos:
-            anchors["repo"] = repos[0]
-        detail = " · ".join([name, *repos[:1]])
-        for started in own_runs(agent):
-            if dt_from <= started <= dt_to:
-                results.append(make_event(CLOUD_AGENTS_SOURCE, started, detail, project, dict(anchors)))
+        for run in own_runs(agent):
+            if not dt_from <= run.started <= dt_to:
+                continue
+            # Only the repository decides the project: a word in the name could move
+            # the hour to another customer.
+            project = run_project(run, lambda text: classify_project(text, profiles))
+            anchors = {"session": f"cloud-agent:{agent_id}", "label": name}
+            detail = name
+            if len(run.repos) == 1:
+                anchors["repo"] = run.repos[0]
+                detail = f"{name} · {run.repos[0]}"
+            results.append(make_event(CLOUD_AGENTS_SOURCE, run.started, detail, project, anchors))
     results.sort(key=lambda event: event["timestamp"])
     return results
 

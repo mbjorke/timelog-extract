@@ -45,6 +45,10 @@ Feature: Work in cloud agents reaches the report
   Scenario: The repository belongs to a customer
     Then the repository decides the project, never a word in the agent's name
 
+  Scenario: One agent has repositories of several customers
+    Then a prompt that led to a pushed branch goes to that repository's project
+    And the others wait without a project until I sort them
+
   Scenario: The service does not answer
     Then the hours already read stay in the report
     And the source status says why nothing new came

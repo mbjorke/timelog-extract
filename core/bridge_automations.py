@@ -17,21 +17,20 @@ from core.bridge_reported import BadRequest, parse_day
 def automation_rows(
     profiles: Sequence[Dict[str, Any]], dt_from: datetime, dt_to: datetime, data_dir: Path
 ) -> List[Dict[str, Any]]:
-    from core.cloud_agents import automatic_runs, load_history
+    from core.cloud_agents import automatic_runs, load_history, run_project
     from core.session_capture import _classify
 
     rows = []
     for agent in load_history(data_dir)["agents"].values():
-        repos = [str(repo) for repo in agent.get("repos") or []]
-        for started, seconds in automatic_runs(agent):
-            if dt_from <= started <= dt_to:
+        for run in automatic_runs(agent):
+            if dt_from <= run.started <= dt_to:
                 rows.append(
                     {
-                        "project": _classify(" ".join(repos), list(profiles)),
+                        "project": run_project(run, lambda text: _classify(text, list(profiles))),
                         "name": str(agent.get("name") or ""),
-                        "repo": repos[0] if repos else "",
-                        "start": started.astimezone().isoformat(timespec="seconds"),
-                        "seconds": seconds,
+                        "repo": run.repos[0] if len(run.repos) == 1 else "",
+                        "start": run.started.astimezone().isoformat(timespec="seconds"),
+                        "seconds": run.seconds,
                     }
                 )
     return sorted(rows, key=lambda row: (datetime.fromisoformat(row["start"]), row["name"]))

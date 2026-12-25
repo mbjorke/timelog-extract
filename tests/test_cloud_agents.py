@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,6 +93,19 @@ class ReadingTests(CloudAgentsCase):
         self.sync()
         self.assertEqual([e["project"] for e in self.events()], ["Portal", "Portal", "Uncategorized"])
 
+    def test_an_agent_with_several_repositories_never_guesses_the_customer(self):
+        shop, portal = "https://github.com/example/bakery", "https://github.com/example/portal"
+        self.api.agent("bc-1", "Coordinator", repo=[shop, portal])
+        self.api.run("bc-1", "2026-11-05T09:00:00Z")
+        self.api.run("bc-1", "2026-11-05T10:00:00Z")
+        self.api.runs["bc-1"][1]["git"] = {"branches": [{"repoUrl": portal, "branch": "x"}]}
+        self.sync()
+        events = self.events()
+        self.assertEqual([e["project"] for e in events], ["Uncategorized", "Portal"])
+        self.assertEqual([e["detail"] for e in events], ["Coordinator", "Coordinator · example/portal"])
+        same = [{"name": "All", "match_terms": ["example"], "tracked_urls": []}]
+        self.assertEqual({e["project"] for e in self.events(same)}, {"All"})
+
     def test_an_agent_without_a_project_can_be_sorted_by_hand(self):
         self.two_agents()
         self.sync()
@@ -140,6 +154,24 @@ class ReadingTests(CloudAgentsCase):
         self.api.fail_on = ""
         self.assertTrue(self.sync(force=False))
         self.assertEqual(len(self.events()), 3)
+
+    def test_a_failure_with_many_agents_still_waiting_does_not_hang(self):
+        self.api.page_size = 100
+        self.many_agents(28)
+        self.api.fail_on = "/runs"
+        failed = []
+
+        def read():
+            try:
+                self.sync()
+            except CloudAgentsError as exc:
+                failed.append(exc)
+
+        thread = threading.Thread(target=read, daemon=True)
+        thread.start()
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(failed), 1)
 
     def test_out_of_time_says_there_is_more(self):
         self.two_agents()

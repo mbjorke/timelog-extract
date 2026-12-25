@@ -22,10 +22,10 @@ import json
 import logging
 import threading
 import time
-from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request
@@ -200,6 +200,7 @@ class _Sync:
         self.deadline = None if budget is None else time.monotonic() + budget
         self.history = load_history(data_dir)
         self.whole_list = whole_list
+        self.stopped = False
         self.read: set = set()
         self.known: Dict[str, Dict[str, Any]] = {
             agent_id: {"id": agent_id, "createdAt": agent.get("created_at")}
@@ -208,7 +209,7 @@ class _Sync:
         self.batched: set = set()
 
     def get(self, path: str, **query: Any) -> Dict[str, Any]:
-        if self.deadline is not None and time.monotonic() > self.deadline:
+        if self.stopped or (self.deadline is not None and time.monotonic() > self.deadline):
             raise _OutOfTime
         return self.client.get(path, **query)
 
@@ -227,7 +228,8 @@ class _Sync:
         if updated is None or updated < self.since:
             return False
         covered = parse_time(agent.get("runs_from"))
-        if "worked" not in agent:  # read before the time an agent worked was kept
+        # Read before these were kept.
+        if "worked" not in agent or (len(agent.get("repos") or []) > 1 and "run_repos" not in agent):
             return True
         return agent.get("read_at") != _version(row) or covered is None or covered > self.since
 
@@ -235,14 +237,7 @@ class _Sync:
         # The list or a pushed branch usually names the repository, which saves a request.
         if isinstance(row.get("repos"), list):
             return _slugs(repo.get("url") for repo in row["repos"] if isinstance(repo, dict))
-        found = _slugs(
-            branch.get("repoUrl")
-            for run in runs
-            if isinstance(run.get("git"), dict)
-            for branch in run["git"].get("branches") or []
-            if isinstance(branch, dict)
-        )
-        if found:
+        if found := list(dict.fromkeys(slug for run in runs for slug in _run_repos(run))):
             return found
         repos = self.get(path).get("repos")
         return _slugs(repo.get("url") for repo in repos if isinstance(repo, dict)) if isinstance(repos, list) else []
@@ -253,6 +248,7 @@ class _Sync:
         agent = dict(self.history["agents"].get(str(row["id"])) or {})
         runs = dict(agent.get("runs") or {})
         worked = dict(agent.get("worked") or {})
+        run_repos = dict(agent.get("run_repos") or {})
         covered = parse_time(agent.get("runs_from"))
         # Runs since the last reading are needed too, or a gap would look like no work.
         known = [ts for at in runs.values() if (ts := parse_time(at)) is not None]
@@ -266,6 +262,8 @@ class _Sync:
                 if started is not None:
                     times.append(started)
                     runs[str(run["id"])] = _stamp(started)
+                    if slugs := _run_repos(run):
+                        run_repos[str(run["id"])] = slugs
                     if (seconds := _worked_seconds(run, started)) is not None:
                         worked[str(run["id"])] = seconds
             if times and min(times) <= back_to:
@@ -275,6 +273,7 @@ class _Sync:
         agent["name"] = " ".join(str(row.get("name") or "").split())[:120]
         agent["runs"] = runs
         agent["worked"] = worked
+        agent["run_repos"] = run_repos
         agent["runs_from"] = _stamp(min(self.since, covered) if covered else self.since)
         agent["read_at"] = _version(row)
         agent["created_at"] = str(row.get("createdAt") or "")
@@ -288,11 +287,11 @@ class _Sync:
                 try:
                     self.history["agents"][waiting[done]] = done.result()
                     self.read.add(waiting[done])
-                except CancelledError:
-                    continue
                 except (_OutOfTime, CloudAgentsError) as exc:
                     failed = failed or exc
-                    pool.shutdown(wait=False, cancel_futures=True)
+                    # The rest give up by themselves at their next request. Cancelling
+                    # them instead would leave as_completed waiting for ever.
+                    self.stopped = True
         if failed is not None:
             raise failed
 
@@ -353,6 +352,13 @@ class _Sync:
         write_private_json(history_path(self.data_dir), stored, STORE_DISPLAY)
 
 
+def _run_repos(run: Dict[str, Any]) -> List[str]:
+    """Repositories this run pushed a branch to."""
+    git = run.get("git")
+    branches = git.get("branches") if isinstance(git, dict) else None
+    return _slugs(b.get("repoUrl") for b in branches or [] if isinstance(b, dict))
+
+
 def _slugs(urls: Iterable[Any]) -> List[str]:
     return list(dict.fromkeys(slug for slug in map(repo_slug, urls) if slug))
 
@@ -387,9 +393,15 @@ def _worked_seconds(run: Dict[str, Any], started: datetime) -> Optional[int]:
     return max(0, round((ended - started).total_seconds())) if ended else None
 
 
-def _runs(agent: Dict[str, Any], *, automatic: bool) -> List[tuple]:
-    runs, worked = agent.get("runs"), agent.get("worked")
-    worked = worked if isinstance(worked, dict) else {}
+class Run(NamedTuple):
+    started: datetime
+    seconds: Optional[int]  # that the agent worked, None while unknown
+    repos: List[str]
+
+
+def _runs(agent: Dict[str, Any], *, automatic: bool) -> List[Run]:
+    runs = agent.get("runs")
+    worked, run_repos = (v if isinstance(v := agent.get(k), dict) else {} for k in ("worked", "run_repos"))
     created = parse_time(agent.get("created_at"))
     found = []
     for run_id, at in (runs if isinstance(runs, dict) else {}).items():
@@ -400,18 +412,29 @@ def _runs(agent: Dict[str, Any], *, automatic: bool) -> List[tuple]:
         first = created is not None and (started - created).total_seconds() <= FIRST_RUN_SECONDS
         if (bool(agent.get("batch")) and first) == automatic:
             seconds = worked.get(run_id)
-            found.append((started, seconds if isinstance(seconds, int) else None))
-    return sorted(found, key=lambda run: run[0])
+            repos = [str(repo) for repo in run_repos.get(run_id) or agent.get("repos") or []]
+            found.append(Run(started, seconds if isinstance(seconds, int) else None, repos))
+    return sorted(found, key=lambda run: run.started)
 
 
-def own_runs(agent: Dict[str, Any]) -> List[datetime]:
-    """When the person prompted this agent."""
-    return [started for started, _seconds in _runs(agent, automatic=False)]
+def own_runs(agent: Dict[str, Any]) -> List[Run]:
+    """The runs that began with a prompt from the person."""
+    return _runs(agent, automatic=False)
 
 
-def automatic_runs(agent: Dict[str, Any]) -> List[tuple]:
-    """``(started, seconds worked or None)`` for the runs a program started."""
+def automatic_runs(agent: Dict[str, Any]) -> List[Run]:
+    """The runs a program started."""
     return _runs(agent, automatic=True)
+
+
+def run_project(run: Run, classify: Callable[[str], str]) -> str:
+    """The project of the run's repository. An agent can have several: then they must agree.
+
+    Otherwise the run is left without a project, for the person to sort, instead of
+    landing on whichever customer's rule happens to fit best.
+    """
+    projects = {classify(repo) for repo in run.repos}
+    return projects.pop() if len(projects) == 1 else classify("")
 
 
 def _version(row: Dict[str, Any]) -> str:

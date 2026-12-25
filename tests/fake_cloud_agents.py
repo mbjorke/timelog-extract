@@ -53,7 +53,8 @@ class FakeCloudAgents:
     def _row(self, agent, with_repos=None):
         row = {k: v for k, v in agent.items() if k != "repo"}
         if self.names_repos if with_repos is None else with_repos:
-            row["repos"] = [{"url": agent["repo"], "startingRef": "main"}] if agent["repo"] else []
+            urls = agent["repo"] if isinstance(agent["repo"], list) else [agent["repo"]]
+            row["repos"] = [{"url": url, "startingRef": "main"} for url in urls if url]
         return row
 
     def _page(self, rows, query):

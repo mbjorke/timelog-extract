@@ -113,7 +113,11 @@ def detect_safari_history(
 
 @contextmanager
 def _safari_sqlite_snapshot(source_path: Path) -> Iterator[str]:
-    """Copy History.db plus WAL/SHM sidecars so committed visits are not dropped."""
+    """Copy History.db plus WAL/SHM sidecars without opening the live database.
+
+    File copies avoid Safari's lock. Including the sidecars keeps committed
+    visits that still sit in ``History.db-wal``.
+    """
     tmpdir = tempfile.mkdtemp(prefix="gittan-safari-")
     dest = Path(tmpdir) / "History.db"
     try:

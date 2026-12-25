@@ -120,7 +120,11 @@ def _add_claude_desktop_code_row(ctx: DoctorCollectorContext, codec_blocked: lis
 
 def _add_cursor_agent_row(ctx: DoctorCollectorContext) -> None:
     from collectors.cursor_agent_turns import cursor_structured_logs_dir
+    from collectors.cursor_transcripts import transcript_files
 
+    if chats := len(list(transcript_files(ctx.home))):
+        _row(ctx, "Cursor (agent)", ctx.ok_icon, f"{chats} chats in Cursor and Grok Build on this computer")
+        return
     logs_dir = cursor_structured_logs_dir(ctx.home)
     if not logs_dir.exists():
         _row(ctx, "Cursor (agent)", ctx.na_icon, "Not installed")

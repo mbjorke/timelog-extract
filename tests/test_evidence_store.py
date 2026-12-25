@@ -356,6 +356,44 @@ class TestEvidenceReplay(unittest.TestCase):
         events = self._auto("on", collector_status={"Calendar": {"enabled": False}, "Cursor": {"enabled": True}})
         self.assertEqual({e["detail"] for e in events}, {"stored-a", "stored-b"})
 
+    def test_auto_follows_the_chrome_switch_but_not_a_failed_read(self):
+        from core.pipeline import _run_collector
+
+        def broken(*_):
+            raise PermissionError("locked")
+
+        for minute, source in enumerate(("Chrome", "WordPress", "Lovable (web)")):
+            capture_events(
+                [_ev(source, f"2026-03-10T12:0{minute}:00+00:00", "a page")],
+                base_dir=self.base, captured_at="2026-03-10T14:00:00+00:00",
+            )
+        web = {"Chrome", "WordPress", "Lovable (web)"}
+        off = self._auto("on", collector_status={"Chrome": {"enabled": False}})
+        self.assertFalse(web & {e["source"] for e in off})
+        _, failed = _run_collector(SimpleNamespace(collector=broken, reason=None), [], None, None)
+        read_error = self._auto("on", collector_status={"Chrome": failed, "Cursor": failed})
+        self.assertEqual({e["source"] for e in read_error}, web | {"Cursor"})
+
+    def test_a_saved_mail_title_stays_private(self):
+        from core.mcp_rules import _title
+        from core.truth_payload import _serialize_event
+
+        path = self.base / "events" / "2026-03.jsonl"
+        pages = [("Your offer", True), ("Shop admin", False), ("From before", False)]
+        for minute, (detail, private) in enumerate(pages):
+            row = _ev("Chrome", f"2026-03-10T12:0{minute}:00+00:00", detail)
+            capture_events(
+                [{**row, "private_title": True} if private else row],
+                base_dir=self.base, captured_at="2026-03-10T14:00:00+00:00",
+            )
+        lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        for rec in lines:
+            if rec["detail"] == "From before":  # written by a version that did not keep the flag
+                del rec["private_title"]
+        path.write_text("".join(json.dumps(rec) + "\n" for rec in lines), encoding="utf-8")
+        titles = {e["detail"]: _title(_serialize_event(e)) for e in self._auto("on") if e["source"] == "Chrome"}
+        self.assertEqual(titles, {"Your offer": "", "Shop admin": "Shop admin", "From before": ""})
+
     def test_restored_events_follow_todays_projects(self):
         from core.config import normalize_profile
         from core.domain import classify_project

@@ -23,7 +23,8 @@ def _run_collector(spec: Any, profiles, dt_from, dt_to) -> Tuple[List[Dict[str, 
         status = {"enabled": True, "reason": getattr(events, "note", "") or spec.reason or "", "events": len(events)}
     except Exception as exc:
         events = []
-        status = {"enabled": False, "reason": f"collector error: {exc}", "events": 0}
+        # `failed` tells a source that broke from one the person switched off.
+        status = {"enabled": False, "failed": True, "reason": f"collector error: {exc}", "events": 0}
     return events, {**status, "seconds": round(perf_counter() - started, 3)}
 
 

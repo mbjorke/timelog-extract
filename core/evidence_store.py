@@ -36,10 +36,7 @@ from core.evidence_record import (
     compute_evidence_fingerprint,
     evidence_record_from_event,
 )
-from core.sources import GIT_COMMITS_SOURCE, canonical_source_name
-
-#: Sources whose stored detail is a page title.
-WEB_PAGE_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+from core.sources import GIT_COMMITS_SOURCE, WEB_PAGE_SOURCES, canonical_source_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -487,6 +484,9 @@ def replay_into_events(
                 "replayed": True,
             }
         )
+        # Older records do not say whether the page was mail or a calendar, so assume it was.
+        if canon_source in WEB_PAGE_SOURCES and rec.get("private_title") is not False:
+            restored[-1]["private_title"] = True
     return list(live_events) + restored, len(restored)
 
 
@@ -520,12 +520,13 @@ def _belongs_in_every_report(event: Dict[str, Any], collector_status: Dict[str, 
 
     Not commits from the hook, which no live source shows: they include commits by
     cloud agents, and once turned a 1.6 h day into 9.8 h (#606). Not a source that
-    is switched off for this report either.
+    is switched off for this report either; one that could not be read is not switched off.
     """
     source = event["source"]
     if source == GIT_COMMITS_SOURCE:
         return False
-    return bool((collector_status.get(source) or {}).get("enabled", True))
+    status = collector_status.get("Chrome" if source in WEB_PAGE_SOURCES else source) or {}
+    return bool(status.get("enabled", True) or status.get("failed"))
 
 
 def _current_project(event: Dict[str, Any], profiles: List[Dict[str, Any]], classify: Any) -> str:

@@ -21,7 +21,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from core.sources import get_source_role
+from core.sources import WEB_PAGE_SOURCES, get_source_role
 
 EVIDENCE_SCHEMA_VERSION = 1
 
@@ -104,5 +104,8 @@ def evidence_record_from_event(
         "source_role": get_source_role(source),
         "prev_hash": prev_hash,
     }
+    if source in WEB_PAGE_SOURCES:
+        # Said either way: a record without it is older, and its title may be somebody's mail.
+        record["private_title"] = bool(event.get("private_title"))
     record["content_hash"] = compute_content_hash(record)
     return record

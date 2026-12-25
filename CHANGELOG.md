@@ -2,6 +2,9 @@
 
 ## 0.9.0 - 2026-12-26
 
+- Fix: hours approved before a project was renamed count again. When the earlier name
+  is among the project's `aliases`, they are in the invoice basis and drafts under the
+  name it has now, and Gittan no longer asks about those days a second time.
 - Upgrading: `gittan serve` fetches web view 0.4.0 by itself when an older one is
   installed.
 - Feat: `gittan lovable connect` signs in to your own Lovable account in the

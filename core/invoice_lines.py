@@ -62,7 +62,8 @@ LABELS = {
 
 _ANSWER_RE = re.compile(r"^[\s*-]*(\d{1,3})\s*(?:[:|]|[.)](?=\s))\s*(.*)$")
 _LEADING_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.?(?:\d{4})?)\s*[,:·-]\s*")
-_CURRENCY = r"(?:[€$£]|\b(?:eur|euros?|sek|kr|kronor(?:s|na)?|usd|dollars?|gbp|pounds?|nok|dkk)\b)"
+# No letter may touch a currency word, but a digit may: "500kr", "EUR95".
+_CURRENCY = r"(?:[€$£]|(?<![^\W\d_])(?:eur|euros?|sek|t?kr|kronor(?:s|na)?|usd|dollars?|gbp|pounds?|nok|dkk)(?![^\W\d_]))"
 _TIME = r"(?:h|tim|timm(?:e|es|en|ar|ars|arna|arnas)|hours?|hrs?|min|minut(?:s|en|er|ers|erna)?|minutes?)\b"
 _NUMBER = r"\d(?:[\d\s.,]*\d)?"
 _WORDS = (
@@ -73,8 +74,10 @@ _WORDS = (
 _AMOUNT_RE = re.compile(
     rf"{_CURRENCY}\s*{_NUMBER}|{_NUMBER}\s*(?:{_CURRENCY}|{_TIME})|{_WORDS}\s+{_TIME}|[€$£]", re.IGNORECASE
 )
-#: Money alone: "300 €", "EUR 95", "$50".
-_MONEY_RE = re.compile(rf"{_CURRENCY}\s*{_NUMBER}|{_NUMBER}\s*{_CURRENCY}|[€$£]", re.IGNORECASE)
+#: Money alone: "300 €", "EUR 95", "$50", "5k€", "300:-".
+_MONEY_RE = re.compile(
+    rf"{_CURRENCY}\s*{_NUMBER}(?:\s*k\b)?|{_NUMBER}\s*(?:k\s*)?{_CURRENCY}|{_NUMBER}\s*[:,]-|[€$£]", re.IGNORECASE
+)
 
 
 class InvoiceLinesError(ValueError):
@@ -113,7 +116,8 @@ def _masked(text: str) -> str:
 
 def without_prices(text: str) -> str:
     """Sums of money become "…"; hours and the rest of the line stay."""
-    return _MONEY_RE.sub("…", text)
+    # Line by line, or a currency would take the hours that start the next line.
+    return "\n".join(_MONEY_RE.sub("…", line) for line in text.splitlines())
 
 
 def _customer_keys(billing: Dict[str, Any], owner: tuple[Optional[str], str]) -> List[str]:

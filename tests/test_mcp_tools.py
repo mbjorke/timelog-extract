@@ -18,6 +18,7 @@ from core import bridge_report_cache
 from core.block_edits import BlockEdit, append_block_edits
 from core.bridge_reported import plan_reported
 from core.intent_store import read_intents
+from core.invoice_lines import without_prices
 from core.mcp_hours import Block, parse_period
 from core.mcp_protocol import ToolError
 from core.mcp_tools import McpConfig, build_server
@@ -404,6 +405,21 @@ class McpToolsTests(unittest.TestCase):
     def test_the_rules_keep_hours_and_lose_prices(self):
         rules = self._writing(report="Fixed fee €300 a month covers 3 h of upkeep.\nThe rest is 95 EUR/h, once 1 200,50 kr.")["report_rules"]
         self.assertEqual(rules, "Fixed fee … a month covers 3 h of upkeep.\nThe rest is …/h, once ….")
+
+    def test_removing_prices_leaves_the_hours_around_them(self):
+        for text, want in {
+            "Currency: EUR\n3 h of upkeep are free": "Currency: EUR\n3 h of upkeep are free",
+            "Round up to 15\n95 EUR/h": "Round up to 15\n…/h",
+            "300:- or 5k€ or 500kr or EUR95 or 5 tkr": "… or … or … or … or …",
+            "Krister gets 3 h, room 12": "Krister gets 3 h, room 12",
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(without_prices(text), want)
+
+    def test_the_place_of_the_rules_does_not_show_the_user_name(self):
+        with patch.object(Path, "home", return_value=self.home):
+            self.assertEqual(self._writing()["rules_file"], "~/invoice/customers/client-a.report.md")
+        self.assertEqual(self._writing()["rules_file"], str(self.home / "invoice" / "customers" / "client-a.report.md"))
 
     def test_earlier_lines_are_this_customers_own_and_have_no_amounts(self):
         def accepted(day, project, customer, text):

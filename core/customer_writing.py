@@ -25,6 +25,14 @@ _LOGGER = logging.getLogger(__name__)
 MAX_REPORT_CHARS = 12000
 
 
+def _shown(path: Path) -> str:
+    """The path with ``~`` for the home folder, so the person's user name stays here."""
+    try:
+        return f"~/{path.relative_to(Path.home()).as_posix()}"
+    except (ValueError, RuntimeError):
+        return str(path)
+
+
 def _report_rules(path: Path) -> Dict[str, Any]:
     try:
         text = without_prices(path.read_text(encoding="utf-8")).strip()
@@ -58,7 +66,7 @@ def writing_for(customer_keys: Iterable[str], data_dir: Optional[Path] = None) -
         return {}
     [owner] = owners
     path = customers_dir(data_dir) / f"{owner.slug}.report.md"
-    out: Dict[str, Any] = {"rules_file": str(path), **_report_rules(path)}
+    out: Dict[str, Any] = {"rules_file": _shown(path), **_report_rules(path)}
     style = style_notes(owner.slug, data_dir)
     if style:
         out["line_style"] = style

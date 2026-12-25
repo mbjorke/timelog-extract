@@ -19,6 +19,7 @@ from core.block_edits import BlockEdit, append_block_edits
 from core.bridge_reported import plan_reported
 from core.intent_store import read_intents
 from core.invoice_lines import without_prices
+from core.invoiced_time import Invoiced, InvoicedRow, record_invoiced
 from core.mcp_hours import Block, parse_period
 from core.mcp_protocol import ToolError
 from core.mcp_tools import McpConfig, build_server
@@ -161,6 +162,16 @@ class McpToolsTests(unittest.TestCase):
         self.assertNotIn("price", json.dumps(out["rows"]))
         self.assertIsNone(out["next_action"])
         self.assertNotIn("warnings", out)
+
+    def test_hours_already_invoiced_are_not_offered_again(self):
+        self.confirm((f"alpha-web@{MON}=3.50", "approve", None))
+        row = InvoicedRow("alpha-web", MON, 3.0)
+        record_invoiced(Invoiced("file", "client-a", "Client A Ltd", MON, MON, (row,)), self.home)
+        out = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")
+        self.assertEqual((out["total_hours"], out["already_invoiced_hours"]), (0.5, 3.0))
+        record_invoiced(Invoiced("nocfo", "client-a", "Client A Ltd", MON, MON, (InvoicedRow("alpha-web", MON, 0.5),), ref="900"), self.home)
+        out = self.call("gittan_invoice_basis", customer="client-a", period="2026-11")
+        self.assertEqual((out["rows"], out["next_action"]), ([], None))
 
     def test_other_hours_and_a_changed_mind(self):
         handle = f"alpha-web@{MON}=3.50"

@@ -124,6 +124,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": "Lovable Desktop history database not found"
     },
+    "Safari": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Safari history is only available on macOS"
+    },
     "Screen Time": {
       "days": 0,
       "enabled": false,

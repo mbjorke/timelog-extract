@@ -118,8 +118,8 @@ def _title_index_path(home: Path) -> Path:
     return data_dir / "cache" / "lovable-titles.json"
 
 
-def _read_title_index(path: Path, cache_dir: Path) -> tuple[dict[str, str], float]:
-    """Remembered titles and the time up to which files are already read."""
+def _read_title_index(path: Path, cache_dir: Path) -> tuple[dict[str, tuple[str, float]], float]:
+    """Remembered titles, each with the time of its response, and the time up to which files are read."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -135,7 +135,10 @@ def _read_title_index(path: Path, cache_dir: Path) -> tuple[dict[str, str], floa
         return {}, 0.0
     if read_until > time.time():  # the clock was moved back; do not skip files
         return {}, 0.0
-    return {str(uuid): str(title) for uuid, title in titles.items()}, float(read_until)
+    try:
+        return {str(uuid): (str(title), float(seen)) for uuid, (title, seen) in titles.items()}, float(read_until)
+    except (TypeError, ValueError):
+        return {}, 0.0
 
 
 def _titles_from_search_body(body: bytes) -> dict[str, str]:
@@ -173,10 +176,13 @@ def load_lovable_project_titles(home: Path, *, raw_cache: dict | None = None) ->
     titles, read_until = _read_title_index(index_path, cache_dir)
     started = time.time()
     changed = [(stat.st_mtime, name) for name, stat in _cache_files(cache_dir) if stat.st_mtime >= read_until]
-    for _mtime, name in sorted(changed):
+    for mtime, name in sorted(changed):
         entry = read_cache_entry(cache_dir / name, key_substr=_PROJECTS_SEARCH_MARKER, raw_cache=raw_cache)
         if entry is not None:
-            titles.update(_titles_from_search_body(entry.body))
+            for uuid, title in _titles_from_search_body(entry.body).items():
+                # An older response can be read again after the newer one is gone.
+                if uuid not in titles or mtime >= titles[uuid][1]:
+                    titles[uuid] = (title, mtime)
     # Without brotli the responses could not be read: scan again once it is there.
     if changed and codec_available()["brotli"]:
         try:
@@ -193,7 +199,7 @@ def load_lovable_project_titles(home: Path, *, raw_cache: dict | None = None) ->
             )
         except (OSError, StoreError):
             pass  # only a speed-up; the next report scans again
-    return titles
+    return {uuid: title for uuid, (title, _seen) in titles.items()}
 
 
 def _tiba_titles_from_bytes(raw: bytes) -> dict[str, str]:

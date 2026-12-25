@@ -168,6 +168,14 @@ class LovableCacheTests(unittest.TestCase):
                 (cache_dir / "new_0").write_bytes(search("Saimaa"))
                 self.assertEqual(load_lovable_project_titles(home), {_PROJECT_ALPHA: "Saimaa"})
                 self.assertEqual(read, ["new_0"])
+                # Lovable drops the newer response, and an older one is read again.
+                recent = datetime.now(timezone.utc).timestamp() - 30
+                (cache_dir / "new_0").unlink()
+                (cache_dir / "older_0").write_bytes(search("Kettu"))
+                os.utime(cache_dir / "older_0", (recent, recent))
+                self.assertEqual(load_lovable_project_titles(home), {_PROJECT_ALPHA: "Saimaa"})
+                (cache_dir / "older_0").unlink()
+                (cache_dir / "last_0").write_bytes(search("Saimaa"))
             index = home / ".gittan" / "cache" / "lovable-titles.json"
             self.assertEqual(index.stat().st_mode & 0o777, 0o600)
             index.write_text("not json", encoding="utf-8")

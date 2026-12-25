@@ -5,12 +5,12 @@ activity in Gittan with safe defaults, strict privacy, and clear diagnostics.
 
 ## Traceability
 
-- story_id: GH-TEAMS
+- story_id: GH-673
 - spec_status: approved
 - implementation_status: built
 - created_at: 2026-12-25
 - last_updated_at: 2026-12-25
-- implementation.pr: pending
+- implementation.pr: #669
 - implementation.branch: cursor/teams-source-collector-d710
 - implementation.commits: []
 - validation.evidence: tests/test_collectors_teams.py, tests/test_doctor_source_rows.py, tests/test_doctor_collector_rows.py; fixture report collector_status Microsoft Teams enabled with 1 event

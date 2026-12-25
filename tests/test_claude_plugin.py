@@ -70,7 +70,7 @@ class StartFileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             done = self._start(Path(tmp), "/nowhere")
         self.assertEqual((done.returncode, done.stdout), (1, ""))
-        self.assertIn("not installed", done.stderr)
+        self.assertIn("gittan mcp-setup", done.stderr)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ Look for the tools whose names contain `gittan_` (search for them if your tools 
 If there are none, say that Gittan is not connected here, and give only the line that fits:
 
 - **An ordinary chat in the Claude desktop app:** install Gittan from https://gittan.sh, run `gittan mcp-setup claude-desktop` in a terminal, then quit and reopen Claude. A plugin cannot start programs in ordinary chats, so this step is needed there.
-- **Claude Code, or Cowork on the person's computer:** install Gittan from https://gittan.sh and start a new session. If it is installed, it is probably too old: `gittan mcp --help` has to work.
+- **Claude Code, or Cowork on the person's computer:** install Gittan from https://gittan.sh and start a new session. If it is installed, `gittan mcp --help` has to work in a terminal; otherwise it is too old. If that works, the plugin does not find the program: run `gittan mcp-setup claude-code` (in Cowork: `gittan mcp-setup claude-desktop`) and start again.
 - **The web, a phone, or a session in the cloud:** it cannot work there, because the hours are read on the person's own computer.
 
 Then stop. Do not estimate hours from the conversation, the calendar or git, and do not run `gittan` in a terminal instead: other commands count differently and cannot save the person's answers.

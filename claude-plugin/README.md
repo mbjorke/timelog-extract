@@ -19,6 +19,9 @@ way from suggested hours to an invoice basis.
 
 Gittan on the same computer, in a version that has `gittan mcp` (newer than 0.7.0).
 The plugin starts the program you installed. It does not download or install anything.
+It looks on the PATH and in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
+If yours is somewhere else, as after `pip install --user` on a Mac, run
+`gittan mcp-setup claude-code` or `gittan mcp-setup claude-desktop` once: it saves the exact place.
 
 | Where you use Claude | What to do |
 | --- | --- |

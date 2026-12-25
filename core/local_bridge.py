@@ -555,6 +555,15 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             return 200, toggl_entries(body, config.projects_config)
         except BadRequest as exc:
             return 400, {"error": str(exc)}
+    if route in ("toggl-projects", "toggl-add"):
+        from core.bridge_toggl_add import handle_toggl_add, toggl_projects
+
+        try:
+            if route == "toggl-projects":
+                return 200, toggl_projects(config.projects_config)
+            return 200, handle_toggl_add(body, config.projects_config, config.lock)
+        except BadRequest as exc:
+            return 400, {"error": str(exc)}
     if route == "integration-keys":
         from core.integration_keys import handle_integration_keys
 

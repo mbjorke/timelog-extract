@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from collectors.toggl import TogglCredentials
 from core.toggl_oplog import (
     list_ops,
+    mark_rolled_back,
     new_op_id,
     oplog_path,
     payload_hash,
@@ -54,6 +57,24 @@ class OpLogWriteReadTests(unittest.TestCase):
             self.assertEqual({r.entry_id for r in rows}, {"e1", "e2"})
             self.assertTrue(all(not r.rolled_back for r in rows))
             self.assertTrue(oplog_path(home).is_file())
+
+    def test_a_push_during_a_rollback_keeps_its_row(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            _record(home, "old", "e1")
+            pushes = []
+
+            def read_then_push(at):
+                rows = read_oplog(at)
+                pushes.append(threading.Thread(target=_record, args=(home, "new", "e2")))
+                pushes[0].start()
+                pushes[0].join(0.2)  # time enough to append, were it let in
+                return rows
+
+            with patch("core.toggl_oplog.read_oplog", read_then_push):
+                mark_rolled_back("old", {"e1"}, home=home)
+            pushes[0].join()
+            self.assertEqual({r.entry_id: r.rolled_back for r in read_oplog(home)}, {"e1": True, "e2": False})
 
     def test_corrupt_line_is_skipped(self):
         with tempfile.TemporaryDirectory() as d:

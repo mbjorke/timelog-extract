@@ -27,6 +27,12 @@
 - Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
   show which hours a change would move, and save it after your answer, with a
   backup and a way to undo it.
+- Feat: `/__gittan/toggl-add` puts the hours missing in Toggl into Toggl at the
+  time they happened, and takes them out again. Toggl is read right before
+  writing, so an hour that is already there is never added twice.
+  `/__gittan/toggl-projects` lists the projects to choose from; the choice is
+  saved as `toggl_project_id`. `gittan toggl-sync` skips a project and day that
+  already has hours added this way.
 - Fix: reports no longer shrink as other apps delete their history. When
   `"shadow_log": "on"` keeps Gittan's own copy, `gittan report`, the web view and
   `gittan mcp` now count it (`--shadow-replay auto`, the new default). **Older

@@ -27,6 +27,9 @@
 - Feat: `gittan mcp` can say why hours landed on a project, point out risky rules,
   show which hours a change would move, and save it after your answer, with a
   backup and a way to undo it.
+- Feat: `gittan mcp` can add work Gittan cannot see, such as a meeting or a call
+  (`gittan_add_time`). It needs the day, the hours and what was done, counts as
+  approved, and can be changed or removed the same way.
 - Fix: reports no longer shrink as other apps delete their history. When
   `"shadow_log": "on"` keeps Gittan's own copy, `gittan report`, the web view and
   `gittan mcp` now count it (`--shadow-replay auto`, the new default). **Older

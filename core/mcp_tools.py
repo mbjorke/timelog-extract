@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core import mcp_rules
-from core.bridge_reported import BadRequest, ReportedApprovalItem, plan_reported
+from core.bridge_reported import BadRequest, ReportedApprovalItem, parse_text, plan_reported
 from core.mcp_hours import (
     PERIOD_HELP,
     UNCATEGORIZED,
@@ -52,6 +52,7 @@ from core.reported_time import (
 
 VIA = "mcp"
 MAX_TARGETS = 100
+MAX_ENTRIES = 40
 MAX_SESSIONS = 40
 MAX_QUOTE = 1000
 KEPT_BY_APPS_DAYS = 30
@@ -69,6 +70,9 @@ rather than running the gittan command in a terminal: the answers are the same h
 Hours are "observed" until the person approves them. Only approved hours may go on an invoice. \
 The usual way to an invoice: gittan_reported_proposals, show the days, ask, \
 gittan_reported_confirm with the person's answer, gittan_invoice_basis.
+
+Gittan cannot see meetings, phone calls or work on paper. When the person says how long such work took, save it \
+with gittan_add_time. Time Gittan did see is corrected with gittan_reported_confirm instead, or it is billed twice.
 
 Hours land on a project by its rules: words and web addresses. The person need not know them. When they \
 say hours are on the wrong project, or ask why: gittan_explain_hours, then gittan_preview_rule_change. \
@@ -140,16 +144,16 @@ class GittanTools:
             load_report(self.config.runner, self.config.projects_config, self.config.data_dir, start, end, fresh=fresh)
         )
 
-    def _rows(self, args: Dict[str, Any]) -> Tuple[str, str, List[ProjectDay], Directory]:
+    def _rows(self, args: Dict[str, Any]) -> Tuple[str, str, List[ProjectDay], Directory, Optional[Set[str]]]:
         start, end = parse_period(args["period"])
         blocks = self._blocks(start, end)
         latest = latest_by_id(load_records(data_dir=self.config.data_dir)).values()
         rows = project_days(blocks, latest)
         directory = self._directory(*(row.project for row in rows))
-        if args.get("name") is not None:
-            wanted = set(directory.find(args["name"]))
+        wanted = set(directory.find(args["name"])) if args.get("name") is not None else None
+        if wanted is not None:
             rows = [row for row in rows if row.project in wanted]
-        return start, end, rows, directory
+        return start, end, rows, directory, wanted
 
     def _too_low(self, start: str) -> Dict[str, str]:
         """A warning when apps may have deleted what they knew about these days, and Gittan kept no copy."""
@@ -163,6 +167,17 @@ class GittanTools:
             'keeps no copy unless "shadow_log": "on" is set in timelog_projects.json. Say so before the person approves them.'
         }
 
+    def _added(self, start: str, end: str, directory: Directory, projects: Optional[Set[str]]) -> Dict[str, Any]:
+        """Time the person added themselves. It is approved already and is in no observed hours."""
+        rows = [
+            {"day": r.date, "project": r.project, "customer": directory.customer(r.project), "hours": _hours(r.hours), "description": r.note}
+            for r in latest_by_id(load_records(data_dir=self.config.data_dir)).values()
+            if r.source == "manual" and r.state in REPORTED_STATES and start <= r.date <= end
+            and (projects is None or r.project in projects)
+        ]
+        rows.sort(key=lambda row: (row["day"], row["project"]))
+        return {"added_by_person": rows, "added_hours": _hours(sum(r["hours"] for r in rows))} if rows else {}
+
     # --- tools ----------------------------------------------------------------
 
     def list_projects(self, _args: Dict[str, Any]) -> Dict[str, Any]:
@@ -173,7 +188,7 @@ class GittanTools:
         return {"projects": projects, **_next("gittan_report", "Ask for the hours of a period, for all or one of these.")}
 
     def report(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        start, end, rows, directory = self._rows(args)
+        start, end, rows, directory, wanted = self._rows(args)
         with_titles = args.get("include_titles") is True
         per_project: Dict[str, List[ProjectDay]] = defaultdict(list)
         per_day: Dict[str, float] = defaultdict(float)
@@ -200,6 +215,7 @@ class GittanTools:
             "observed_hours": _hours(sum(per_day.values())),
             "projects": projects,
             "hours_per_day": {day: _hours(h) for day, h in sorted(per_day.items())},
+            **self._added(start, end, directory, wanted),
             **self._too_low(start),
         }
         if not rows:
@@ -423,7 +439,7 @@ class GittanTools:
         bridge_report_cache.clear(self.config.data_dir)
 
     def proposals(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        start, end, rows, directory = self._rows(args)
+        start, end, rows, directory, wanted = self._rows(args)
         everything = args.get("include_decided") is True
         with_titles = args.get("include_titles") is True
         waiting, decided = [], []
@@ -452,6 +468,7 @@ class GittanTools:
             "already_decided": len(decided),
             "hours_without_project": _hours(no_project),
             "chats_without_project": len(self._unsorted_chats({"from": start, "to": end})["sessions"]),
+            **self._added(start, end, directory, wanted),
             **self._too_low(start),
         }
         if everything:
@@ -534,6 +551,71 @@ class GittanTools:
             **_next("gittan_invoice_basis", "Tell the person what was saved. The invoice basis for the customer can be collected when the period is complete."),
         }
 
+    def add_time(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        quote = _quote(args)
+        entries = args["entries"]
+        if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_ENTRIES:
+            raise ToolError(f"entries must be a list of 1-{MAX_ENTRIES} objects. Nothing was saved.")
+        directory = self._directory()
+        problems: List[Dict[str, Any]] = []
+        wanted: List[Tuple[int, str, str, float, str, bool]] = []
+        for number, entry in enumerate(entries, 1):
+            try:
+                wanted.append((number, *_parse_entry(entry, directory)))
+            except (ToolError, BadRequest) as exc:
+                problems.append({"entry": number, "reason": str(exc), **getattr(exc, "details", {})})
+        if problems:
+            raise ToolError("Nothing was saved.", problems=problems)
+        if len({(project, day, text.casefold()) for _, project, day, _, text, _ in wanted}) != len(wanted):
+            raise ToolError("two entries have the same project, day and description. Add them up, or describe them apart. Nothing was saved.")
+        saved: List[Dict[str, Any]] = []
+
+        def plan(latest: Dict[str, ReportedTimeRecord]) -> List[ReportedTimeRecord]:
+            planned: List[ReportedTimeRecord] = []
+            for number, project, day, hours, text, change in wanted:
+                own = [
+                    r for r in latest.values()
+                    if r.source == "manual" and r.state in REPORTED_STATES and (r.project, r.date) == (project, day)
+                    and r.note.strip().casefold() == text.casefold()
+                ]
+                if change and len(own) != 1:
+                    reason = "is not saved, so there is nothing to change" if not own else "is saved for more than one Jira issue, so it cannot be changed here"
+                    problems.append({"entry": number, "reason": f"{text!r} for {project} on {day} {reason}"})
+                    continue
+                if own and not change:
+                    problems.append({
+                        "entry": number,
+                        "reason": f"{text!r} for {project} on {day} is saved already, with {_hours(sum(r.hours for r in own))} h. "
+                        "Ask the person: the same work, other hours for it (change_saved), or more work that needs its own description?",
+                    })
+                    continue
+                old = own[0] if own else None
+                rec = ReportedTimeRecord(
+                    day, project, hours or (old.hours if old else hours), "manual", "confirmed" if hours else "dismissed",
+                    note=old.note if old else text, issue_key=old.issue_key if old else None, id=old.id if old else "",
+                    via=VIA, answer_quote=quote,
+                )
+                latest[rec.id] = rec
+                planned.append(rec)
+                saved.append({
+                    "day": day, "project": project, "customer": directory.customer(project), "hours": hours, "description": rec.note,
+                    "state": "changed" if old and hours else "added" if hours else "removed",
+                })
+            for project, day in sorted({(project, day) for _, project, day, _, _, change in wanted if not change}):
+                total = sum(r.hours for r in latest.values() if r.state in REPORTED_STATES and r.date == day)
+                if round(total, 2) > 24:
+                    problems.append({"day": day, "reason": f"the approved and added hours of {day} would be {_hours(total)} h"})
+                    break
+            if problems:
+                raise ToolError("Nothing was saved.", problems=problems)
+            return planned
+
+        update_records(plan, data_dir=self.config.data_dir)
+        return {
+            "saved": saved,
+            **_next("gittan_invoice_basis", "Tell the person what was saved. It counts as approved and is in the invoice basis, with the description as text. To change or remove it, send the same day, project and description with change_saved."),
+        }
+
     def invoice_basis(self, args: Dict[str, Any]) -> Dict[str, Any]:
         from core.block_edits import invoice_texts
 
@@ -550,7 +632,7 @@ class GittanTools:
             {
                 "date": day,
                 "project": project,
-                "description": texts.get((project, day)) or ", ".join([project, *notes[(project, day)]]),
+                "description": ", ".join([texts.get((project, day)) or project, *notes[(project, day)]]),
                 "hours": _hours(hours),
             }
             for (project, day), hours in sorted(
@@ -651,6 +733,33 @@ class GittanTools:
                     "answer_quote": _QUOTE,
                 },
                 ("targets", "answer_quote"), writes=True,
+            ),
+            Tool(
+                "gittan_add_time", "Add time Gittan did not see",
+                "Saves work the person says they did away from what Gittan can see: a meeting, a call, work on paper or on another "
+                "computer. Ask for the day, the hours and what was done; never fill in or guess any of them. If Gittan saw time for the "
+                "project that day, ask first whether this work is part of it: then change those hours with gittan_reported_confirm instead. "
+                "Saved time counts as approved. If one entry is wrong, nothing is saved. Also changes or removes time added earlier.",
+                self.add_time,
+                {
+                    "entries": {
+                        "type": "array", "minItems": 1, "maxItems": MAX_ENTRIES,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "day": {"type": "string", "description": "today, yesterday or 2026-11-20."},
+                                "project": {"type": "string", "description": "The project or customer, as the person says it."},
+                                "hours": {"type": "number", "minimum": 0, "maximum": 24, "description": "As the person said. 0 removes an entry, together with change_saved."},
+                                "description": {"type": "string", "maxLength": 200, "description": "What was done, in the person's words. The customer may read it on the invoice."},
+                                "change_saved": {"type": "boolean", "description": "Give an entry that is saved already, with the same day, project and description, these hours."},
+                            },
+                            "required": ["day", "project", "hours", "description"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "answer_quote": _QUOTE,
+                },
+                ("entries", "answer_quote"), writes=True,
             ),
             Tool(
                 "gittan_invoice_basis", "Invoice basis for a customer",
@@ -760,6 +869,25 @@ def _parse_target(target: Any) -> Tuple[str, str, float, bool, Optional[float]]:
             raise ToolError("hours must be a number above 0 and at most 24")
         hours = round(float(hours), 2)
     return match.group(1), day, float(match.group(3)), action == "approve", hours
+
+
+def _parse_entry(entry: Any, directory: Directory) -> Tuple[str, str, float, str, bool]:
+    """``(project, day, hours, description, change a saved entry)``"""
+    if not isinstance(entry, dict):
+        raise ToolError("an entry must be an object with day, project, hours and description")
+    start, end = parse_period(entry.get("day"))
+    if start != end:
+        raise ToolError("day must be one day, such as 2026-11-20")
+    change = entry.get("change_saved") is True
+    hours = entry.get("hours")
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not (0.01 <= hours <= 24 or (change and hours == 0)):
+        raise ToolError("hours must be a number above 0 and at most 24")
+    description = entry.get("description")
+    text = parse_text(" ".join(description.split()) if isinstance(description, str) else description, "description")
+    projects = directory.find(entry.get("project") or "")
+    if len(projects) > 1:
+        raise ToolError("this customer has more than one project. Ask the person which one it was.", candidates=projects)
+    return projects[0], start, round(float(hours), 2), text, change
 
 
 def build_server(config: McpConfig) -> McpServer:

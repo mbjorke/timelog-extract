@@ -15,6 +15,8 @@ way from suggested hours to an invoice basis.
 - "What should I invoice?" Claude collects your approved hours as rows with date,
   description and hours. If your accounting tool is connected to Claude, it can put
   them in a draft there after you say yes.
+- "Write the email to Customer A for November." Claude writes what the hours went to, in the
+  way you usually write to that customer, and a list per day if you want one. You send it yourself.
 
 ## What you need
 

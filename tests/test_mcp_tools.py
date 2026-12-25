@@ -15,8 +15,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core import bridge_report_cache
+from core.block_edits import BlockEdit, append_block_edits
 from core.bridge_reported import plan_reported
 from core.intent_store import read_intents
+from core.invoice_lines import without_prices
 from core.mcp_hours import Block, parse_period
 from core.mcp_protocol import ToolError
 from core.mcp_tools import McpConfig, build_server
@@ -386,6 +388,67 @@ class McpToolsTests(unittest.TestCase):
         self.assertEqual([r["project"] for r in out["rows"]], ["alpha-web"])
         out = self.call("gittan_invoice_basis", fails=True, customer="Client A Ltd", period="2026-11")
         self.assertEqual(out["candidates"], ["client-a", "client-b"])
+
+    def _writing(self, **files):
+        for name, text in files.items():
+            (self.home / "invoice" / "customers" / f"client-a.{name}.md").write_text(text, encoding="utf-8")
+        append_record(ReportedTimeRecord(MON, "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)
+        return self.call("gittan_invoice_basis", customer="client-a", period="2026-11", include_writing=True)["writing"]
+
+    def test_the_customers_rules_come_only_when_asked_for(self):
+        writing = self._writing(report="To: Kim\nRound to quarter hours", style="Say integration, not deploy")
+        self.assertEqual(writing["report_rules"], "To: Kim\nRound to quarter hours")
+        self.assertEqual(writing["line_style"], "Say integration, not deploy")
+        self.assertTrue(writing["rules_file"].endswith("client-a.report.md"))
+        self.assertNotIn("writing", self.call("gittan_invoice_basis", customer="client-a", period="2026-11"))
+
+    def test_the_rules_keep_hours_and_lose_prices(self):
+        rules = self._writing(report="Fixed fee €300 a month covers 3 h of upkeep.\nThe rest is 95 EUR/h, once 1 200,50 kr.")["report_rules"]
+        self.assertEqual(rules, "Fixed fee … a month covers 3 h of upkeep.\nThe rest is …/h, once ….")
+
+    def test_removing_prices_leaves_the_hours_around_them(self):
+        for text, want in {
+            "Currency: EUR\n3 h of upkeep are free": "Currency: EUR\n3 h of upkeep are free",
+            "Round up to 15\n95 EUR/h": "Round up to 15\n…/h",
+            "300:- or 5k€ or 500kr or EUR95 or 5 tkr": "… or … or … or … or …",
+            "Monthly fee EUR 300, 3 h included": "Monthly fee …, 3 h included",
+            "3 h, 300 EUR and 95 € 3 h": "3 h, … and … 3 h",
+            "CHF 1'200.50, 1.200,50 kr, 12 000 PLN, ¥900, 300.-": "…, …, …, …, …",
+            "CAD 3D modelling, CAD 300, CAD 3": "CAD 3D modelling, …, …",
+            "API 2.0.2, Ron 3 h, try 4 h": "API 2.0.2, Ron 3 h, try 4 h",
+            "Krister gets 3 h, room 12": "Krister gets 3 h, room 12",
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(without_prices(text), want)
+
+    def test_the_place_of_the_rules_does_not_show_the_user_name(self):
+        with patch.object(Path, "home", return_value=self.home):
+            self.assertEqual(self._writing()["rules_file"], "~/invoice/customers/client-a.report.md")
+        self.assertEqual(self._writing()["rules_file"], str(self.home / "invoice" / "customers" / "client-a.report.md"))
+
+    def test_earlier_lines_are_this_customers_own_and_have_no_amounts(self):
+        def accepted(day, project, customer, text):
+            ref = f"{day}T0900"
+            append_record(ReportedTimeRecord(day, project, 1.0, "session", "confirmed", origin_ref=[ref]), data_dir=self.home)
+            append_block_edits([BlockEdit(ref=ref, text=text, customer=customer)], data_dir=self.home)
+
+        accepted("2026-10-05", "alpha-web", "client-a", "Search page, first version")
+        accepted("2026-10-06", "alpha-web", "client-a", "Workshop 500 €")
+        accepted("2026-10-07", "beta-one", "client-b", "Secret work for B")
+        self.assertEqual(self._writing()["earlier_lines"], ["Search page, first version"])
+
+    def test_rules_that_are_cut_or_unreadable_say_so(self):
+        self.assertIn("missing", self._writing(report="x" * 12001)["problem"])
+        (self.home / "invoice" / "customers" / "client-a.report.md").write_bytes(b"\xff\xfe\xff")
+        out = self.call("gittan_invoice_basis", customer="client-a", period="2026-11", include_writing=True)
+        self.assertIn("could not be read", out["writing"]["problem"])
+        self.assertNotIn("report_rules", out["writing"])
+
+    def test_no_rules_when_the_projects_have_different_customers(self):
+        from core.customer_writing import writing_for
+
+        self._writing(report="To: Kim")
+        self.assertEqual(writing_for(["client-a", "client-b"], self.home), {})
 
     def test_a_draft_that_was_turned_down_gives_no_warning(self):
         append_record(ReportedTimeRecord(MON, "alpha-web", 1.0, "manual", "confirmed", note="n"), data_dir=self.home)

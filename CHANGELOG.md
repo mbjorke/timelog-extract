@@ -18,6 +18,10 @@
   stored. Agents a program started, such as reviewers of every pull request, are
   kept apart from your hours and listed per project in the web view. See
   `docs/runbooks/cloud-agents.md`.
+- Feat: the Claude plugin writes the email that tells a customer what the hours went
+  to, and a list per day. Your rules for each customer stay on your computer, in
+  `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or
+  a draft is to be written (`include_writing` in `gittan_invoice_basis`).
 
 ## 0.8.0 - 2026-12-25
 

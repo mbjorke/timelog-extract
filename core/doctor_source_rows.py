@@ -230,6 +230,41 @@ def add_jira_doctor_row(table: Table, jira_sync: str) -> None:
         )
 
 
+def add_teams_doctor_row(table: Table, teams_source: str) -> None:
+    """Append Microsoft Teams Graph/token status. Never prints the token."""
+    from pathlib import Path
+
+    from collectors.teams import resolve_teams_access_token, teams_source_enabled
+
+    args = argparse.Namespace(teams_source=teams_source)
+    enabled, reason = teams_source_enabled(args, home=Path.home())
+    token_present = bool(resolve_teams_access_token(args))
+    if teams_source == "off":
+        table.add_row(
+            "Teams Source",
+            NA_ICON,
+            f"[{STYLE_MUTED}]Disabled (off); enable with --teams-source auto[/{STYLE_MUTED}]",
+        )
+        return
+    if enabled:
+        source_note = "Graph token present" if token_present else "local History readable"
+        table.add_row(
+            "Teams Source",
+            OK_ICON,
+            f"[{STYLE_MUTED}]Enabled ({teams_source}) — {source_note} "
+            f"(docs/runbooks/teams-source.md)[/{STYLE_MUTED}]",
+        )
+        return
+    escaped_reason = markup.escape(reason or "no Graph token")
+    table.add_row(
+        "Teams Source",
+        NA_ICON,
+        f"[{STYLE_MUTED}]Not configured ({teams_source}); {escaped_reason}; "
+        f"set TEAMS_ACCESS_TOKEN or use local Teams History "
+        f"(docs/runbooks/teams-source.md)[/{STYLE_MUTED}]",
+    )
+
+
 def add_remote_api_doctor_rows(
     table: Table,
     *,
@@ -238,11 +273,13 @@ def add_remote_api_doctor_rows(
     toggl_source: str,
     jira_sync: str,
     offline: bool = False,
+    teams_source: str = "auto",
 ) -> None:
-    """Append GitHub, Toggl, and Jira API integration rows."""
+    """Append GitHub, Toggl, Jira, and Teams API integration rows."""
     add_gh_cli_doctor_row(table, offline=offline)
     add_github_doctor_row(table, gh_mode, github_user, offline=offline)
     add_toggl_doctor_row(table, toggl_source)
+    add_teams_doctor_row(table, teams_source)
     # Sync readiness is about credentials, not the read-source toggle, so it is
     # evaluated in "auto" mode independently of --toggl-source.
     add_toggl_sync_doctor_row(table, "auto")

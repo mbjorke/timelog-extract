@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
+  local classic and new-Teams History titles and timestamps, and optional Graph
+  chat topics and meeting subjects when `TEAMS_ACCESS_TOKEN` is set. Message
+  bodies are never collected. `gittan doctor` reports install, History, and
+  token state. See `docs/runbooks/teams-source.md`.
 - Feat: Gittan remembers which hours were invoiced, with text, price and where they
   went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
   are left out of the next NoCFO draft and of `gittan_invoice_basis`.

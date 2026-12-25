@@ -23,6 +23,13 @@ Jira worklog posting is available via `gittan jira-sync` (separate from source c
 
 Calendar is **opt-in and off by default** (`--calendar-source on`). It reads the local macOS Calendar database read-only (subscribed Google/iCloud calendars sync there too, so no per-provider API auth is needed) and requires **Full Disk Access**. You choose which calendars to read and assign an evidence **role per calendar** with `--calendar-names`, e.g. `--calendar-names "TimeReport:primary_claim,Work:scheduled_context"`; bare names default to `scheduled_context`. When `--calendar-source on` but no calendars are selected, the source is disabled with a clear reason. All-day events are excluded and recurring events are not expanded (only stored instances) in this first version. How calendar time is counted is defined by [`../specs/scheduled-reported-time-bridge.md`](../specs/scheduled-reported-time-bridge.md): an event in a `primary_claim` calendar counts its **full duration** as hours (a 09:00–11:00 block is 2.0 h; work evidence inside the block is merged, not added on top), while a `scheduled_context` event stays a point in time and never becomes hours on its own.
 
+Microsoft Teams defaults to **auto** (`--teams-source auto`). It reads local
+classic and new-Teams History (visit timestamps and page titles) and, when
+`TEAMS_ACCESS_TOKEN` or `MICROSOFT_GRAPH_TOKEN` is set, Graph chat topics and
+meeting subjects. Message bodies and `lastMessagePreview` are never requested.
+Missing install/token disables the source with a reason in `collector_status`.
+See [`../runbooks/teams-source.md`](../runbooks/teams-source.md).
+
 Timely Memory is **opt-in and off by default** (`--timely-memory-source on`). If the Timely Memory desktop tracker is installed, it keeps a local buffer of foreground samples on disk; Gittan can read that buffer **read-only** (WAL-safe copy, the third-party file is never written) as a **presence comparator** (`coverage_comparator` role, same class as Screen Time). Privacy: only sample **timestamps** are read — window titles, app names, and URLs in the buffer are never accessed, and nothing leaves the machine. The result is per-day presence hours in `collector_status` for coverage/gap comparison; it never creates classified project time and never affects billable totals. When the buffer is missing (app not installed or purged), the source reports "not found" and the report completes normally. Spec: [`../task-prompts/timely-memory-collector-spike-task.md`](../task-prompts/timely-memory-collector-spike-task.md).
 
 ## Per-collector status in JSON output

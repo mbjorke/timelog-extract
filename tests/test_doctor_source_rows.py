@@ -12,6 +12,7 @@ from core.doctor_source_rows import (
     add_github_doctor_row,
     add_jira_doctor_row,
     add_remote_api_doctor_rows,
+    add_teams_doctor_row,
     add_toggl_doctor_row,
 )
 from core.setup_github_env import GhCliAuthStatus
@@ -366,6 +367,41 @@ class AddJiraDoctorRowTests(unittest.TestCase):
         self.assertEqual(label, "Jira Sync")
         self.assertEqual(icon, NA_ICON)
         self.assertIn("off", msg)
+
+
+class AddTeamsDoctorRowTests(unittest.TestCase):
+    def test_teams_off_shows_disabled(self):
+        table, rows = _make_table()
+        add_teams_doctor_row(table, "off")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Teams Source")
+        self.assertEqual(icon, NA_ICON)
+        self.assertIn("Disabled", msg)
+
+    def test_teams_without_token_shows_not_configured_and_hides_secrets(self):
+        table, rows = _make_table()
+        with patch.dict(
+            "os.environ",
+            {"TEAMS_ACCESS_TOKEN": "", "MICROSOFT_GRAPH_TOKEN": ""},
+            clear=False,
+        ):
+            add_teams_doctor_row(table, "auto")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Teams Source")
+        self.assertEqual(icon, NA_ICON)
+        self.assertIn("Not configured", msg)
+        self.assertIn("docs/runbooks/teams-source.md", msg)
+        self.assertNotIn("Bearer", msg)
+
+    def test_teams_token_present_never_prints_token(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"TEAMS_ACCESS_TOKEN": "super-secret-token"}, clear=False):
+            add_teams_doctor_row(table, "auto")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Teams Source")
+        self.assertEqual(icon, OK_ICON)
+        self.assertIn("token present", msg)
+        self.assertNotIn("super-secret-token", msg)
 
 
 if __name__ == "__main__":

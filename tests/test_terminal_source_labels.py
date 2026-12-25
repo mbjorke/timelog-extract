@@ -16,6 +16,9 @@ class TerminalSourceLabelTests(unittest.TestCase):
     def test_display_source_label_passthrough_for_other_sources(self):
         self.assertEqual(display_source_label("Chrome"), "Chrome")
 
+    def test_display_source_label_microsoft_teams(self):
+        self.assertEqual(display_source_label("Microsoft Teams"), "Microsoft Teams")
+
 
 if __name__ == "__main__":
     unittest.main()

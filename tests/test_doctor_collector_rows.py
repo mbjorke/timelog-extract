@@ -45,6 +45,8 @@ class DoctorCollectorRowsTests(unittest.TestCase):
 
             self.assertLess(labels.index("Claude Code CLI"), labels.index("Apple Mail"))
             self.assertLess(labels.index("Zed"), labels.index("Apple Mail"))
+            self.assertLess(labels.index("Apple Mail"), labels.index("Microsoft Teams"))
+            self.assertLess(labels.index("Microsoft Teams"), labels.index("Screen Time"))
             self.assertLess(labels.index("Apple Mail"), labels.index("Screen Time"))
             self.assertLess(labels.index("Chrome"), labels.index("Screen Time"))
 
@@ -59,6 +61,7 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             self.assertEqual(rows["Codex IDE"], "Not installed")
             self.assertEqual(rows["Gemini CLI"], "Not installed")
             self.assertEqual(rows["Claude Desktop"], "Not installed")
+            self.assertEqual(rows["Microsoft Teams"], "Not installed")
 
     def test_web_url_sources_require_chrome_history(self):
         with tempfile.TemporaryDirectory() as tmp:

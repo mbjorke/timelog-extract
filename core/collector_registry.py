@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, List, Optional
 
 from collectors.github import github_source_enabled
+from collectors.teams import teams_source_enabled
 from collectors.toggl import toggl_source_enabled
 from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
 
@@ -67,7 +68,9 @@ def build_collector_specs(
     collect_cloud_sessions: Optional[Callable] = None,
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
+    collect_teams: Optional[Callable] = None,
     calendar_has_selection: bool = False,
+    home: Optional[Path] = None,
 ) -> List[CollectorSpec]:
     chrome_enabled = getattr(args, "chrome_source", "on") == "on"
     mail_mode = getattr(args, "mail_source", "auto")
@@ -92,6 +95,7 @@ def build_collector_specs(
         calendar_reason = "No calendars selected (set --calendar-names)"
     else:
         calendar_reason = None
+    teams_enabled, teams_reason = teams_source_enabled(args, home=home)
 
     return [
         CollectorSpec("Claude Code CLI", collect_claude_code, "events"),
@@ -165,6 +169,19 @@ def build_collector_specs(
             "events",
             enabled=calendar_enabled and calendar_has_selection,
             reason=calendar_reason,
+        ),
+        *(
+            [
+                CollectorSpec(
+                    "Microsoft Teams",
+                    collect_teams,
+                    "events",
+                    enabled=teams_enabled,
+                    reason=teams_reason,
+                )
+            ]
+            if collect_teams is not None
+            else []
         ),
         CollectorSpec("Zed", collect_zed, "events"),
         CollectorSpec("Conductor", collect_conductor, "events"),

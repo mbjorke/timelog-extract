@@ -64,6 +64,7 @@ def collect_all_events(
     collect_cloud_sessions: Optional[Callable] = None,
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
+    collect_teams: Optional[Callable] = None,
     calendar_has_selection: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     all_events: List[Dict[str, Any]] = []
@@ -106,7 +107,9 @@ def collect_all_events(
         collect_cloud_sessions=collect_cloud_sessions,
         collect_lovable_account=collect_lovable_account,
         collect_cloud_agents=collect_cloud_agents,
+        collect_teams=collect_teams,
         calendar_has_selection=calendar_has_selection,
+        home=home,
     )
     total_collectors = len(collectors)
     quiet = getattr(args, "quiet", False)

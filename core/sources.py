@@ -6,6 +6,7 @@ GITHUB_SOURCE = "GitHub"
 TOGGL_SOURCE = "Toggl"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
+TEAMS_SOURCE = "Microsoft Teams"
 GIT_COMMITS_SOURCE = "Git commits"
 LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
 CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
@@ -31,6 +32,7 @@ SOURCE_ORDER = [
     "Zed",
     WORKLOG_SOURCE,
     "Apple Mail",
+    TEAMS_SOURCE,
     "Chrome",
     "WordPress",
     LOVABLE_ACCOUNT_SOURCE,
@@ -114,6 +116,7 @@ SOURCE_ROLES = {
     "Lovable (web)": PASSIVE_CONTEXT,
     "Lovable (desktop)": PASSIVE_CONTEXT,
     "Apple Mail": PASSIVE_CONTEXT,
+    TEAMS_SOURCE: PASSIVE_CONTEXT,
     CALENDAR_SOURCE: SCHEDULED_CONTEXT,
     "Screen Time": COVERAGE_COMPARATOR,
     # Opt-in presence buffer (read-only, timestamps only); see
@@ -126,6 +129,8 @@ SOURCE_ROLES = {
 SOURCE_ALIASES = {
     "Windsurf": "Devin Desktop",
     "git-commit": "Git commits",
+    "Teams": TEAMS_SOURCE,
+    "teams": TEAMS_SOURCE,
 }
 
 
@@ -172,6 +177,7 @@ ATTENDED_SOURCES = {
     "Chrome",
     "WordPress",
     "Apple Mail",
+    TEAMS_SOURCE,
     "Claude.ai (web)",
     "Gemini (web)",
     "Claude Desktop",

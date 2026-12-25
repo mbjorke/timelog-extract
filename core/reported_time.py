@@ -315,20 +315,23 @@ def _renamed_projects(base: Path) -> Dict[str, str]:
 def _under_current_names(records: List[ReportedTimeRecord], renamed: Dict[str, str]) -> List[ReportedTimeRecord]:
     """The records with each renamed project under its name now; ids and files stay as they are.
 
-    A day that was answered again after the rename has two decisions. The later one
-    counts, or the same hours would be billed twice.
+    A day that was answered again after a rename has two decisions. The later one
+    counts, or the same hours would be billed twice. Decisions about two different
+    issues are about different hours, so both stay.
     """
-    answered: set = set()
+    later: Dict[Tuple[str, str], List[Tuple[str, Optional[str]]]] = {}
     out: List[ReportedTimeRecord] = []
     for rec in reversed(records):
-        now = renamed.get(rec.project)
-        if now is None:
-            if rec.source == "session":
-                answered.add((rec.project, rec.date))
-        elif rec.source == "session" and (now, rec.date) in answered:
-            continue
-        else:
-            rec.project = now
+        stored = rec.project
+        rec.project = renamed.get(stored, stored)
+        if rec.source == "session":
+            answers = later.setdefault((rec.project, rec.date), [])
+            if any(
+                name != stored and (issue == rec.issue_key or issue is None or rec.issue_key is None)
+                for name, issue in answers
+            ):
+                continue
+            answers.append((stored, rec.issue_key))
         out.append(rec)
     out.reverse()
     return out

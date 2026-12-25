@@ -124,6 +124,21 @@ class RenamedProjectTests(unittest.TestCase):
         self.save("alpha-web", 2.5, ref="s2", state="dismissed")
         self.assertEqual(self.totals(), {})
 
+    def test_a_replaced_answer_stays_replaced_after_another_rename(self):
+        self.save("alpha", 2.0)
+        self.save("alpha-web", 2.5, ref="s2")
+        self.projects([{"name": "gamma", "aliases": ["alpha", "alpha-web"]}])
+        self.assertEqual(self.totals(), {("gamma", "2026-11-20"): 2.5})
+
+    def test_another_issue_on_the_same_day_does_not_replace_the_first(self):
+        self.save("alpha", 1.0, issue_key="KAN-1")
+        self.save("alpha-web", 2.0, issue_key="KAN-2")
+        self.assertEqual(self.totals(), {("alpha-web", "2026-11-20"): 3.0})
+        self.save("alpha-web", 1.5, issue_key="KAN-1")
+        self.assertEqual(self.totals(), {("alpha-web", "2026-11-20"): 3.5})
+        self.save("alpha-web", 4.0, ref="s3")  # the whole day, without an issue
+        self.assertNotIn(1.0, [r.hours for r in load_records(data_dir=self.data)])
+
     def test_a_name_in_use_or_claimed_twice_is_left_alone(self):
         self.save("alpha", 2.0)
         self.projects([{"name": "alpha"}, {"name": "alpha-web", "aliases": ["alpha"]}])

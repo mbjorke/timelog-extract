@@ -360,6 +360,16 @@ def _collect_doctor_rows() -> list[dict[str, str]]:
     except Exception:
         warn("Toggl Source", "Could not check Toggl configuration")
 
+    try:
+        from collectors.slack import slack_source_enabled
+
+        if slack_source_enabled(argparse.Namespace(slack_source="auto"))[0]:
+            ok("Slack Source", "Configured")
+        else:
+            warn("Slack Source", "Not configured (auto); set SLACK_USER_TOKEN to enable")
+    except Exception:
+        warn("Slack Source", "Could not check Slack configuration")
+
     # Jira worklog sync
     try:
         from collectors.jira import jira_site_label, jira_sync_enabled, resolve_jira_credentials

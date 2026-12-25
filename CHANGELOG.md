@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Feat: Slack is a report source (`slack` / `Slack`). With a read-only user
+  token (`SLACK_USER_TOKEN`, `SLACK_API_TOKEN`, or hive), Gittan counts messages
+  you sent as communication context. Events keep timestamps and
+  workspace/channel labels only; message text is never stored. `--slack-source`
+  is auto/on/off, and `gittan doctor` reports token presence without printing
+  the token. See `docs/runbooks/slack-source.md`.
 - Fix: hours approved before a project was renamed count again. When the earlier name
   is among the project's `aliases`, they are in the invoice basis and drafts under the
   name it has now, and Gittan no longer asks about those days a second time.

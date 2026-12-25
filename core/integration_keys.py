@@ -43,6 +43,7 @@ FIELDS: dict[str, dict[str, tuple[re.Pattern, str, bool]]] = {
     },
     # One key covers Cursor's and Grok Build's cloud agents (core/cloud_agents.py).
     "cursor": {"api_token": (TOKEN_RE, TOKEN_ERROR, True)},
+    "slack": {"api_token": (TOKEN_RE, TOKEN_ERROR, True)},
 }
 
 #: Request body names (camelCase, like the NoCFO route) -> store fields.
@@ -193,7 +194,7 @@ def handle_integration_keys(
     lock: Lock,
     on_saved: Callable[[], None] = lambda: None,
 ) -> tuple[int, dict]:
-    """Bridge route ``integration-keys``: action show | set | clear, service jira | toggl | cursor."""
+    """Bridge route ``integration-keys``: action show | set | clear, service jira | toggl | cursor | slack."""
     path = store_path(data_dir)
     if path is None:
         return 200, {"ok": False, "data": None, "output": "Gittan's data folder could not be found."}
@@ -202,7 +203,7 @@ def handle_integration_keys(
         return 200, {"ok": True, "data": status(path)}
     service = body.get("service")
     if service not in FIELDS:
-        return 400, {"error": "service must be jira, toggl or cursor"}
+        return 400, {"error": "service must be jira, toggl, cursor or slack"}
     try:
         if action == "set":
             values: dict[str, str] = {}

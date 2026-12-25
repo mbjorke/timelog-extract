@@ -4,6 +4,8 @@ CURSOR_CHECKPOINTS_SOURCE = "Cursor checkpoints"
 WORKLOG_SOURCE = "TIMELOG.md"
 GITHUB_SOURCE = "GitHub"
 TOGGL_SOURCE = "Toggl"
+SLACK_SOURCE = "Slack"
+SLACK_SOURCE_KEY = "slack"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
 GIT_COMMITS_SOURCE = "Git commits"
@@ -39,6 +41,7 @@ SOURCE_ORDER = [
     GITHUB_SOURCE,
     GIT_COMMITS_SOURCE,
     TOGGL_SOURCE,
+    SLACK_SOURCE,
     CALENDAR_SOURCE,
 ]
 
@@ -114,6 +117,9 @@ SOURCE_ROLES = {
     "Lovable (web)": PASSIVE_CONTEXT,
     "Lovable (desktop)": PASSIVE_CONTEXT,
     "Apple Mail": PASSIVE_CONTEXT,
+    # Communication context, same class as Apple Mail: timestamps + channel
+    # labels only; message bodies are never stored.
+    SLACK_SOURCE: PASSIVE_CONTEXT,
     CALENDAR_SOURCE: SCHEDULED_CONTEXT,
     "Screen Time": COVERAGE_COMPARATOR,
     # Opt-in presence buffer (read-only, timestamps only); see
@@ -126,6 +132,7 @@ SOURCE_ROLES = {
 SOURCE_ALIASES = {
     "Windsurf": "Devin Desktop",
     "git-commit": "Git commits",
+    SLACK_SOURCE_KEY: SLACK_SOURCE,
 }
 
 
@@ -172,6 +179,7 @@ ATTENDED_SOURCES = {
     "Chrome",
     "WordPress",
     "Apple Mail",
+    SLACK_SOURCE,
     "Claude.ai (web)",
     "Gemini (web)",
     "Claude Desktop",

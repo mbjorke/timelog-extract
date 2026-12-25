@@ -1,0 +1,62 @@
+{
+  "ok": true,
+  "messages": {
+    "matches": [
+      {
+        "type": "message",
+        "user": "U_SELF",
+        "username": "self",
+        "ts": "1775653200.000100",
+        "text": "SECRET_BODY_DO_NOT_LEAK project-alpha kickoff notes",
+        "channel": {
+          "id": "C_ALPHA",
+          "name": "project-alpha",
+          "is_channel": true,
+          "is_private": false
+        },
+        "team": {"id": "T_TEAM", "name": "example-workspace"},
+        "permalink": "https://example-workspace.slack.com/archives/C_ALPHA/p1775649600000100"
+      },
+      {
+        "type": "message",
+        "user": "U_SELF",
+        "username": "self",
+        "ts": "1775646000.000200",
+        "text": "SECRET_BODY_OUTSIDE_WINDOW",
+        "channel": {
+          "id": "C_ALPHA",
+          "name": "project-alpha",
+          "is_channel": true
+        },
+        "team": {"id": "T_TEAM", "name": "example-workspace"}
+      },
+      {
+        "type": "message",
+        "user": "U_SELF",
+        "ts": "1775654100.000300",
+        "thread_ts": "1775653200.000100",
+        "text": "SECRET_THREAD_REPLY",
+        "channel": {
+          "id": "C_ALPHA",
+          "name": "project-alpha",
+          "is_channel": true
+        },
+        "team": {"id": "T_TEAM", "name": "example-workspace"}
+      },
+      {
+        "type": "im",
+        "user": "U_SELF",
+        "ts": "1775654400.000400",
+        "text": "SECRET_DM_BODY",
+        "username": "other-person",
+        "channel": {
+          "id": "D_DM",
+          "name": "other-person",
+          "is_im": true
+        },
+        "team": {"id": "T_TEAM", "name": "example-workspace"}
+      }
+    ],
+    "paging": {"count": 100, "total": 4, "page": 1, "pages": 1}
+  }
+}

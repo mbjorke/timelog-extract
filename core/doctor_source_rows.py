@@ -15,6 +15,7 @@ from collectors.github import (
     resolve_github_usernames,
 )
 from collectors.jira import jira_site_label, jira_sync_enabled, resolve_jira_credentials
+from collectors.slack import detect_slack_desktop, resolve_slack_token, slack_source_enabled
 from collectors.toggl import (
     resolve_toggl_workspace_id,
     toggl_source_enabled,
@@ -230,6 +231,38 @@ def add_jira_doctor_row(table: Table, jira_sync: str) -> None:
         )
 
 
+def add_slack_doctor_row(table: Table, slack_source: str, *, home=None) -> None:
+    """Append a Slack source status row. Never prints the token."""
+    from pathlib import Path
+
+    enabled, reason = slack_source_enabled(argparse.Namespace(slack_source=slack_source))
+    token_present = bool(resolve_slack_token(argparse.Namespace()))
+    desktop = detect_slack_desktop(Path(home) if home is not None else Path.home())
+    desktop_note = "; Slack desktop found" if desktop is not None else ""
+    if slack_source == "off":
+        table.add_row(
+            "Slack Source",
+            NA_ICON,
+            f"[{STYLE_MUTED}]Disabled ({slack_source}); enable with --slack-source on[/{STYLE_MUTED}]",
+        )
+        return
+    if enabled:
+        token_note = "token present" if token_present else "no token"
+        table.add_row(
+            "Slack Source",
+            OK_ICON,
+            f"[{STYLE_MUTED}]Enabled ({slack_source}) — {token_note}{desktop_note}[/{STYLE_MUTED}]",
+        )
+        return
+    escaped_reason = markup.escape(reason or "")
+    hint = "see docs/runbooks/slack-source.md"
+    table.add_row(
+        "Slack Source",
+        NA_ICON,
+        f"[{STYLE_MUTED}]Not configured ({slack_source}); {escaped_reason}; {hint}{desktop_note}[/{STYLE_MUTED}]",
+    )
+
+
 def add_remote_api_doctor_rows(
     table: Table,
     *,
@@ -238,11 +271,14 @@ def add_remote_api_doctor_rows(
     toggl_source: str,
     jira_sync: str,
     offline: bool = False,
+    slack_source: str = "auto",
+    home=None,
 ) -> None:
-    """Append GitHub, Toggl, and Jira API integration rows."""
+    """Append GitHub, Toggl, Slack, and Jira API integration rows."""
     add_gh_cli_doctor_row(table, offline=offline)
     add_github_doctor_row(table, gh_mode, github_user, offline=offline)
     add_toggl_doctor_row(table, toggl_source)
+    add_slack_doctor_row(table, slack_source, home=home)
     # Sync readiness is about credentials, not the read-source toggle, so it is
     # evaluated in "auto" mode independently of --toggl-source.
     add_toggl_sync_doctor_row(table, "auto")

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, List, Optional
 
 from collectors.github import github_source_enabled
+from collectors.slack import slack_source_enabled
 from collectors.toggl import toggl_source_enabled
 from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
 
@@ -62,6 +63,7 @@ def build_collector_specs(
     collect_github: Callable,
     collect_toggl: Callable,
     collect_calendar: Callable,
+    collect_slack: Optional[Callable] = None,
     collect_zed: Callable,
     collect_conductor: Callable,
     collect_cloud_sessions: Optional[Callable] = None,
@@ -85,6 +87,7 @@ def build_collector_specs(
         mail_reason = None if mail_root is not None else mail_msg
     gh_enabled, gh_reason = github_source_enabled(args)
     toggl_enabled, toggl_reason = toggl_source_enabled(args)
+    slack_enabled, slack_reason = slack_source_enabled(args)
     calendar_enabled = getattr(args, "calendar_source", "off") == "on"
     if not calendar_enabled:
         calendar_reason: Optional[str] = "Consent/source setting disabled"
@@ -158,6 +161,19 @@ def build_collector_specs(
             "events",
             enabled=toggl_enabled,
             reason=toggl_reason,
+        ),
+        *(
+            [
+                CollectorSpec(
+                    "Slack",
+                    collect_slack,
+                    "messages",
+                    enabled=slack_enabled,
+                    reason=slack_reason,
+                )
+            ]
+            if collect_slack is not None
+            else []
         ),
         CollectorSpec(
             "Calendar",

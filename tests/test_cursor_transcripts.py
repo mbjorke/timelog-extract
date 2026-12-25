@@ -101,6 +101,14 @@ class TranscriptTests(TranscriptCase):
             with mock.patch("collectors.cursor_transcripts._read_composer_headers", return_value=known):
                 self.assertEqual(len([e for e in self.events()[0] if "a-fork" in e["anchors"]["session"]]), 2)
 
+    def test_a_chat_kept_both_with_and_without_its_folder_has_the_folder(self):
+        for slug in ("a-kettu-portal", "z-kettu-portal"):  # whichever name sorts first
+            with self.subTest(slug=slug):
+                self.chat(slug, prompt("10:00 AM", slug), slug="empty-window")
+                self.chat(slug, prompt("10:00 AM", slug), slug=slug)
+                found = [e["project"] for e in self.events()[0] if slug in e["anchors"]["session"]]
+                self.assertEqual(found, ["Portal"])
+
     def test_a_chat_without_a_folder_says_so(self):
         self.chat("c1", prompt("10:00 AM"), slug="empty-window")
         self.assertEqual([(e["detail"], e["project"]) for e in self.events()[0]], [("Chat without a folder", "Uncategorized")])

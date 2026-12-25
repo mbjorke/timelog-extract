@@ -127,7 +127,8 @@ def read_prompt_times(
     for _slug_name, path in files:
         begun[path.stem] = min(_begun(path), begun.get(path.stem, float("inf")))
     begun.update({chat: at for chat, at in (created or {}).items() if chat in begun})
-    files.sort(key=lambda item: (begun[item[1].stem], item[1].stem))
+    # One chat can have a file under its folder and one without: the folder tells the project.
+    files.sort(key=lambda item: (begun[item[1].stem], item[1].stem, item[0] == _NO_FOLDER))
     seen: Set[str] = set()
     chats: Dict[str, Tuple[str, List[datetime]]] = {}
     for slug, path in files:

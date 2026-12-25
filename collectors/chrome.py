@@ -8,10 +8,23 @@ from typing import Callable, Dict
 from urllib.parse import urlparse
 
 from collectors.ai_logs import _anchors
+from core.rule_explain import matching_rules
 from core.sqlite_backup import temp_sqlite_copy
 
 WORDPRESS_SOURCE = "WordPress"
 LOVABLE_WEB_SOURCE = "Lovable (web)"
+
+
+def _with_rules(event, text: str, profiles):
+    """Remember which of the person's own rules a page matched.
+
+    The address is left out of ``detail``, so this is the only trace of why a page
+    counts for a project. It holds the rule, never the address.
+    """
+    rules = matching_rules(text, profiles)
+    if rules:
+        event["rules"] = rules
+    return event
 
 
 def is_wordpress_visit(title: str, url: str = "") -> bool:
@@ -297,7 +310,7 @@ def collect_claude_ai_urls(
             uncategorized,
         )
         detail = f"chat/{chat_id}… — {(title or '')[:40]}"
-        results.append(make_event("Claude.ai (web)", ts, detail, project))
+        results.append(_with_rules(make_event("Claude.ai (web)", ts, detail, project), f"{url} {title}", profiles))
     return results
 
 
@@ -339,7 +352,7 @@ def collect_gemini_web_urls(
         project = match or uncategorized
         chat_id = url.split("/app/")[-1].split("?")[0][:20] if "/app/" in url else url[-24:]
         detail = f"gemini/app/{chat_id}… — {(title or '')[:40]}"
-        results.append(make_event("Gemini (web)", ts, detail, project))
+        results.append(_with_rules(make_event("Gemini (web)", ts, detail, project), f"{url} {title}", profiles))
     return results
 
 
@@ -396,5 +409,6 @@ def collect_chrome(
         project = classify_project(f"{url} {title}", profiles)
         anchors = _anchors(label=page_label) if page_label else None
         source = _chrome_derived_source(title or "", url or "")
-        results.append(make_event(source, ts, detail, project, anchors=anchors))
+        event = make_event(source, ts, detail, project, anchors=anchors)
+        results.append(_with_rules(event, f"{url} {title}", profiles))
     return results

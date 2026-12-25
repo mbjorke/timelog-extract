@@ -255,6 +255,14 @@ def project_days(blocks: Sequence[Block], latest: Iterable[ReportedTimeRecord]) 
     return out
 
 
+def report_command(projects_config: Path, data_dir: Path, start: str, end: str) -> List[str]:
+    from core.bridge_sync import resolve_calendar_names
+    from core.local_bridge import report_args
+
+    args = report_args({"from": start, "to": end}, calendar_names=resolve_calendar_names(projects_config, data_dir))
+    return [args[0], "--projects-config", str(projects_config), *args[1:]]
+
+
 def load_report(
     runner: Any, projects_config: Path, data_dir: Path, start: str, end: str, *, fresh: bool = False
 ) -> Dict[str, Any]:
@@ -263,11 +271,8 @@ def load_report(
     Questions reuse it for a while within one chat; ``fresh`` reads the sources again.
     """
     from core import bridge_report_cache as cache
-    from core.bridge_sync import resolve_calendar_names
-    from core.local_bridge import report_args
 
-    args = report_args({"from": start, "to": end}, calendar_names=resolve_calendar_names(projects_config, data_dir))
-    args = [args[0], "--projects-config", str(projects_config), *args[1:]]
+    args = report_command(projects_config, data_dir, start, end)
     # No data_dir: a chat's odd periods must not push the web view's own report off the disk.
     fetch = cache.fresh_report if fresh else cache.cached_report
     answer = fetch(runner, None, args, default_range=False)

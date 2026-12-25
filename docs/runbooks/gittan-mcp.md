@@ -33,6 +33,10 @@ on a phone cannot.
 | `gittan_invoice_basis` | Approved hours for one customer as rows, without prices | no |
 | `gittan_pending_sessions` | AI chats without a project | no |
 | `gittan_bind_session` | Saves which project a chat was for | your answer |
+| `gittan_explain_hours` | Why hours landed on a project | no |
+| `gittan_sorting_rules` | The words and web addresses that sort hours, and which are risky | no |
+| `gittan_preview_rule_change` | Which hours a rule change would move | no |
+| `gittan_save_rule_change` | Saves the change you saw, with a backup | your rules |
 | `gittan_list_projects` | Projects and their customers | no |
 
 Hours are the ones the web view (`gittan serve`) shows, so approving in the chat
@@ -40,13 +44,33 @@ and approving on screen is the same thing. A session that touched several
 projects counts for the one with most of its time; the table in `gittan report`
 splits it instead, so a single project can differ there while the total is the same.
 
+### Hours on the wrong customer
+
+You do not need to know the rules. Say it as you see it: "The Supabase work on
+Thursday was for Atlas, not Northwind." The assistant finds the word or web address
+that sorted it, shows which hours would move, and saves the change when you agree.
+"Undo that" works too.
+
+Gittan points out two kinds of risky rules by itself: a web address that every
+customer's work passes through, such as `supabase.com/dashboard`, and a word or
+address that belongs to two customers. Hours you have approved stay as they are.
+
+### When the app can also run commands
+
+An app that has a terminal, or an extension such as Desktop Commander, may run
+`gittan report` there instead. Say "use the Gittan tools" once. The app shows which
+tool it used; the ones here start with `gittan_`.
+
 ## What leaves your computer
 
 - What a tool answers goes to the AI app you asked in, and to the company that
   runs its model. That is dates, hours, project names and customer names. The
   names of your AI chats are included when you ask what you did. The list of chats
   without a project has their names too, or the first line of a chat without a name.
-- Text from your mail, calendar and web pages is not in any answer.
+- Titles of web pages are included only when you ask why hours landed on a project,
+  or to see which pages a change would move. Your sorting rules are included when you ask about them.
+- Text from your mail and calendar is not in any answer, and neither are the
+  addresses of the pages you visited.
 - Gittan itself sends nothing. Reading the hours is the same as `gittan report`,
   which asks GitHub for your activity if you have set a GitHub username.
 - The server has no accounting keys and cannot make an invoice. The assistant can
@@ -54,11 +78,13 @@ splits it instead, so a single project can differ there while the total is the s
 
 ## Who decides
 
-The two tools that save something need your answer word for word, and it is stored
+The tools that save something need your answer word for word, and it is stored
 with the record (`answer_quote`, `via: "mcp"`). An assistant could still write an
-answer you never gave. Let the app ask before it runs those two tools, and look
+answer you never gave. Let the app ask before it runs those tools, and look
 at the days in the web view if something seems off. Changing an answer adds a new
-record; nothing is overwritten.
+record; nothing is overwritten. A changed rule is saved in `timelog_projects.json`
+after a backup next to it, and `rule-changes.jsonl` keeps what was changed, your
+answer and how to undo it.
 
 ## When it does not work
 

@@ -82,6 +82,11 @@ def _serialize_event(
     text = event.get("text")
     if isinstance(text, str) and text:
         out["text"] = text
+    # The first sentences of an AI chat comment that `detail` cuts short. Not the
+    # person's own words, so not in `text`. Optional, like `anchors`.
+    excerpt = event.get("excerpt")
+    if isinstance(excerpt, str) and excerpt:
+        out["excerpt"] = excerpt
     # From Gittan's own saved log: the app has deleted it since. Absent otherwise.
     if event.get("replayed"):
         out["restored"] = True

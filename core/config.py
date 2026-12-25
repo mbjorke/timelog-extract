@@ -76,6 +76,19 @@ def gittan_data_dir(home: Optional[Path] = None) -> Path:
     return canonical_gittan_home()
 
 
+def private_cache_root(data_dir: Path) -> Path:
+    """``<data dir>/cache``, made if needed, which git leaves out when the data dir is a repository.
+
+    Everything in it can be built again and may name customers and projects.
+    """
+    root = data_dir / "cache"
+    root.mkdir(parents=True, exist_ok=True)
+    ignore = root / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("# Gittan can build these files again\n*\n", encoding="utf-8")
+    return root
+
+
 def canonical_projects_config_path() -> Path:
     """Default projects config file under :func:`canonical_gittan_home`."""
     return canonical_gittan_home() / PROJECTS_CONFIG_FILENAME

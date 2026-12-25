@@ -63,11 +63,12 @@ LABELS = {
 _ANSWER_RE = re.compile(r"^[\s*-]*(\d{1,3})\s*(?:[:|]|[.)](?=\s))\s*(.*)$")
 _LEADING_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.?(?:\d{4})?)\s*[,:·-]\s*")
 # No letter may touch a currency word, but a digit may: "500kr", "EUR95". The codes in
-# capitals count only as capitals, since some are also words or names.
+# capitals count only as capitals, since some are also words or names;
+# "CAD 3D" is a drawing.
 _SIGN = "[€$£¥₹₺₽₩]"
 _CURRENCY = (
     rf"(?:{_SIGN}|(?<![^\W\d_])(?:eur|euros?|sek|t?kr|kronor(?:s|na)?|usd|dollars?|gbp|pounds?|nok|dkk|isk|chf|francs?|zł|"
-    r"(?-i:AED|AUD|BGN|BRL|CAD|CNY|CZK|HKD|HUF|ILS|INR|JPY|KRW|MXN|NZD|PLN|RON|SGD|THB|TRY|UAH|ZAR))(?![^\W\d_]))"
+    r"(?-i:AED|AUD|BGN|BRL|CAD(?!\s*[23]D\b)|CNY|CZK|HKD|HUF|ILS|INR|JPY|KRW|MXN|NZD|PLN|RON|SGD|THB|TRY|UAH|ZAR))(?![^\W\d_]))"
 )
 _TIME = r"(?:h|tim|timm(?:e|es|en|ar|ars|arna|arnas)|hours?|hrs?|min|minut(?:s|en|er|ers|erna)?|minutes?)\b"
 _NUMBER = r"\d(?:[\d\s.,]*\d)?"

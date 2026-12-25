@@ -414,6 +414,7 @@ class McpToolsTests(unittest.TestCase):
             "Monthly fee EUR 300, 3 h included": "Monthly fee …, 3 h included",
             "3 h, 300 EUR and 95 € 3 h": "3 h, … and … 3 h",
             "CHF 1'200.50, 1.200,50 kr, 12 000 PLN, ¥900, 300.-": "…, …, …, …, …",
+            "CAD 3D modelling, CAD 300, CAD 3": "CAD 3D modelling, …, …",
             "API 2.0.2, Ron 3 h, try 4 h": "API 2.0.2, Ron 3 h, try 4 h",
             "Krister gets 3 h, room 12": "Krister gets 3 h, room 12",
         }.items():

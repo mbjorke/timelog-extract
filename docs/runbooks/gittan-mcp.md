@@ -23,6 +23,13 @@ other settings are kept, and the settings file as it was is saved next to it as
 It works in apps that can start a program on your computer. Chats on the web or
 on a phone cannot.
 
+### Or install the plugin
+
+The plugin in [`claude-plugin/`](../../claude-plugin/README.md) makes the same
+connection in Claude Code and in Cowork on your computer, and teaches Claude the way
+from "what should I invoice?" to an invoice basis. Ordinary chats in Claude Desktop
+get only the second half from it, so run `gittan mcp-setup claude-desktop` for them.
+
 ## What the assistant can do
 
 | Tool | Does | Saves anything |
@@ -43,6 +50,12 @@ Hours are the ones the web view (`gittan serve`) shows, so approving in the chat
 and approving on screen is the same thing. A session that touched several
 projects counts for the one with most of its time; the table in `gittan report`
 splits it instead, so a single project can differ there while the total is the same.
+
+### Older periods
+
+Many apps delete their history after about a month. With `"shadow_log": "on"` in
+`timelog_projects.json` Gittan keeps its own copy and counts it, here and in the
+web view. Without it, the assistant is told that old hours may be too low.
 
 ### Hours on the wrong customer
 

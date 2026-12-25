@@ -146,7 +146,7 @@ def report(
     ] = None,
     git_source: Annotated[bool, typer.Option("--git", help="Show Git-only column (requires git_repo in project config).")] = False,
     shadow_log: Annotated[str, typer.Option("--shadow-log", help="on/off/auto: append observed evidence to a durable local store (~/.gittan/evidence/) that survives source-log rotation. auto (default) uses the \"shadow_log\" setting in timelog_projects.json, else off; explicit on/off overrides it.")] = "auto",
-    shadow_replay: Annotated[str, typer.Option("--shadow-replay", help="on/off (opt-in): restore stored evidence whose upstream source has since rotated, including today. Duplicates collapse by fingerprint.")] = "off",
+    shadow_replay: Annotated[str, typer.Option("--shadow-replay", help="on/off/auto: count stored evidence whose own app has deleted it since. auto (default) does so when \"shadow_log\" is on in timelog_projects.json; on also adds commits by cloud agents and other devices.")] = "auto",
 ):
     """Build detailed local evidence reports for a selected timeframe.
 

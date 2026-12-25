@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 
 from core import (
     cli_nocfo_invoice as cli_mod,
+    invoiced_time,
     nocfo_client,
     nocfo_invoice as ni,
     nocfo_timesheet as nt,
@@ -678,6 +679,7 @@ class CliTests(unittest.TestCase):
         self.patches = [
             patch.object(rt, "reported_base_dir", return_value=base / "reported"),
             patch.object(ni, "oplog_path", return_value=base / "nocfo_oplog.jsonl"),
+            patch.object(invoiced_time, "gittan_data_dir", return_value=base),
             patch.object(nocfo_client, "nocfo_cli_config_path", return_value=self.cli_cfg_path),
             # Keep a developer's real ~/.gittan/nocfo.json out of these tests.
             patch("core.nocfo_store.nocfo_store_path", return_value=base / ".gittan" / "nocfo.json"),
@@ -742,7 +744,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("draft invoice id=900", first.output)
         self.assertIn('"amount": 95.0', first.output)  # exact payload shown before the prompt
         self.assertEqual(create.call_count, 1)
-        self.assertIn("already created", second.output)
+        self.assertIn("already invoiced: NoCFO draft 900", second.output)
         statuses = [op.status for op in ni.load_ops()]
         self.assertEqual(statuses, ["pending", "created"])
 
@@ -779,7 +781,7 @@ class CliTests(unittest.TestCase):
             self._run("--force-new", input="y\n")
             third = self._run(input="y\n")
         self.assertEqual(create.call_count, 2)
-        self.assertIn("draft 903 already created", third.output)
+        self.assertIn("already invoiced: NoCFO draft 903", third.output)
 
     def test_rejected_force_new_does_not_settle_earlier_unknown_outcome(self):
         unauthorized = nocfo_client.NocfoHttpError("HTTP 401", 401)
@@ -808,7 +810,7 @@ class CliTests(unittest.TestCase):
             self._run("--force-new", input="y\n")
             normal = self._run(input="y\n")
             self._run("--force-new", input="y\n")
-        self.assertIn("draft 907 already created", normal.output)
+        self.assertIn("already invoiced: NoCFO draft 907", normal.output)
         keys = [c.kwargs["idempotency_key"] for c in create.call_args_list]
         self.assertEqual(keys[0], keys[1])
         self.assertNotEqual(keys[1], keys[2])
@@ -822,7 +824,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, msg=result.output)
         get.assert_not_called()
         contact.assert_not_called()
-        self.assertIn("already created", result.output)
+        self.assertIn("already invoiced: NoCFO draft 904", result.output)
 
     def test_missing_address_is_listed_and_nothing_is_sent(self):
         incomplete = {"type": "PERSON", "invoicing_street": "", "invoicing_city": None, "invoicing_postal_code": "  "}
@@ -914,6 +916,7 @@ class CliTests(unittest.TestCase):
 
         # On a read failure with nocfo auth credentials, neither token nor business leaks.
         ni.oplog_path().unlink(missing_ok=True)
+        invoiced_time.invoiced_path().unlink(missing_ok=True)
         err = nocfo_client.NocfoHttpError(
             f"GET /v1/invoicing/{biz}/product/7/ failed with Token {stored_tok}", 401,
         )
@@ -1023,6 +1026,7 @@ class CliTests(unittest.TestCase):
         )
         for idx, case in enumerate(bad_get_cases):
             ni.oplog_path().unlink(missing_ok=True)
+            invoiced_time.invoiced_path().unlink(missing_ok=True)
             get_kwargs = {"side_effect": case} if isinstance(case, Exception) else {"return_value": case}
             with patch.dict(os.environ, {"NOCFO_API_TOKEN": secret_tok, "NOCFO_BUSINESS": secret_biz}), \
                     patch.object(cli_mod, "create_draft_invoice", return_value={"id": 916 + idx, "status": "DRAFT"}), \
@@ -1073,7 +1077,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("do not re-create the draft", first.output)
         self.assertIn("attachment_failed=1", first.output)
         # Second run sees the created draft in the op-log and skips it (no duplicate).
-        self.assertIn("draft 912 already created", second.output)
+        self.assertIn("already invoiced: NoCFO draft 912", second.output)
 
     def test_link_failure_names_draft_id_and_uploaded_file_id_without_retry(self):
         link_err = nocfo_client.NocfoHttpError("NoCFO PATCH /v1/invoicing/{business}/invoice/913/ failed: HTTP 423", 423)

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `/__gittan/toggl-entries` reads the person's own Toggl entries
+  (read-only), so the web view can show only the work that is missing in Toggl.
+  Descriptions stay out of the answer, and answers are kept for ten minutes
+  because Toggl allows 30 such requests an hour.
+
 ## 0.7.0 - 2026-12-24
 
 - Security: every data route on `gittan serve` needs a per-machine token

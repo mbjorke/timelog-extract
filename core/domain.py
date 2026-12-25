@@ -30,12 +30,17 @@ _IMPACT_NAME = 3
 #: (``docs/product/agent-context.md``), so it wins outright rather than being
 #: added to a score. See ``classify_project``.
 _IMPACT_URL = 4
-#: A ``tracked_urls`` entry that would match unrelated chats on a shared host
-#: (a bare ``claude.ai``, or one generic route segment). It is a host hint, not a
-#: binding to *this* conversation, so it keeps the old additive weight and never
-#: reaches the binding tier — otherwise one over-broad entry would capture every
-#: chat on that host and outrank every other profile.
+#: A ``tracked_urls`` entry that would match unrelated work on a shared host
+#: (a bare ``claude.ai``, ``supabase.com/dashboard``). It is a host hint, not a
+#: binding to *this* page, so it never reaches the binding tier — otherwise one
+#: over-broad entry would capture every page on that host and outrank every
+#: other profile.
 _IMPACT_URL_BROAD = 5
+
+#: Score for such an entry. It still decides when nothing else matches, but one
+#: ordinary term (1.0) for another project must win: a tab titled with one
+#: customer's name is that customer's, whichever project listed the tool.
+_BROAD_URL_WEIGHT = 0.5
 
 #: Score for an issue key resolved only through its Jira project prefix. Below
 #: an ordinary ``match_terms`` hit (1.0) on purpose: an inference must lose to
@@ -309,6 +314,7 @@ def classify_project(text: str, profiles: List[Dict[str, Any]], fallback: str) -
     counts = [0] * num_profs
     bindings = [0] * num_profs
     binding_lens = [0] * num_profs
+    broad_urls = [False] * num_profs
 
     # Issue-key evidence also has to clear the floor below, or a profile matched
     # only by its key would be dropped before ranking ever sees the tier.
@@ -360,8 +366,14 @@ def classify_project(text: str, profiles: List[Dict[str, Any]], fallback: str) -
                 scores[idx] += 2.0
                 specifics[idx] += 1
             elif impact == _IMPACT_URL_BROAD:
-                scores[idx] += 2.0
-                specifics[idx] += 1
+                broad_urls[idx] = True
+
+    # Counted once however many such entries a project lists: `supabase.com` and
+    # `supabase.com/dashboard` are one hint, and must not add up to a term.
+    for idx, broad in enumerate(broad_urls):
+        if broad:
+            scores[idx] += _BROAD_URL_WEIGHT
+            specifics[idx] += 1
 
     best_name = fallback
     # Rank, most significant first:

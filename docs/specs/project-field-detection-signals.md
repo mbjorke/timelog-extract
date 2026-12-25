@@ -23,6 +23,7 @@ worked example.
   - `2026-08-26: Added §11 reconciliation against the documented matching order in docs/product/agent-context.md; Q5 reclassified as defect D1.`
   - `2026-08-26: Q1 measurement tooling built (scripts/measure_grok_surface.py); the question itself is still unanswered until it runs on the operator's machine.`
   - `2026-08-26: D1 built — classify_project ranks bindings as a tier; over-broad tracked_urls stay additive.`
+  - `2026-12-25: over-broad covers shared tools (supabase.com/dashboard, docs.google.com/document), and such an entry weighs 0.5, below one ordinary term.`
   - `2026-08-26: D3 built — declared jira_issue_key is a rank-3 tier; undeclared keys resolve via a unique project prefix.`
   - `2026-10-02: Split into two branches after #578 closed unmerged; matcher changes reviewed separately from docs and tooling.`
   - `2026-10-03: Docs and tooling merged as #579; this branch retargeted to main and the squash conflict resolved in favour of the matcher-side text.`

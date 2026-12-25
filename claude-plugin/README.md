@@ -10,6 +10,7 @@ way from suggested hours to an invoice basis.
 ## What you can say
 
 - "Close the week." Claude shows last week per customer, asks if it is right and saves your answer.
+- "I also had a two hour meeting with Customer A on Tuesday." Claude adds it to your hours.
 - "How many hours did Customer A get in November?"
 - "What should I invoice?" Claude collects your approved hours as rows with date,
   description and hours. If your accounting tool is connected to Claude, it can put
@@ -63,7 +64,7 @@ Otherwise `gittan mcp-setup claude-code --remove` takes it away from Claude Code
   chats without a project. The words and web addresses in your sorting
   rules are included when you ask why hours landed on a customer, and titles of web
   pages if you ask to see them.
-- **Saves** your approvals, corrections and changed sorting rules in Gittan's own folder
+- **Saves** your approvals, corrections, added time and changed sorting rules in Gittan's own folder
   on your computer, together with your answer word for word. Rules are backed up first.
 - **Never** makes or sends an invoice by itself. Gittan has no prices and no keys to
   your accounting.

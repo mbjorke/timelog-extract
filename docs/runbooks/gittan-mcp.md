@@ -44,6 +44,12 @@ and approving on screen is the same thing. A session that touched several
 projects counts for the one with most of its time; the table in `gittan report`
 splits it instead, so a single project can differ there while the total is the same.
 
+### Older periods
+
+Many apps delete their history after about a month. With `"shadow_log": "on"` in
+`timelog_projects.json` Gittan keeps its own copy and counts it, here and in the
+web view. Without it, the assistant is told that old hours may be too low.
+
 ### Hours on the wrong customer
 
 You do not need to know the rules. Say it as you see it: "The Supabase work on

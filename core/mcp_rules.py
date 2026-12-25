@@ -35,6 +35,7 @@ from core.config import (
 from core.mcp_hours import TITLED_SOURCES, UNCATEGORIZED
 from core.mcp_protocol import ToolError
 from core.rule_explain import matching_rules
+from core.sources import WEB_PAGE_SOURCES
 from core.tracked_url_policy import is_over_broad_tracked_url, is_shared_tool_name
 
 try:
@@ -48,7 +49,6 @@ MAX_CHANGES = 10
 MAX_RULE = 200
 MIN_WORD = 2
 MAX_EXAMPLES = 5
-WEB_SOURCES = {"Chrome", "WordPress", "Lovable (web)"}
 _MAIL_PAGE = re.compile(r"\b(gmail|outlook|proton mail|yahoo mail|webmail|google calendar|google kalender)\b", re.IGNORECASE)
 _FIELDS = {
     "add_words": ("match_terms", True),
@@ -186,7 +186,7 @@ def _title(event: Dict[str, Any]) -> str:
     label = str((event.get("anchors") or {}).get("label") or "").strip()
     if source in TITLED_SOURCES:
         return label[:120]
-    if source in WEB_SOURCES:
+    if source in WEB_PAGE_SOURCES:
         page = str(event.get("detail") or "").strip()
         if event.get("private_title") or _MAIL_PAGE.search(f"{label} {page}"):
             return ""  # the title of such a page is somebody's subject line or meeting

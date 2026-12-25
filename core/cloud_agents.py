@@ -61,6 +61,9 @@ FULL_LIST_SECONDS = 6 * 3600
 KEY_REJECTED = "The Cursor/Grok key was not accepted. Create a new one and save it again."
 NO_PLAN = "Cloud agents need a paid Cursor or Grok Build plan."
 
+#: What is stored about each run, by the run's id.
+_RUN_PARTS = ("runs", "worked", "run_repos")
+
 _SYNC_LOCK = threading.Lock()
 
 
@@ -202,6 +205,7 @@ class _Sync:
         self.whole_list = whole_list
         self.stopped = False
         self.read: set = set()
+        self.halfway: set = set()
         self.known: Dict[str, Dict[str, Any]] = {
             agent_id: {"id": agent_id, "createdAt": agent.get("created_at")}
             for agent_id, agent in self.history["agents"].items()
@@ -213,15 +217,18 @@ class _Sync:
             raise _OutOfTime
         return self.client.get(path, **query)
 
-    def pages(self, path: str, **query: Any):
-        cursor, seen = "", set()
+    def pages(self, path: str, cursor: str = "", **query: Any):
+        """(where the page starts, its rows, where the next one starts) for each page."""
+        seen = {cursor}
         while True:
             answer = self.get(path, limit=PAGE_SIZE, cursor=cursor, **query)
-            yield _items(answer)
-            cursor = str(answer.get("nextCursor") or "")
-            if not cursor or cursor in seen:
+            following = str(answer.get("nextCursor") or "")
+            following = "" if following in seen else following
+            yield cursor, _items(answer), following
+            if not following:
                 return
-            seen.add(cursor)
+            seen.add(following)
+            cursor = following
 
     def _needs_reading(self, agent: Dict[str, Any], row: Dict[str, Any]) -> bool:
         updated = parse_time(row.get("updatedAt")) or parse_time(row.get("createdAt"))
@@ -230,48 +237,59 @@ class _Sync:
         covered = parse_time(agent.get("runs_from"))
         return agent.get("read_at") != _version(row) or covered is None or covered > self.since
 
-    def _repos(self, path: str, row: Dict[str, Any], runs: List[Dict[str, Any]]) -> List[str]:
+    def _repos(self, path: str, row: Dict[str, Any], pushed: List[List[str]]) -> List[str]:
         # The list or a pushed branch usually names the repository, which saves a request.
         if isinstance(row.get("repos"), list):
             return _slugs(repo.get("url") for repo in row["repos"] if isinstance(repo, dict))
-        if found := list(dict.fromkeys(slug for run in runs for slug in _run_repos(run))):
+        if found := list(dict.fromkeys(slug for slugs in pushed for slug in slugs)):
             return found
         repos = self.get(path).get("repos")
         return _slugs(repo.get("url") for repo in repos if isinstance(repo, dict)) if isinstance(repos, list) else []
 
-    def _read_agent(self, row: Dict[str, Any]) -> Dict[str, Any]:
-        """The agent as it is to be stored. All of it is read: half an agent would look complete."""
-        path = f"/v1/agents/{quote(str(row['id']), safe='')}"
-        agent = dict(self.history["agents"].get(str(row["id"])) or {})
-        runs = dict(agent.get("runs") or {})
-        worked = dict(agent.get("worked") or {})
-        run_repos = dict(agent.get("run_repos") or {})
+    def _read_runs(self, agent: Dict[str, Any], path: str, cursor: str, part: Dict[str, Dict[str, Any]]) -> None:
+        """Runs from ``cursor`` until they meet the stored ones.
+
+        Kept aside under ``runs_left`` until they do: half an agent would look complete.
+        """
         covered = parse_time(agent.get("runs_from"))
-        # Runs since the last reading are needed too, or a gap would look like no work.
-        known = [ts for at in runs.values() if (ts := parse_time(at)) is not None]
-        back_to = min(self.since, max(known)) if covered and known else self.since
-        rows: List[Dict[str, Any]] = []
-        for page in self.pages(f"{path}/runs"):
-            rows.extend(page)
+        # Everything since the last reading is needed, or a gap would look like no work.
+        known = [ts for at in (agent.get("runs") or {}).values() if (ts := parse_time(at)) is not None]
+        back_to = max(known) if covered and known and covered <= self.since else self.since
+        for _start, page, following in self.pages(f"{path}/runs", cursor):
             times = []
             for run in page:
                 started = parse_time(run.get("createdAt"))
                 if started is not None:
                     times.append(started)
-                    runs[str(run["id"])] = _stamp(started)
+                    part["runs"][str(run["id"])] = _stamp(started)
                     if slugs := _run_repos(run):
-                        run_repos[str(run["id"])] = slugs
+                        part["run_repos"][str(run["id"])] = slugs
                     if (seconds := _worked_seconds(run, started)) is not None:
-                        worked[str(run["id"])] = seconds
+                        part["worked"][str(run["id"])] = seconds
             if times and min(times) <= back_to:
                 break
-        if "repos" not in agent:
-            agent["repos"] = self._repos(path, row, rows)
-        agent["name"] = " ".join(str(row.get("name") or "").split())[:120]
-        agent["runs"] = runs
-        agent["worked"] = worked
-        agent["run_repos"] = run_repos
+            if following:
+                agent["runs_left"] = {"cursor": following, **part}
+        agent.pop("runs_left", None)
+        for name, values in part.items():
+            agent[name] = {**(agent.get(name) or {}), **values}
         agent["runs_from"] = _stamp(min(self.since, covered) if covered else self.since)
+
+    def _read_agent(self, row: Dict[str, Any], agent: Dict[str, Any]) -> Dict[str, Any]:
+        """Bring ``agent`` up to date with the service."""
+        path = f"/v1/agents/{quote(str(row['id']), safe='')}"
+        # A reading that was cut short is finished first, so that the newest runs meet it.
+        if left := agent.get("runs_left"):
+            try:
+                self._read_runs(agent, path, left["cursor"], {name: dict(left[name]) for name in _RUN_PARTS})
+            except CloudAgentsError as exc:
+                if not _place_is_gone(exc):
+                    raise
+                agent.pop("runs_left", None)
+        self._read_runs(agent, path, "", {name: {} for name in _RUN_PARTS})
+        if "repos" not in agent:
+            agent["repos"] = self._repos(path, row, list(agent["run_repos"].values()))
+        agent["name"] = " ".join(str(row.get("name") or "").split())[:120]
         agent["read_at"] = _version(row)
         agent["created_at"] = str(row.get("createdAt") or "")
         return agent
@@ -279,13 +297,17 @@ class _Sync:
     def _read_agents(self, rows: List[Dict[str, Any]]) -> None:
         failed: Optional[Exception] = None
         with ThreadPoolExecutor(max_workers=PARALLEL_READS) as pool:
-            waiting = {pool.submit(self._read_agent, row): str(row["id"]) for row in rows}
+            agents = {str(row["id"]): dict(self.history["agents"].get(str(row["id"])) or {}) for row in rows}
+            waiting = {pool.submit(self._read_agent, row, agents[str(row["id"])]): str(row["id"]) for row in rows}
             for done in as_completed(waiting):
                 try:
                     self.history["agents"][waiting[done]] = done.result()
                     self.read.add(waiting[done])
                 except (_OutOfTime, CloudAgentsError) as exc:
                     failed = failed or exc
+                    if "runs_left" in agents[waiting[done]]:
+                        self.history["agents"][waiting[done]] = agents[waiting[done]]
+                        self.halfway.add(waiting[done])
                     # The rest give up by themselves at their next request. Cancelling
                     # them instead would leave as_completed waiting for ever.
                     self.stopped = True
@@ -300,53 +322,90 @@ class _Sync:
         age = (datetime.now(timezone.utc) - listed_at).total_seconds()
         return listed_at if 0 <= age < FULL_LIST_SECONDS else None
 
-    def run(self) -> bool:
-        started = datetime.now(timezone.utc)
-        listed_to = self._listed_to()
-        unread, complete, whole_list = 0, False, True
-        try:
-            # Newest first. Each page is read before the next is asked for, so that a
-            # report that runs out of time still has something to show for it.
-            for page in self.pages("/v1/agents", includeArchived="true"):
-                self.known.update((str(row["id"]), row) for row in page)
-                self.batched = started_in_batches(list(self.known.values()))
-                agents = self.history["agents"]
-                wanted = [row for row in page if self._needs_reading(agents.get(str(row["id"])) or {}, row)]
-                # The person's own agents first, in case the time runs out.
-                wanted.sort(key=lambda row: str(row["id"]) in self.batched)
-                unread = len(wanted)
-                before = len(self.read)
-                try:
-                    self._read_agents(wanted)
-                finally:
-                    unread -= len(self.read) - before
-                    self._save(max(1, unread))
-                made = [ts for row in page if (ts := parse_time(row.get("createdAt"))) is not None]
-                if listed_to is not None and made and min(made) < listed_to:
-                    whole_list = False
-                    break
-            complete = True
-        except _OutOfTime:
-            pass
-        if complete:
-            stamps = {"synced_at": _stamp(started), "synced_from": _stamp(self.since)}
-            if whole_list:
-                stamps.update(listed_at=_stamp(started), listed_from=_stamp(self.since))
-            self._save(0, **stamps)
-        return complete
+    def _list_left(self) -> Optional[Dict[str, str]]:
+        """Where an earlier walk through the list was cut short, when it is of use now."""
+        left = self.history.get("list_left")
+        if self.whole_list or not isinstance(left, dict) or not left.get("cursor"):
+            return None
+        read_from, newest = parse_time(left.get("from")), parse_time(left.get("newest"))
+        return left if read_from is not None and newest is not None and read_from <= self.since else None
 
-    def _save(self, unread: int, **stamps: str) -> None:
+    def _read_list(self, cursor: str, listed_to: Optional[datetime], left: Dict[str, str]) -> bool:
+        """Read the list from ``cursor``. True when it was read to its end.
+
+        Newest first. Each page is read before the next is asked for, so that a
+        report that runs out of time still has something to show for it. ``left``
+        is kept with the place that was reached, and tells the next report where to go on.
+        """
+        for start, page, following in self.pages("/v1/agents", cursor, includeArchived="true"):
+            if listed_to is None:
+                left["cursor"] = start
+            self.known.update((str(row["id"]), row) for row in page)
+            self.batched = started_in_batches(list(self.known.values()))
+            agents = self.history["agents"]
+            wanted = [row for row in page if self._needs_reading(agents.get(str(row["id"])) or {}, row)]
+            # The person's own agents first, in case the time runs out.
+            wanted.sort(key=lambda row: str(row["id"]) in self.batched)
+            unread = len(wanted)
+            before = len(self.read)
+            try:
+                self._read_agents(wanted)
+                if listed_to is None and following:
+                    left["cursor"] = following
+            finally:
+                unread -= len(self.read) - before
+                self._save(max(1, unread), list_left=left or None)
+            made = [ts for row in page if (ts := parse_time(row.get("createdAt"))) is not None]
+            if listed_to is not None and made and min(made) < listed_to:
+                return False
+        return True
+
+    def run(self) -> bool:
+        now = _stamp(datetime.now(timezone.utc))
+        stamps = {"synced_at": now, "synced_from": _stamp(self.since)}
+        left, listed_to = self._list_left(), self._listed_to()
+        try:
+            if left is not None:
+                # What is new since comes first, then the rest of the list.
+                left = {**left, "from": _stamp(self.since)}
+                whole_list = self._read_list("", parse_time(left["newest"]), left)
+                if not whole_list:
+                    left["newest"] = now
+                    try:
+                        whole_list = self._read_list(left["cursor"], None, left)
+                    except CloudAgentsError as exc:
+                        if _place_is_gone(exc):
+                            self._save(1, list_left=None)
+                        raise
+            else:
+                left = {"started": now, "newest": now, "from": _stamp(self.since)} if listed_to is None else {}
+                whole_list = self._read_list("", listed_to, left)
+        except _OutOfTime:
+            return False
+        if whole_list:
+            stamps.update(listed_at=str(left.get("started") or now), listed_from=_stamp(self.since))
+        self._save(0, list_left=None, **stamps)
+        return True
+
+    def _save(self, unread: int, **stamps: Any) -> None:
         """Keep what is read so far. A report in another process may have saved meanwhile."""
         stored = load_history(self.data_dir)
-        for agent_id in self.read:
+        for agent_id in self.read | self.halfway:
             stored["agents"][agent_id] = self.history["agents"][agent_id]
         for agent_id, agent in stored["agents"].items():
             if agent_id in self.known:
                 agent["batch"] = agent_id in self.batched
                 agent["created_at"] = str(self.known[agent_id].get("createdAt") or "")
         stored.update(stamps, unread=unread)
+        if stored.get("list_left") is None:
+            stored.pop("list_left", None)
         self.history = stored
         write_private_json(history_path(self.data_dir), stored, STORE_DISPLAY)
+
+
+def _place_is_gone(exc: CloudAgentsError) -> bool:
+    """The service no longer knows the page a reading was to go on from."""
+    return exc.http_status in (400, 404, 410, 422)
 
 
 def _run_repos(run: Dict[str, Any]) -> List[str]:

@@ -90,8 +90,27 @@ def _without_tokens(account: Dict[str, Any]) -> Dict[str, Any]:
 
 def _run_out(account: Dict[str, Any], data_dir: Optional[Path]) -> LovableAuthError:
     """Remember that the person has to sign in again, so reports and hive keep saying it."""
-    save_account({**_without_tokens(account), "expired": True}, data_dir)
+    current = load_account(data_dir)
+    if not current.get("access_token"):
+        return _not_connected(current)
+    if current["access_token"] == account.get("access_token"):  # not a newer sign-in's
+        save_account({**_without_tokens(current), "expired": True}, data_dir)
     return LovableAuthError(EXPIRED)
+
+
+def _not_connected(account: Dict[str, Any]) -> LovableAuthError:
+    return LovableAuthError(EXPIRED if account.get("expired") else "Lovable is not connected.")
+
+
+def _renewed_elsewhere(account: Dict[str, Any], data_dir: Optional[Path]) -> Optional[Dict[str, Any]]:
+    """The stored account when another thread or process renewed it, None when it is unchanged.
+
+    Raises when it was disconnected meanwhile: a report under way must not connect it again.
+    """
+    current = load_account(data_dir)
+    if not current.get("access_token"):
+        raise _not_connected(current)
+    return current if current["access_token"] != account.get("access_token") else None
 
 
 def _fetch_json(open_url: Callable[..., Any], request: Request) -> Dict[str, Any]:
@@ -315,9 +334,8 @@ class SignIn:
 
 def _renewed(account: Dict[str, Any], data_dir: Optional[Path], open_url: Callable[..., Any]) -> Dict[str, Any]:
     with _REFRESH_LOCK:
-        current = load_account(data_dir)
-        if current.get("access_token") and current["access_token"] != account.get("access_token"):
-            return current  # another thread or process renewed it first
+        if (newer := _renewed_elsewhere(account, data_dir)) is not None:
+            return newer
         refresh = str(account.get("refresh_token") or "")
         endpoint = str(account.get("token_endpoint") or "")
         if not refresh or not endpoint:
@@ -334,14 +352,16 @@ def _renewed(account: Dict[str, Any], data_dir: Optional[Path], open_url: Callab
             if exc.code in (400, 401, 403):
                 # Another gittan process may have used this refresh token a moment ago.
                 time.sleep(RENEWED_ELSEWHERE_SECONDS)
-                current = load_account(data_dir)
-                if current.get("access_token") and current["access_token"] != account.get("access_token"):
-                    return current
+                if (newer := _renewed_elsewhere(account, data_dir)) is not None:
+                    return newer
                 raise _run_out(account, data_dir) from exc
             raise LovableAuthError(f"Lovable did not answer (HTTP {exc.code}).") from exc
         except (OSError, ValueError) as exc:
             raise LovableAuthError(f"Lovable did not answer ({getattr(exc, 'reason', None) or exc}).") from exc
-        renewed = {**account, **tokens}
+        if (newer := _renewed_elsewhere(account, data_dir)) is not None:
+            return newer
+        # What is stored now, so a choice of projects made meanwhile is kept.
+        renewed = {**load_account(data_dir), **tokens}
         save_account(renewed, data_dir)
         return renewed
 
@@ -354,7 +374,7 @@ class LovableClient:
         self._open = open_url or build_https_opener("Lovable").open
         self.account = load_account(data_dir)
         if not self.account.get("access_token"):
-            raise LovableAuthError(EXPIRED if self.account.get("expired") else "Lovable is not connected.")
+            raise _not_connected(self.account)
         self._mcp: Optional[McpHttpClient] = None
 
     def _client(self, *, renew: bool = False) -> McpHttpClient:

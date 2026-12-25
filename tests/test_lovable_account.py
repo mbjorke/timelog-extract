@@ -17,8 +17,16 @@ from core import bridge_lovable, lovable_account, lovable_history
 from core.domain import classify_project
 from core.events import make_event
 from core.intent_store import apply_intents, record_intent, resolve_intents, unbound_sessions
-from core.lovable_account import LovableAuthError, LovableClient, SignIn, load_account, save_account
-from core.mcp_http_client import McpError
+from core.lovable_account import (
+    LovableAuthError,
+    LovableClient,
+    SignIn,
+    disconnect,
+    is_connected,
+    load_account,
+    save_account,
+)
+from core.mcp_http_client import McpError, McpRefused
 from core.sources import (
     AI_SOURCES,
     ATTENDED_SOURCES,
@@ -158,6 +166,34 @@ class SignInTests(LovableCase):
             client.call("list_workspaces", {})
         self.assertEqual(load_account(self.dir)["access_token"], "access-9")
 
+    def test_a_report_under_way_never_connects_a_disconnected_account_again(self):
+        self.connect(expires_at=0)
+        early, during = self.client(), self.client()
+        disconnect(self.dir)
+        with self.assertRaises(LovableAuthError):
+            early.call("list_workspaces", {})
+        self.assertFalse(is_connected(self.dir))
+
+        self.connect(expires_at=0)
+        renew = lovable_account._token_fields
+
+        def disconnected_meanwhile(*args):
+            disconnect(self.dir)
+            return renew(*args)
+
+        with mock.patch("core.lovable_account._token_fields", side_effect=disconnected_meanwhile):
+            with self.assertRaises(LovableAuthError):
+                during.call("list_workspaces", {})
+        stored = load_account(self.dir)
+        self.assertFalse(stored.get("access_token") or stored.get("refresh_token") or stored.get("expired"))
+
+    def test_a_choice_of_projects_made_during_a_report_is_kept(self):
+        self.connect(expires_at=0)
+        client = self.client()
+        lovable_history.set_project_counts(SHARED, True, self.dir)
+        client.call("list_workspaces", {})
+        self.assertEqual(load_account(self.dir)["projects"], {SHARED: True})
+
     def test_plain_json_answers_work_too(self):
         self.lovable.sse = False
         self.connect()
@@ -219,6 +255,69 @@ class HistoryTests(LovableCase):
         self.lovable.fail_after = None
         self.sync()
         self.assertEqual(len(self.events()), 12)
+
+    def sync_as_of_5_november(self):
+        self.sync()
+        history = lovable_history.load_history(self.dir)
+        history["projects"][PORTAL]["titled_to"] = "2026-11-05T16:00:00Z"
+        lovable_history._save_history(self.dir, history)
+
+    def test_more_than_one_report_has_time_for_is_read_in_the_end(self):
+        self.sync_as_of_5_november()
+        for minute in range(30):  # twenty pages of messages and ten of changes
+            self.lovable.prompt(PORTAL, f"2026-11-06T08:{minute:02d}:00Z")
+            self.lovable.change(PORTAL, f"2026-11-06T08:{minute:02d}:30Z", f"Change {minute}")
+        self.lovable.projects[0]["last_edited_at"] = "2026-11-06T08:30:00Z"
+        whole = LovableClient.call
+        for reports in range(1, 20):
+            asked = []
+
+            def limited(client, tool, arguments):
+                if len(asked) >= 6:
+                    raise lovable_history._OutOfTime
+                asked.append(tool)
+                return whole(client, tool, arguments)
+
+            with mock.patch.object(LovableClient, "call", limited):
+                if self.sync():
+                    break
+            if reports == 1:  # half a walk is kept aside, or its gap would never be noticed
+                self.assertEqual(len(self.events()), 2)
+        else:
+            self.fail("never finished")
+        self.assertGreater(reports, 3)
+        details = [e["detail"] for e in self.events()]
+        self.assertEqual(len(details), 32)
+        self.assertEqual(details[-1], "Customer portal · Change 29")
+        self.assertEqual(details[2], "Customer portal · Change 0")
+        self.assertFalse({"prompts_left", "changes_left"} & set(lovable_history.load_history(self.dir)["projects"][PORTAL]))
+
+    def test_a_place_lovable_forgot_starts_the_reading_over(self):
+        self.sync()
+        for minute in range(10):
+            self.lovable.prompt(PORTAL, f"2026-11-06T08:{minute:02d}:00Z")
+        self.lovable.projects[0]["last_edited_at"] = "2026-11-06T08:09:00Z"
+        whole = LovableClient.call
+
+        def forgot(client, tool, arguments):
+            if tool == "list_messages" and arguments.get("cursor"):
+                raise McpRefused("unknown cursor")
+            return whole(client, tool, arguments)
+
+        with mock.patch.object(LovableClient, "call", forgot), self.assertRaises(McpError):
+            self.sync()
+        self.sync()
+        self.assertEqual(len(self.events()), 12)
+
+    def test_a_short_period_never_leaves_changes_without_a_title(self):
+        self.sync_as_of_5_november()
+        self.lovable.prompt(PORTAL, "2026-11-10T08:00:00Z")
+        self.lovable.change(PORTAL, "2026-11-10T08:02:00Z", "Added map")
+        for minute in range(8):
+            self.lovable.change(PORTAL, f"2026-11-20T08:{minute:02d}:00Z", f"Later {minute}")
+        self.lovable.projects[0]["last_edited_at"] = "2026-11-20T08:09:00Z"
+        self.sync(datetime(2026, 11, 20, tzinfo=timezone.utc))
+        self.assertIn("Added map", self.events()[-1]["detail"])
 
     def test_an_earlier_period_reads_further_back(self):
         self.sync()

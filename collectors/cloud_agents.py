@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.cloud_agents import (
     REPORT_BUDGET_SECONDS,
     CloudAgentsError,
+    Run,
     api_key,
     history_path,
     load_history,
@@ -38,6 +39,17 @@ def cloud_agents_enabled(home: Optional[Path] = None) -> Tuple[bool, Optional[st
     return False, "No Cursor/Grok key saved (gittan cloud-agents connect)"
 
 
+def _session(agent_id: str, agent: Dict[str, Any], run: Run) -> str:
+    """The key a person sorts by. Runs in a repository of their own are sorted apart.
+
+    One agent can work for several customers, so a choice made for the runs without
+    a project must not move those that their repository already placed.
+    """
+    if set(run.repos) == set(agent.get("repos") or []):
+        return f"cloud-agent:{agent_id}"
+    return f"cloud-agent:{agent_id}:{','.join(sorted(run.repos))}"
+
+
 def events_from_history(
     profiles: List[Dict[str, Any]],
     dt_from: datetime,
@@ -55,7 +67,7 @@ def events_from_history(
             # Only the repository decides the project: a word in the name could move
             # the hour to another customer.
             project = run_project(run, lambda text: classify_project(text, profiles))
-            anchors = {"session": f"cloud-agent:{agent_id}", "label": name}
+            anchors = {"session": _session(agent_id, agent, run), "label": name}
             detail = name
             if len(run.repos) == 1:
                 anchors["repo"] = run.repos[0]

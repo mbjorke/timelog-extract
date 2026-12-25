@@ -26,6 +26,7 @@ from threading import Lock
 from typing import Any, Dict, List, Optional
 
 from core.lovable_account import LovableClient, load_account, save_account
+from core.mcp_http_client import McpRefused
 
 DIR_NAME = "lovable"
 FILE_NAME = "history.json"
@@ -195,10 +196,11 @@ class _Sync:
                     break
         return recent
 
-    def _add_prompts(self, project: Dict[str, Any], rows: List[Dict[str, Any]]) -> tuple[bool, Optional[datetime]]:
-        """Store the prompts of one page; (met a known message, oldest time on the page)."""
-        prompts = project.setdefault("prompts", {})
-        known, oldest = False, None
+    @staticmethod
+    def _prompts_on(rows: List[Dict[str, Any]]) -> tuple[Dict[str, str], Optional[datetime]]:
+        """The prompts of one page, and the oldest time on it."""
+        prompts: Dict[str, str] = {}
+        oldest = None
         for row in rows:
             ts = parse_time(row.get("created_at"))
             message_id = str(row.get("message_id") or "")
@@ -207,33 +209,53 @@ class _Sync:
             oldest = ts if oldest is None else min(oldest, ts)
             if row.get("role") != "user":
                 continue
-            known = known or message_id in prompts
             prompts[message_id] = _stamp(ts)
-        return known, oldest
+        return prompts, oldest
+
+    def _next_part(self, project: Dict[str, Any], left: str, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """One page of a walk whose unfinished part is kept under ``left``."""
+        try:
+            return self.call(tool, arguments)
+        except McpRefused:
+            # The place to go on from may no longer be valid: start over next time.
+            project.pop(left, None)
+            raise
 
     def _read_prompts(self, project_id: str, project: Dict[str, Any]) -> None:
         def page(cursor: str) -> Dict[str, Any]:
-            return self.call(
-                "list_messages", {"project_id": project_id, "limit": MESSAGES_PER_PAGE, "cursor": cursor}
-            )
+            arguments = {"project_id": project_id, "limit": MESSAGES_PER_PAGE, "cursor": cursor}
+            return self._next_part(project, "prompts_left", "list_messages", arguments)
 
-        first_time = "covered_from" not in project
-        # Newest pages, until they meet what is already stored. Kept aside until they
-        # do: stopping halfway would leave a gap that no later read would notice.
-        fresh: Dict[str, Any] = {"prompts": dict(project.get("prompts") or {})}
-        cursor = ""
-        while True:
-            answer = page(cursor)
-            known, oldest = self._add_prompts(fresh, _rows(answer, "messages"))
-            cursor = _next_cursor(answer)
+        def read_new(cursor: str, fresh: Dict[str, str]) -> None:
+            """Pages from ``cursor``, until they meet what is already stored.
+
+            Kept aside under ``prompts_left`` until they do: among the stored ones they
+            would leave a gap that no later read would notice.
+            """
+            stored = project.setdefault("prompts", {})
+            first_time = "covered_from" not in project
             covered = parse_time(project.get("covered_from"))
-            reached = known or (covered is not None and oldest is not None and oldest <= covered)
-            if first_time or reached or not cursor:
-                break
-        project["prompts"] = fresh["prompts"]
-        if first_time or not cursor:
-            project["older_cursor"] = cursor
-            project["covered_from"] = _stamp(oldest) if cursor and oldest else ""
+            while True:
+                answer = page(cursor)
+                found, oldest = self._prompts_on(_rows(answer, "messages"))
+                fresh.update(found)
+                cursor = _next_cursor(answer)
+                reached = any(message_id in stored for message_id in found) or (
+                    covered is not None and oldest is not None and oldest <= covered
+                )
+                if first_time or reached or not cursor:
+                    break
+                project["prompts_left"] = {"cursor": cursor, "prompts": fresh}
+            stored.update(fresh)
+            project.pop("prompts_left", None)
+            if first_time or not cursor:
+                project["older_cursor"] = cursor
+                project["covered_from"] = _stamp(oldest) if cursor and oldest else ""
+
+        # A walk that was cut short is finished first, so that the newest pages meet it.
+        if left := project.get("prompts_left"):
+            read_new(left["cursor"], left["prompts"])
+        read_new("", {})
 
         # Older pages, until the asked-for period is covered. "" means all of it.
         while project.get("older_cursor") and project.get("covered_from"):
@@ -241,7 +263,8 @@ class _Sync:
             if covered is None or covered <= self.since:
                 break
             answer = page(project["older_cursor"])
-            _known, oldest = self._add_prompts(project, _rows(answer, "messages"))
+            found, oldest = self._prompts_on(_rows(answer, "messages"))
+            project["prompts"].update(found)
             project["older_cursor"] = _next_cursor(answer)
             if oldest is not None and project["older_cursor"]:
                 project["covered_from"] = _stamp(oldest)
@@ -250,11 +273,22 @@ class _Sync:
 
     def _read_changes(self, project_id: str, project: Dict[str, Any]) -> None:
         """Lovable's own title per change. Pushes from GitHub are not Lovable work."""
+        # A walk that was cut short is finished first, as for the prompts.
+        if left := project.get("changes_left"):
+            self._read_changes_from(project_id, project, left["cursor"], left["started"])
+        self._read_changes_from(project_id, project, "", _stamp(datetime.now(timezone.utc)))
+
+    def _read_changes_from(self, project_id: str, project: Dict[str, Any], cursor: str, started: str) -> None:
         changes = project.setdefault("changes", {})
-        titled_from = parse_time(project.get("titled_from"))
-        cursor = ""
+        titled_from, titled_to = parse_time(project.get("titled_from")), parse_time(project.get("titled_to"))
+        enough = self.since
+        if titled_from is not None and titled_from <= self.since and titled_to is not None:
+            # Read again from a day before the last read: a change that was still
+            # being made then has got its title since.
+            enough = titled_to - timedelta(days=1)
         while True:
-            answer = self.call("list_edits", {"project_id": project_id, "limit": EDITS_PER_PAGE, "cursor": cursor})
+            arguments = {"project_id": project_id, "limit": EDITS_PER_PAGE, "cursor": cursor}
+            answer = self._next_part(project, "changes_left", "list_edits", arguments)
             times = []
             for row in _rows(answer, "edits"):
                 ts = parse_time(row.get("created_at"))
@@ -266,18 +300,12 @@ class _Sync:
                     changes[str(row.get("id") or _stamp(ts))] = {"at": _stamp(ts), "title": title[:120]}
             cursor = _next_cursor(answer)
             oldest = min(times) if times else None
-            if not cursor or oldest is None:
+            if not cursor or oldest is None or oldest <= enough:
                 break
-            # Read again from a day before the last read: a change that was still
-            # being made then has got its title since.
-            enough = self.since
-            if titled_from is not None and titled_from <= self.since:
-                seen = parse_time(project.get("titled_to"))
-                enough = max(self.since, seen - timedelta(days=1)) if seen else self.since
-            if oldest <= enough:
-                break
+            project["changes_left"] = {"cursor": cursor, "started": started}
+        project.pop("changes_left", None)
         project["titled_from"] = _stamp(min(self.since, titled_from) if titled_from else self.since)
-        project["titled_to"] = _stamp(datetime.now(timezone.utc))
+        project["titled_to"] = started
 
     def _is_current(self, project: Dict[str, Any]) -> bool:
         if project.get("read_at_edit") != project.get("edited_at") or "covered_from" not in project:

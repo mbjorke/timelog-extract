@@ -22,7 +22,7 @@ from core.domain import classify_project
 from core.events import make_event
 from core.evidence_store import capture_events, replay_into_events
 from core.integration_keys import handle_integration_keys
-from core.intent_store import unbound_sessions
+from core.intent_store import apply_intents, unbound_sessions
 from core.sources import AI_SOURCES, ATTENDED_SOURCES, CLOUD_AGENTS_SOURCE
 from tests.fake_cloud_agents import FakeCloudAgents
 
@@ -112,6 +112,19 @@ class ReadingTests(CloudAgentsCase):
         self.sync()
         rows = unbound_sessions(self.events(), home=self.dir)
         self.assertEqual([row["session"] for row in rows], ["cloud-agent:bc-2"])
+
+    def test_sorting_one_run_never_moves_those_another_repository_placed(self):
+        shop, portal = "https://github.com/example/shop", "https://github.com/example/portal"
+        self.api.agent("bc-1", "Coordinator", repo=[shop, portal])
+        self.api.run("bc-1", "2026-11-05T09:00:00Z")
+        self.api.run("bc-1", "2026-11-05T10:00:00Z")
+        self.api.runs["bc-1"][1]["git"] = {"branches": [{"repoUrl": portal, "branch": "x"}]}
+        self.sync()
+        events = self.events()
+        [loose] = unbound_sessions(events, home=self.dir)
+        choice = {("session", loose["session"]): {"project": "Bakery"}}
+        sorted_events, changed = apply_intents(events, intents=choice)
+        self.assertEqual(([e["project"] for e in sorted_events], changed), (["Bakery", "Portal"], 1))
 
     def test_answers_are_never_stored_and_the_file_is_private(self):
         self.two_agents()
@@ -241,6 +254,63 @@ class ReadingTests(CloudAgentsCase):
         self.assertTrue(self.sync(force=False))
         self.assertEqual(len(self.events()), 6)
         self.assertEqual(cloud_agents.history_summary(self.dir)["unread"], 0)
+
+    def reports_until_done(self, requests, most):
+        """Reports with time for only ``requests`` requests each; returns how many it took."""
+        for number in range(1, most + 1):
+            sync = cloud_agents._Sync(self.dir, SINCE, CloudAgentsClient(self.api.key), None)
+            whole, asked = sync.client.get, []
+
+            def limited(path, **query):
+                if len(asked) >= requests:
+                    raise cloud_agents._OutOfTime
+                asked.append(path)
+                return whole(path, **query)
+
+            sync.client.get = limited
+            if sync.run():
+                return number
+        self.fail(f"still unread after {most} reports")
+
+    def test_a_list_longer_than_one_report_has_time_for_is_read_in_the_end(self):
+        self.many_agents(20)  # ten pages
+        with mock.patch("core.cloud_agents.PARALLEL_READS", 1):
+            self.assertGreater(self.reports_until_done(5, 12), 3)
+        self.assertEqual(len(self.events()), 20)
+        self.assertNotIn("list_left", cloud_agents.load_history(self.dir))
+
+    def test_an_agent_with_more_runs_than_one_report_has_time_for_is_read_in_the_end(self):
+        self.api.agent("bc-1", "Long lived")
+        for minute in range(30):  # fifteen pages
+            self.api.run("bc-1", f"2026-11-05T09:{minute:02d}:00Z")
+        self.assertGreater(self.reports_until_done(5, 8), 2)
+        self.assertEqual(len(self.events()), 30)
+        self.assertNotIn("runs_left", cloud_agents.load_history(self.dir)["agents"]["bc-1"])
+
+    def test_what_is_new_while_a_long_list_is_being_read_is_found(self):
+        self.many_agents(12)
+        with mock.patch("core.cloud_agents.PARALLEL_READS", 1), self.assertRaises(AssertionError):
+            self.reports_until_done(5, 1)
+        self.api.agent("bc-new", "New", at="2026-11-20T08:00:00Z")
+        self.api.run("bc-new", "2026-11-20T08:00:00Z")
+        self.assertTrue(self.sync(force=False))
+        self.assertEqual(len(self.events()), 13)
+
+    def test_a_place_the_service_forgot_starts_the_list_over(self):
+        self.many_agents(12)
+        with mock.patch("core.cloud_agents.PARALLEL_READS", 1), self.assertRaises(AssertionError):
+            self.reports_until_done(5, 1)
+        whole = CloudAgentsClient.get
+
+        def forgot(client, path, **query):
+            if query.get("cursor"):
+                raise CloudAgentsError("gone", 400)
+            return whole(client, path, **query)
+
+        with mock.patch.object(CloudAgentsClient, "get", forgot), self.assertRaises(CloudAgentsError):
+            self.sync(force=False)
+        self.assertTrue(self.sync(force=False))
+        self.assertEqual(len(self.events()), 12)
 
     def test_what_another_process_read_meanwhile_is_kept(self):
         self.two_agents()

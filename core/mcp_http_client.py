@@ -23,6 +23,10 @@ class McpError(RuntimeError):
     """The server refused the call or answered something else than expected."""
 
 
+class McpRefused(McpError):
+    """The server answered, and said no to this particular call."""
+
+
 class McpUnauthorized(McpError):
     """The access token is missing, expired or revoked."""
 
@@ -101,7 +105,7 @@ class McpHttpClient:
                 if "error" in candidate:
                     error = candidate["error"]
                     detail = error.get("message") if isinstance(error, dict) else error
-                    raise McpError(str(detail)[:200])
+                    raise McpRefused(str(detail)[:200])
                 return candidate.get("result")
         raise McpError("no answer to the request")
 
@@ -134,7 +138,7 @@ class McpHttpClient:
             if isinstance(block, dict) and block.get("type") == "text"
         ]
         if result.get("isError"):
-            raise McpError(f"{name}: {' '.join(texts)[:200] or 'failed'}")
+            raise McpRefused(f"{name}: {' '.join(texts)[:200] or 'failed'}")
         structured = result.get("structuredContent")
         if isinstance(structured, dict):
             return structured

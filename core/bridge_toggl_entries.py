@@ -45,6 +45,13 @@ def clear_toggl_cache() -> None:
         _KEPT.clear()
 
 
+def forget_toggl_entries() -> None:
+    """Entries were just written: the next question reads Toggl again. A quota pause stays."""
+    with _LOCK:
+        if _KEPT:
+            _KEPT["reads"] = []
+
+
 def _instant(value: Any) -> Optional[datetime]:
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
@@ -83,7 +90,8 @@ def _entry(raw: Dict[str, Any], now: datetime) -> Optional[Dict[str, Any]]:
         "projectId": raw.get("project_id"),
         "project": str(raw.get("project_name") or ""),
         "client": str(raw.get("client_name") or ""),
-        # `gittan toggl-sync` posts a day's sum from a made-up start time.
+        # `gittan toggl-sync` posts a day's sum from a made-up start time; hive's button
+        # (core/bridge_toggl_add.py) posts at the real one. Both stand for Gittan's own hours.
         "fromGittan": GITTAN_TAG in tags or any(t.startswith(f"{GITTAN_TAG}:") for t in tags),
     }
 

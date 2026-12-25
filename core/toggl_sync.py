@@ -192,12 +192,22 @@ def _dominant_project(session_events: List[Dict[str, Any]]) -> str:
 
 
 def existing_marker_tags(creds: TogglCredentials, start_date: str, end_date: str) -> set:
-    """Marker tags already present on Toggl entries in the window (for dedup)."""
+    """Marker tags already present on Toggl entries in the window (for dedup).
+
+    Hive adds single missing hours tagged only ``gittan`` (a tag per day would fill
+    the person's tag list in Toggl). Such an entry marks its project and day too:
+    posting the day's sum on top of it would log the hour twice.
+    """
     tags: set = set()
     for entry in list_toggl_time_entries(creds, start_date, end_date):
-        for tag in entry.get("tags") or []:
-            if isinstance(tag, str) and tag.startswith(f"{GITTAN_TAG}:"):
-                tags.add(tag)
+        own = [t for t in entry.get("tags") or [] if isinstance(t, str)]
+        tags.update(t for t in own if t.startswith(f"{GITTAN_TAG}:"))
+        if GITTAN_TAG in own and entry.get("project_id"):
+            try:
+                started = datetime.fromisoformat(str(entry.get("start")).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            tags.add(f"{GITTAN_TAG}:{entry['project_id']}:{started.astimezone().date().isoformat()}")
     return tags
 
 

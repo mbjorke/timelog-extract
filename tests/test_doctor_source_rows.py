@@ -395,13 +395,13 @@ class AddTeamsDoctorRowTests(unittest.TestCase):
 
     def test_teams_token_present_never_prints_token(self):
         table, rows = _make_table()
-        with patch.dict("os.environ", {"TEAMS_ACCESS_TOKEN": "super-secret-token"}, clear=False):
+        with patch.dict("os.environ", {"TEAMS_ACCESS_TOKEN": "example-graph-token"}, clear=False):
             add_teams_doctor_row(table, "auto")
         label, icon, msg = rows[0]
         self.assertEqual(label, "Teams Source")
         self.assertEqual(icon, OK_ICON)
         self.assertIn("token present", msg)
-        self.assertNotIn("super-secret-token", msg)
+        self.assertNotIn("example-graph-token", msg)
 
 
 if __name__ == "__main__":

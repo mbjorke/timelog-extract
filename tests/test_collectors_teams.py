@@ -25,7 +25,7 @@ from core.collector_registry import build_collector_specs
 from core.pipeline import _run_collector
 from core.sources import canonical_source_name, get_source_role
 
-SECRET_BODY = "SECRET_MESSAGE_BODY_DO_NOT_LEAK"
+UNREAD_CHAT_TEXT = "UNREAD_CHAT_TEXT_DO_NOT_LEAK"
 
 
 def _make_event(source, ts, detail, project, anchors=None):
@@ -120,7 +120,7 @@ class TeamsCollectorTests(unittest.TestCase):
             self.assertEqual(events[0]["detail"], "Project Alpha standup")
             self.assertEqual(events[0]["project"], "project-alpha")
             blob = json.dumps(events[0], default=str)
-            self.assertNotIn(SECRET_BODY, blob)
+            self.assertNotIn(UNREAD_CHAT_TEXT, blob)
 
     def test_v2_and_linux_history_paths_are_discovered(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,10 +190,10 @@ class TeamsCollectorTests(unittest.TestCase):
             )
             leak = history.parent / "IndexedDB" / "https_teams.microsoft.com_0.indexeddb.leveldb"
             leak.mkdir(parents=True)
-            (leak / "000003.log").write_text(SECRET_BODY, encoding="utf-8")
+            (leak / "000003.log").write_text(UNREAD_CHAT_TEXT, encoding="utf-8")
             events = self._collect(home)
             self.assertEqual(events[0]["detail"], "Safe title")
-            self.assertNotIn(SECRET_BODY, json.dumps(events, default=str))
+            self.assertNotIn(UNREAD_CHAT_TEXT, json.dumps(events, default=str))
 
     def test_auto_without_history_or_token_is_disabled(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
@@ -265,7 +265,7 @@ class TeamsCollectorTests(unittest.TestCase):
                     "topic": "Project Alpha planning",
                     "chatType": "group",
                     "lastUpdatedDateTime": "2026-04-01T15:00:00Z",
-                    "lastMessagePreview": {"body": {"content": SECRET_BODY}},
+                    "lastMessagePreview": {"body": {"content": UNREAD_CHAT_TEXT}},
                 }
             ]
         }
@@ -277,7 +277,7 @@ class TeamsCollectorTests(unittest.TestCase):
                     "isAllDay": False,
                     "isCancelled": False,
                     "start": {"dateTime": "2026-04-01T16:00:00.0000000", "timeZone": "UTC"},
-                    "body": {"content": SECRET_BODY},
+                    "body": {"content": UNREAD_CHAT_TEXT},
                 }
             ]
         }
@@ -289,14 +289,14 @@ class TeamsCollectorTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             with patch("collectors.teams.urlopen", side_effect=fake_urlopen):
-                events = self._collect(Path(tmp), token="fixture-token")
+                events = self._collect(Path(tmp), token="example-graph-token")
         details = [event["detail"] for event in events]
         self.assertIn("Project Alpha planning", details)
         self.assertIn("Project Alpha review", details)
         kinds = {event["teams_kind"] for event in events}
         self.assertEqual(kinds, {"chat", "meeting"})
         blob = json.dumps(events, default=str)
-        self.assertNotIn(SECRET_BODY, blob)
+        self.assertNotIn(UNREAD_CHAT_TEXT, blob)
         self.assertNotIn("lastMessagePreview", blob)
 
     def test_graph_http_error_raises(self):
@@ -306,7 +306,7 @@ class TeamsCollectorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with patch("collectors.teams.urlopen", side_effect=fake_urlopen):
                 with self.assertRaises(RuntimeError) as ctx:
-                    self._collect(Path(tmp), token="fixture-token")
+                    self._collect(Path(tmp), token="example-graph-token")
         self.assertIn("HTTP 401", str(ctx.exception))
 
     def test_source_label_and_role(self):

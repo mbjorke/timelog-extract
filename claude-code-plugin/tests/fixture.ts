@@ -124,6 +124,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": "Lovable Desktop history database not found"
     },
+    "Microsoft Teams": {
+      "enabled": false,
+      "events": 0,
+      "reason": "no Microsoft Teams History or Graph token (install Teams, or set TEAMS_ACCESS_TOKEN)"
+    },
     "Screen Time": {
       "days": 0,
       "enabled": false,

@@ -133,15 +133,14 @@ class TogglEntriesTests(unittest.TestCase):
         return patch.object(route.toggl, "urlopen", answer)
 
     def test_days_toggl_no_longer_hands_out(self):
-        with self.refuse_before("2026-12-14"):  # that day is cut short on a clock east of UTC
+        with self.refuse_before("2026-12-13"):  # an entry from the 12th could reach into the 14th
             for _ in range(2):
                 self.assertEqual(self.ask(), {"ok": False, "data": {"code": "too_old", "availableFrom": "2026-12-15"}})
         self.assertEqual(len(self.requests), 1)
 
-    def test_only_the_margin_is_too_old(self):
-        with self.refuse_before("2026-12-13"):
+    def test_the_first_days_it_does_hand_out(self):
+        with self.refuse_before("2026-12-12"):
             self.assertEqual(len(self.ask()["data"]["entries"]), 1)
-        self.assertEqual(len(self.requests), 2)
 
     def test_a_refusal_in_other_words(self):
         self.answer = self.http_error(400)

@@ -160,11 +160,8 @@ def fetch_days(token: str, day_from: str, day_to: str) -> List[Dict[str, Any]]:
             if (date.today() - date.fromisoformat(day_from)).days < SURELY_OLD_DAYS:
                 raise
             raise TooOld(None) from exc
-        # A local day can start on the UTC day before, so the earliest one may be cut short.
-        first_whole = earliest + timedelta(days=1)
-        if date.fromisoformat(day_from) < first_whole:
-            raise TooOld(first_whole) from exc
-        return _fetch(token, earliest, end)  # only the two days of margin were too old
+        # The margin has to be readable too: an entry that began in it may reach into the first day.
+        raise TooOld(earliest + (date.fromisoformat(day_from) - start)) from exc
 
 
 def _read(token: str, day_from: str, day_to: str) -> List[Dict[str, Any]]:

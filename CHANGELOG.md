@@ -11,6 +11,9 @@
   says from which day they begin.
 - Fix: when the AI command for summaries and invoice texts fails, the web view shows
   the command's own message, such as an expired Claude sign-in, instead of "no output".
+- Perf: reports are much faster on a Mac with a large Lovable desktop cache. Gittan
+  remembers the project names in `~/.gittan/cache/lovable-titles.json` (only on your
+  computer) and reads only cache files that are new since the last report.
 
 ## 0.8.0 - 2026-12-25
 

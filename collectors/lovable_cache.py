@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -23,11 +25,17 @@ from collectors.lovable_desktop import (
     lovable_desktop_root,
 )
 from collectors.lovable_merge import _merge_storage_events, is_plausible_lovable_project_uuid
-from core.chromium_cache import CODEC_REINSTALL_HINT, codec_available, iter_cache_entries
+from core.chromium_cache import CODEC_REINSTALL_HINT, codec_available, read_cache_entry
+from core.config import gittan_data_dir
+from core.integration_keys import StoreError, write_private_json
 
 _PROJECTS_SEARCH_MARKER = "projects/search"
 _CACHE_MAX_FILE_BYTES = 5 * 1024 * 1024
 _CACHE_MAX_SCAN_BYTES = 50 * 1024 * 1024
+_TITLE_INDEX_VERSION = 1
+# Files touched shortly before the last scan are read again: Lovable may still
+# have been writing them.
+_TITLE_RESCAN_SECONDS = 120.0
 # Stronger than ambient Chromium heat: project workspace / chat / edit / prompt
 # traffic. Bare host or network-state mtimes alone stay presence-only (GH-448).
 _CACHE_STRONG_ACTIVITY_MARKERS = (
@@ -83,30 +91,107 @@ def lovable_cache_status(home: Path) -> tuple[bool, str]:
     return True, "Cache readable; projects/search title map not cached yet"
 
 
+def _cache_files(cache_dir: Path) -> list[tuple[str, os.stat_result]]:
+    """Name and stat of each regular file, with one stat call per file.
+
+    A real cache can hold over 100,000 files, so extra calls per file are felt.
+    """
+    files: list[tuple[str, os.stat_result]] = []
+    try:
+        with os.scandir(cache_dir) as entries:
+            for entry in entries:
+                if cache_dir.name == "Cache_Data" and not entry.name.endswith("_0"):
+                    continue
+                try:
+                    if entry.is_file():
+                        files.append((entry.name, entry.stat()))
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return files
+
+
+def _title_index_path(home: Path) -> Path:
+    # The person's own home follows $GITTAN_HOME; any other home keeps its own index.
+    data_dir = gittan_data_dir() if Path(home) == Path.home() else gittan_data_dir(home)
+    return data_dir / "cache" / "lovable-titles.json"
+
+
+def _read_title_index(path: Path, cache_dir: Path) -> tuple[dict[str, str], float]:
+    """Remembered titles and the time up to which files are already read."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, 0.0
+    if (
+        not isinstance(data, dict)
+        or data.get("version") != _TITLE_INDEX_VERSION
+        or data.get("source") != str(cache_dir)
+    ):
+        return {}, 0.0
+    titles, read_until = data.get("titles"), data.get("read_until")
+    if not isinstance(titles, dict) or isinstance(read_until, bool) or not isinstance(read_until, (int, float)):
+        return {}, 0.0
+    if read_until > time.time():  # the clock was moved back; do not skip files
+        return {}, 0.0
+    return {str(uuid): str(title) for uuid, title in titles.items()}, float(read_until)
+
+
+def _titles_from_search_body(body: bytes) -> dict[str, str]:
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+    projects = data.get("projects") if isinstance(data, dict) else data
+    titles: dict[str, str] = {}
+    for row in projects if isinstance(projects, list) else []:
+        if not isinstance(row, dict):
+            continue
+        uuid = str(row.get("id") or "").strip().lower()
+        name = str(row.get("display_name") or "").strip()
+        if uuid and name:
+            titles[uuid] = name
+    return titles
+
+
 def load_lovable_project_titles(home: Path, *, raw_cache: dict | None = None) -> dict[str, str]:
     """UUID → display_name from cached ``projects/search`` responses.
 
+    Opening every cache file takes tens of seconds on a well-used Mac, so the
+    titles are remembered in Gittan's data directory and only files changed
+    since the last scan are read. The newest response wins, and a title stays
+    known after Lovable has dropped its cache file.
+
     ``raw_cache``, when given, is shared with ``collect_lovable_cache_events``
-    so the same ``Cache_Data`` files are read from disk once, not twice, when
-    both the title map and the event scan run for one report (GH perf pass).
+    so a file read here is not read from disk again there.
     """
     cache_dir = lovable_desktop_root(home) / "Cache" / "Cache_Data"
-    titles: dict[str, str] = {}
-    for entry in iter_cache_entries(cache_dir, _PROJECTS_SEARCH_MARKER, raw_cache=raw_cache):
+    if not cache_dir.is_dir():
+        return {}
+    index_path = _title_index_path(home)
+    titles, read_until = _read_title_index(index_path, cache_dir)
+    started = time.time()
+    changed = [(stat.st_mtime, name) for name, stat in _cache_files(cache_dir) if stat.st_mtime >= read_until]
+    for _mtime, name in sorted(changed):
+        entry = read_cache_entry(cache_dir / name, key_substr=_PROJECTS_SEARCH_MARKER, raw_cache=raw_cache)
+        if entry is not None:
+            titles.update(_titles_from_search_body(entry.body))
+    # Without brotli the responses could not be read: scan again once it is there.
+    if changed and codec_available()["brotli"]:
         try:
-            data = json.loads(entry.body)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        projects = data.get("projects") if isinstance(data, dict) else data
-        if not isinstance(projects, list):
-            continue
-        for row in projects:
-            if not isinstance(row, dict):
-                continue
-            uuid = str(row.get("id") or "").strip().lower()
-            name = str(row.get("display_name") or "").strip()
-            if uuid and name:
-                titles[uuid] = name
+            write_private_json(
+                index_path,
+                {
+                    "version": _TITLE_INDEX_VERSION,
+                    "source": str(cache_dir),
+                    "read_until": started - _TITLE_RESCAN_SECONDS,
+                    "titles": titles,
+                },
+                index_path.name,
+            )
+        except (OSError, StoreError):
+            pass  # only a speed-up; the next report scans again
     return titles
 
 
@@ -259,23 +344,14 @@ def collect_lovable_cache_events(
     results: list = []
     scanned_bytes = 0
     for cache_dir in lovable_cache_dirs(home):
-        if not cache_dir.is_dir():
-            continue
-        for path in sorted(cache_dir.iterdir()):
-            if not path.is_file():
+        for name, stat in sorted(_cache_files(cache_dir), key=lambda item: item[0]):
+            size = stat.st_size
+            if size > _CACHE_MAX_FILE_BYTES:
                 continue
-            if cache_dir.name == "Cache_Data" and not path.name.endswith("_0"):
-                continue
-            try:
-                stat = path.stat()
-                size = stat.st_size
-                if size > _CACHE_MAX_FILE_BYTES:
-                    continue
-                ts = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
-            except OSError:
-                continue
+            ts = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
             if not (dt_from <= ts <= dt_to):
                 continue
+            path = cache_dir / name
             if scanned_bytes + size > _CACHE_MAX_SCAN_BYTES:
                 break
             scanned_bytes += size

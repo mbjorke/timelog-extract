@@ -136,6 +136,43 @@ class LovableCacheTests(unittest.TestCase):
             titles = load_lovable_project_titles(home)
         self.assertEqual(titles[_PROJECT_ALPHA], "Project Alpha")
 
+    def test_titles_are_remembered_and_only_changed_files_read(self):
+        def search(name: str) -> bytes:
+            rows = {"projects": [{"id": _PROJECT_ALPHA, "display_name": name}]}
+            return _make_entry("1/0/https://api.lovable.dev/projects/search", json.dumps(rows).encode("utf-8"))
+
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cache_dir = lovable_desktop_root(home) / "Cache" / "Cache_Data"
+            cache_dir.mkdir(parents=True)
+            old = datetime(2026, 6, 11, 9, 40, tzinfo=timezone.utc).timestamp()
+            for name, content in (("search_0", search("Kettu")), ("other_0", _make_entry("1/0/x", b"y"))):
+                (cache_dir / name).write_bytes(content)
+                os.utime(cache_dir / name, (old, old))
+            read: list[str] = []
+            original = Path.read_bytes
+
+            def recording(path: Path) -> bytes:
+                read.append(path.name)
+                return original(path)
+
+            with unittest.mock.patch.object(Path, "read_bytes", recording):
+                self.assertEqual(load_lovable_project_titles(home), {_PROJECT_ALPHA: "Kettu"})
+                self.assertEqual(sorted(read), ["other_0", "search_0"])
+                read.clear()
+                # Nothing changed, and one file gone: the title is still known.
+                (cache_dir / "search_0").unlink()
+                self.assertEqual(load_lovable_project_titles(home), {_PROJECT_ALPHA: "Kettu"})
+                self.assertEqual(read, [])
+                # The project was renamed in Lovable.
+                (cache_dir / "new_0").write_bytes(search("Saimaa"))
+                self.assertEqual(load_lovable_project_titles(home), {_PROJECT_ALPHA: "Saimaa"})
+                self.assertEqual(read, ["new_0"])
+            index = home / ".gittan" / "cache" / "lovable-titles.json"
+            self.assertEqual(index.stat().st_mode & 0o777, 0o600)
+            index.write_text("not json", encoding="utf-8")
+            self.assertEqual(load_lovable_project_titles(home), {_PROJECT_ALPHA: "Saimaa"})
+
     def test_cache_mtime_event_uses_display_title(self):
         morning = datetime(2026, 6, 11, 9, 40, tzinfo=timezone.utc)
         with TemporaryDirectory() as tmp:

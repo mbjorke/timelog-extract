@@ -4,6 +4,8 @@ CURSOR_CHECKPOINTS_SOURCE = "Cursor checkpoints"
 WORKLOG_SOURCE = "TIMELOG.md"
 GITHUB_SOURCE = "GitHub"
 TOGGL_SOURCE = "Toggl"
+FIGMA_SOURCE = "Figma"
+FIGMA_SOURCE_ID = "figma"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
 GIT_COMMITS_SOURCE = "Git commits"
@@ -39,6 +41,7 @@ SOURCE_ORDER = [
     GITHUB_SOURCE,
     GIT_COMMITS_SOURCE,
     TOGGL_SOURCE,
+    FIGMA_SOURCE,
     CALENDAR_SOURCE,
 ]
 
@@ -113,6 +116,8 @@ SOURCE_ROLES = {
     "WordPress": PASSIVE_CONTEXT,
     "Lovable (web)": PASSIVE_CONTEXT,
     "Lovable (desktop)": PASSIVE_CONTEXT,
+    # Design-tool authorship: local lastModified / API versions, not Chrome visits.
+    FIGMA_SOURCE: DIRECT_WORK_EVIDENCE,
     "Apple Mail": PASSIVE_CONTEXT,
     CALENDAR_SOURCE: SCHEDULED_CONTEXT,
     "Screen Time": COVERAGE_COMPARATOR,
@@ -179,6 +184,7 @@ ATTENDED_SOURCES = {
     "Claude Code (cloud)",
     WORKLOG_SOURCE,
     TOGGL_SOURCE,
+    FIGMA_SOURCE,
     CALENDAR_SOURCE,
     "Screen Time",
     "Timely Memory",

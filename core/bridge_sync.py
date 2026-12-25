@@ -228,6 +228,19 @@ def discover_sync_sources(
         pass
 
     try:
+        from collectors.figma import detect_figma_settings, figma_source_enabled
+
+        figma_settings, _ = detect_figma_settings(user_home)
+        figma_enabled, _ = figma_source_enabled(
+            SimpleNamespace(figma_source="auto"),
+            local_ready=figma_settings is not None,
+        )
+        if figma_enabled:
+            add("figma", "Figma", "local" if figma_settings is not None else "external", True, "Configured")
+    except OSError:
+        add("figma", "Figma", "local", False, "Folder unreadable")
+
+    try:
         jira_enabled, _ = jira_sync_enabled(SimpleNamespace(jira_sync="auto"))
         if jira_enabled:
             add("jira", "Jira", "external", True, "Configured")

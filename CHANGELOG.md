@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feat: Figma is a source. Gittan reads Figma Desktop `settings.json` for file
+  titles and timestamps, and optional `FIGMA_TOKEN` for version history. Design
+  document contents, comments, and desktop login tokens are never read. See
+  `docs/sources/figma.md`.
 - Feat: Gittan remembers which hours were invoiced, with text, price and where they
   went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
   are left out of the next NoCFO draft and of `gittan_invoice_basis`.

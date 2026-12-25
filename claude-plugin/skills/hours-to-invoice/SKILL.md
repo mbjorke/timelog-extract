@@ -31,9 +31,9 @@ Then call `gittan_reported_proposals` for it, for one customer if they named one
 
 ## 2. Give loose time a project first
 
-Do this before anything is approved, since it changes the hours. Always call `gittan_pending_sessions` for the period: `hours_without_project` can be 0 although there are chats nobody has sorted.
+Do this before anything is approved, since it changes the hours. If `chats_without_project` is not 0, call `gittan_pending_sessions` for the period. Those chats are not in the hours yet.
 
-If it lists chats of more than a few minutes, show them by title, day and length, and ask which project each was for, or if it was private. Save the project answers with `gittan_bind_session`, then fetch the proposals again. Leave private chats as they are: there is nothing to save. If one was in the middle of customer work, do not promise that its time is left out: name the day in step 3 and let the person correct the hours. If the person wants to skip it, name the chats that are left out and go on.
+Show the chats of more than a few minutes by title, day and length, and ask which project each was for, or if it was private. Save the project answers with `gittan_bind_session`, then fetch the proposals again. Leave private chats as they are: there is nothing to save. If one was in the middle of customer work, do not promise that its time is left out: name the day in step 3 and let the person correct the hours. If the person wants to skip it, name the chats that are left out and go on.
 
 ## 3. Show the hours and ask once
 
@@ -41,8 +41,7 @@ One table per customer: day, project, hours, and a sum. Then the total. Above it
 
 - a day over 10 hours, or a weekend day
 - a day where Gittan saw much less than the days around it: meetings, calls and work on paper leave no traces
-- a `warning` in the answer: pass it on in plain words
-- if the answer has no `shadow_log` field, a period that began more than a month ago: some apps delete their history, so Gittan can see fewer hours than were worked. Say so before asking for approval, and suggest comparing with their own notes.
+- a `warning` in the answer, for example that hours of an older period may be too low: pass it on in plain words before asking for approval, and suggest comparing with their own notes
 
 End with one question that a short answer settles: "Is this right, or should any day be changed or left out?"
 

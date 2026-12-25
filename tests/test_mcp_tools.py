@@ -307,6 +307,18 @@ class McpToolsTests(unittest.TestCase):
         self.add((TUE, "alpha-web", 1.5, "Meeting"))
         self.assertEqual(basis(), 1.5)
 
+    def test_time_added_in_the_terminal_is_recognised_despite_its_spaces(self):
+        append_record(ReportedTimeRecord(TUE, "alpha-web", 1.0, "manual", "confirmed", note="Meeting  on site"), data_dir=self.home)
+        self.assertIn("saved already", self.add((TUE, "alpha-web", 1, "Meeting on site"), fails=True)["problems"][0]["reason"])
+        self.add((TUE, "alpha-web", 2, "Meeting on site", True))
+        self.assertEqual(reported_hours_by_project_day(data_dir=self.home), {("alpha-web", TUE): 2.0})
+
+    def test_a_period_with_only_added_time_leads_on_to_the_invoice_basis(self):
+        self.add(("2026-11-10", "alpha-web", 1, "Meeting"))
+        for tool in ("gittan_report", "gittan_reported_proposals"):
+            with patch("core.mcp_tools.GittanTools._unsorted_chats", lambda *_: {"sessions": []}):
+                self.assertEqual(self.call(tool, period="2026-11-10")["next_action"], "gittan_invoice_basis")
+
     def test_one_wrong_entry_saves_nothing(self):
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         good = (MON, "alpha-web", 1, "Meeting")
@@ -315,6 +327,8 @@ class McpToolsTests(unittest.TestCase):
             ((MON, "beta", 1, "Call"), "more than one project"),
             ((MON, "nobody", 1, "Call"), "no project or customer"),
             ((WEEK, "alpha-web", 1, "Call"), "one day"),
+            ((f"{date.today()}..{tomorrow}", "alpha-web", 1, "Call"), "one day"),
+            ((MON[:7], "alpha-web", 1, "Call"), "one day"),
             ((tomorrow, "alpha-web", 1, "Call"), "not started"),
             ((MON, "alpha-web", 0, "Call"), "above 0"),
             ((MON, "alpha-web", 25, "Call"), "at most 24"),

@@ -57,6 +57,7 @@ MAX_SESSIONS = 40
 MAX_QUOTE = 1000
 KEPT_BY_APPS_DAYS = 30
 THIS_CHAT = "this_chat"
+_ONLY_ADDED = "Gittan saw no work in this period, but the person added time themselves. It is approved already."
 _LISTED_CHATS = (
     "Only coding chats can be listed and given a project: Claude Code, the Code tab in Claude Desktop, and Cursor. "
     "Other chats get their project from its match terms."
@@ -218,6 +219,8 @@ class GittanTools:
             **self._added(start, end, directory, wanted),
             **self._too_low(start),
         }
+        if not rows and "added_hours" in out:
+            return {**out, **_next("gittan_invoice_basis", _ONLY_ADDED)}
         if not rows:
             return {**out, **_next(None, "Gittan saw no work in this period. Another period may have some; `gittan doctor` shows which sources it can read.")}
         waiting = [r for r in rows if r.state in ("waiting", "partly_approved") and r.project != UNCATEGORIZED]
@@ -484,6 +487,8 @@ class GittanTools:
             return {**out, **_next("gittan_pending_sessions", "Nothing waits for approval, but some hours have no project.")}
         if decided:
             return {**out, **_next("gittan_invoice_basis", "Every day here is approved or left out.")}
+        if "added_hours" in out:
+            return {**out, **_next("gittan_invoice_basis", _ONLY_ADDED)}
         return {**out, **_next(None, "Gittan saw no work in this period.")}
 
     def confirm(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -566,7 +571,7 @@ class GittanTools:
                 problems.append({"entry": number, "reason": str(exc), **getattr(exc, "details", {})})
         if problems:
             raise ToolError("Nothing was saved.", problems=problems)
-        if len({(project, day, text.casefold()) for _, project, day, _, text, _ in wanted}) != len(wanted):
+        if len({(project, day, _same_text(text)) for _, project, day, _, text, _ in wanted}) != len(wanted):
             raise ToolError("two entries have the same project, day and description. Add them up, or describe them apart. Nothing was saved.")
         saved: List[Dict[str, Any]] = []
 
@@ -576,10 +581,10 @@ class GittanTools:
                 own = [
                     r for r in latest.values()
                     if r.source == "manual" and r.state in REPORTED_STATES and (r.project, r.date) == (project, day)
-                    and r.note.strip().casefold() == text.casefold()
+                    and _same_text(r.note) == _same_text(text)
                 ]
                 if change and len(own) != 1:
-                    reason = "is not saved, so there is nothing to change" if not own else "is saved for more than one Jira issue, so it cannot be changed here"
+                    reason = "is not saved, so there is nothing to change" if not own else "is saved more than once, so it cannot be changed here"
                     problems.append({"entry": number, "reason": f"{text!r} for {project} on {day} {reason}"})
                     continue
                 if own and not change:
@@ -871,13 +876,20 @@ def _parse_target(target: Any) -> Tuple[str, str, float, bool, Optional[float]]:
     return match.group(1), day, float(match.group(3)), action == "approve", hours
 
 
+def _same_text(text: str) -> str:
+    """For comparing descriptions: `gittan reported add` keeps the spaces as they were typed."""
+    return " ".join(text.split()).casefold()
+
+
 def _parse_entry(entry: Any, directory: Directory) -> Tuple[str, str, float, str, bool]:
     """``(project, day, hours, description, change a saved entry)``"""
     if not isinstance(entry, dict):
         raise ToolError("an entry must be an object with day, project, hours and description")
-    start, end = parse_period(entry.get("day"))
-    if start != end:
-        raise ToolError("day must be one day, such as 2026-11-20")
+    day = str(entry.get("day") or "").strip().lower()
+    # Looked at before parse_period, which cuts a range that reaches past today down to today.
+    if day not in ("today", "yesterday") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        raise ToolError("day must be one day: today, yesterday or a date such as 2026-11-20")
+    start, _ = parse_period(day)
     change = entry.get("change_saved") is True
     hours = entry.get("hours")
     if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not (0.01 <= hours <= 24 or (change and hours == 0)):

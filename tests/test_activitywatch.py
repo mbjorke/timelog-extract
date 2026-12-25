@@ -182,6 +182,27 @@ class ReadingTests(TempHome):
         write_python_db(self.home, [here(at(9), at(10))])
         self.assertEqual([(s.app, s.title) for s in self.collect().segments], [("", "")])
 
+    def test_sliver_between_two_windows_belongs_to_the_next(self):
+        second = timedelta(seconds=1)
+        write_python_db(
+            self.home,
+            [
+                here(at(9), at(10)),
+                window(at(9), at(9, 30) - second, "Pages"),
+                window(at(9, 30), at(9, 40), "Mail"),
+                window(at(9, 50), at(10), "Mail"),
+            ],
+        )
+        self.assertEqual(
+            [(s.start, s.end, s.app) for s in self.collect().segments],
+            [
+                (at(9), at(9, 30) - second, "Pages"),
+                (at(9, 30) - second, at(9, 40), "Mail"),
+                (at(9, 40), at(9, 50), ""),
+                (at(9, 50), at(10), "Mail"),
+            ],
+        )
+
     def test_finds_any_server_folder_but_not_test_databases(self):
         found = write_rust_db(self.home, [here(at(9), at(10))], server="aw-tauri")
         (_data_dir(self.home, "aw-server") / "peewee-sqlite-testing.v2.db").touch()

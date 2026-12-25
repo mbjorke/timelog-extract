@@ -46,6 +46,8 @@ _AFK = "afkstatus"
 # before the window is found by looking this much further back.
 _LOOKBEHIND = timedelta(days=1)
 _BUSY_TIMEOUT_SECONDS = 5
+# Window events come from polling, so there is a sliver between two of them.
+_POLL_GAP = timedelta(seconds=5)
 
 Interval = Tuple[datetime, datetime]
 
@@ -107,8 +109,9 @@ def activitywatch_source_enabled(args: Any) -> tuple[bool, Optional[str]]:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    # Read in place: these files grow to hundreds of megabytes, and a reader does
-    # not block ActivityWatch's own writes (the database is in WAL mode).
+    # Read in place: these files can grow large, and a read takes milliseconds.
+    # In WAL mode it never blocks ActivityWatch's own writes; an older database can
+    # be in "delete" mode, where a write waits for the read to finish.
     return sqlite3.connect(
         f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=_BUSY_TIMEOUT_SECONDS
     )
@@ -215,7 +218,9 @@ def _label_active_time(
             start, end = max(w_start, cursor), min(w_end, a_end)
             if end <= start:
                 continue
-            if start > cursor:
+            if start - cursor <= _POLL_GAP:
+                start = cursor
+            else:
                 segments.append(ActivitySegment(cursor, start))
             app, title = (str(data.get(k) or "").strip() for k in ("app", "title"))
             segments.append(ActivitySegment(start, end, app, title))

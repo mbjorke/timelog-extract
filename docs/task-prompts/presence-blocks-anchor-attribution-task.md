@@ -202,7 +202,7 @@ Scenario: Anchors name a block including its anonymous events
 - implementation.pr: pending
 - implementation.branch: claude/project-thread-x52y1i (item 3)
 - implementation.commits: []
-- validation.evidence: tests/test_activitywatch.py (item 3, made-up data)
+- validation.evidence: tests/test_activitywatch.py (item 3, made-up data); one real Mac day
 - validation.decision: NO-GO
 - changelog:
   - 2026-07-20: Initial draft from product-owner pass after the 2026-07-13
@@ -214,5 +214,6 @@ Scenario: Anchors name a block including its anonymous events
     AW macOS reality documented: x86_64-only under Rosetta; Rosetta sunset
     (post-macOS 27) recorded as the explicit revisit trigger for item 3b.
   - 2026-12-25: Item 3 built as an opt-in comparator that lists time outside
-    sessions; the Apple Silicon blocker is gone. Items 1, 2 and 4 not built. Not
-    yet tried on a real installation.
+    sessions; the Apple Silicon blocker is gone. Items 1, 2 and 4 not built. Tried
+    on a real Mac database (classic app): hours and projects were the same with
+    the source on and off, and doctor flagged that recording had stopped.

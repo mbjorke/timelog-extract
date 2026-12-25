@@ -98,6 +98,19 @@ class SafariCollectTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["detail"], "Inside")
 
+    def test_tracked_url_matches_without_title_keyword(self):
+        insert_visit(
+            self.db_path,
+            "https://claude.ai/chat/abc123",
+            "New chat",
+            datetime(2026, 4, 10, 13, 0, tzinfo=timezone.utc),
+        )
+        results = self._collect(
+            profiles=[{"name": "project-alpha", "match_terms": [], "tracked_urls": ["claude.ai/chat/abc123"]}]
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["source"], "Safari")
+
     def test_safari_keeps_claude_and_gemini_visits(self):
         ts = datetime(2026, 4, 10, 14, 0, tzinfo=timezone.utc)
         insert_visit(self.db_path, "https://gemini.google.com/app/abc", "alpha gemini", ts)
@@ -213,7 +226,7 @@ class SafariEnablementTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             enabled, reason, _path = safari_source_enabled(Args(), Path(tmp), platform="darwin")
-        self.assertFalse(enabled)
+        self.assertTrue(enabled)
         self.assertEqual(reason, "Safari history database not found")
 
     def test_on_missing_db_stays_enabled_with_reason(self):

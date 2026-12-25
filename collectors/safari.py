@@ -202,7 +202,10 @@ def safari_source_enabled(
     path, status = detect_safari_history(home, override=override, platform=platform)
     if status == "ok":
         return True, None, path
-    if mode == "auto":
+    # Explicit off is the only consent disable. Missing or unreadable history
+    # stays enabled so the collector can fail visibly and shadow-log replay
+    # can restore saved Safari events.
+    if status == "Safari history is only available on macOS":
         return False, status, path
     return True, status, path
 
@@ -280,7 +283,11 @@ def collect_safari(
         keywords = [
             kw
             for profile in profiles
-            for kw in (profile.get("match_terms", []) + [profile.get("name", "")])
+            for kw in (
+                list(profile.get("match_terms", []))
+                + list(profile.get("tracked_urls", []))
+                + [profile.get("name", "")]
+            )
             if kw
         ]
         if not keywords:
@@ -293,7 +300,11 @@ def collect_safari(
             {
                 kw.lower()
                 for profile in profiles
-                for kw in (profile.get("match_terms", []) + [profile.get("name", "")])
+                for kw in (
+                    list(profile.get("match_terms", []))
+                    + list(profile.get("tracked_urls", []))
+                    + [profile.get("name", "")]
+                )
                 if kw
             }
         )

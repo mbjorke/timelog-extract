@@ -1,7 +1,7 @@
 {
   "name": "gittan",
   "displayName": "Gittan",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Ask what you worked on, approve your hours and get the basis for an invoice, from the traces your work already leaves on your own computer. Needs the free Gittan program installed.",
   "author": {
     "name": "Gittan",

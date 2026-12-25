@@ -20,6 +20,7 @@ from core.cloud_agents import CloudAgentsClient, CloudAgentsError, repo_slug, sy
 from core.connection_check import handle_connection_check
 from core.domain import classify_project
 from core.events import make_event
+from core.evidence_store import capture_events, replay_into_events
 from core.integration_keys import handle_integration_keys
 from core.intent_store import unbound_sessions
 from core.sources import AI_SOURCES, ATTENDED_SOURCES, CLOUD_AGENTS_SOURCE
@@ -154,6 +155,18 @@ class ReadingTests(CloudAgentsCase):
         self.api.fail_on = ""
         self.assertTrue(self.sync(force=False))
         self.assertEqual(len(self.events()), 3)
+
+    def test_the_saved_log_never_adds_a_second_copy(self):
+        self.two_agents()
+        self.sync()
+        store = self.dir / "evidence"
+        capture_events(self.events(), base_dir=store)
+        self.api.agents[0]["name"] = "Fix the login"  # renamed, so its text differs from the saved copy
+        self.api.run("bc-1", "2026-11-05T12:00:00Z")
+        self.sync()
+        live = self.events()
+        self.assertEqual(live[0]["detail"], "Fix the login · example/portal")
+        self.assertEqual(replay_into_events(live, SINCE, UNTIL, base_dir=store), (live, 0))
 
     def test_a_failure_with_many_agents_still_waiting_does_not_hang(self):
         self.api.page_size = 100

@@ -36,7 +36,12 @@ from core.evidence_record import (
     compute_evidence_fingerprint,
     evidence_record_from_event,
 )
-from core.sources import GIT_COMMITS_SOURCE, WEB_PAGE_SOURCES, canonical_source_name
+from core.sources import (
+    GIT_COMMITS_SOURCE,
+    OWN_HISTORY_SOURCES,
+    WEB_PAGE_SOURCES,
+    canonical_source_name,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -453,7 +458,7 @@ def replay_into_events(
     for _month, rec in read_records(ev_dir):
         raw_source = rec.get("source", "")
         canon_source = canonical_source_name(raw_source)
-        if _is_gittan_data_commit(canon_source, rec, data_repo_names):
+        if canon_source in OWN_HISTORY_SOURCES or _is_gittan_data_commit(canon_source, rec, data_repo_names):
             continue
         stored_fp = rec.get("fingerprint")
         canon_fp = compute_evidence_fingerprint(

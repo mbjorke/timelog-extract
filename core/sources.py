@@ -144,6 +144,12 @@ PASSIVE_DURATION_SOURCES = frozenset(
     name for name, role in SOURCE_ROLES.items() if role == PASSIVE_CONTEXT
 )
 
+# These keep their whole history in a file of their own, where an event's text can
+# change later (Lovable names a change when it is done, an agent is renamed or pushes
+# a branch) and work can be left out (a project switched off, an automatic run).
+# Copies from the saved log would count such work twice or bring it back.
+OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE})
+
 # Attendance categories per GH-284.
 # Attended: user is present (IDE focus, browser, manual logs, meetings).
 # Agent: autonomous work (GitHub merges, AI CLI loops, agent-mode IDE turns).

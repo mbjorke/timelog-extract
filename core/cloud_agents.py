@@ -228,9 +228,6 @@ class _Sync:
         if updated is None or updated < self.since:
             return False
         covered = parse_time(agent.get("runs_from"))
-        # Read before these were kept.
-        if "worked" not in agent or (len(agent.get("repos") or []) > 1 and "run_repos" not in agent):
-            return True
         return agent.get("read_at") != _version(row) or covered is None or covered > self.since
 
     def _repos(self, path: str, row: Dict[str, Any], runs: List[Dict[str, Any]]) -> List[str]:

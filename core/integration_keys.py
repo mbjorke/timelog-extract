@@ -176,7 +176,10 @@ def status(path: Optional[Path]) -> dict[str, Any]:
         entry = stored.get(service, {})
         info: dict[str, Any] = {"stored": sorted(entry), "fromEnv": []}
         for field, (_p, _e, secret) in fields.items():
-            if (os.environ.get(_env_name(service, field)) or "").strip():
+            env_names = [_env_name(service, field)]
+            if service == "slack" and field == "api_token":
+                env_names.append("SLACK_USER_TOKEN")
+            if any((os.environ.get(name) or "").strip() for name in env_names):
                 info["fromEnv"].append(field)
             if not secret and field in entry:
                 info[field] = entry[field]

@@ -442,14 +442,20 @@ class RuntimeCollectors:
 
     def collect_slack(self, profiles, dt_from, dt_to):
         token = self.slack.resolve_slack_token(self.cli_args)
-        return self.slack.collect_user_messages(
+        notes: list[str] = []
+        events = self.slack.collect_user_messages(
             profiles,
             dt_from,
             dt_to,
             token=token,
             classify_project=self.classify_project,
             make_event=self.make_event,
+            notes=notes,
         )
+        note = ". ".join(notes)
+        if note:
+            logging.warning(note)
+        return NotedEvents(events, note)
 
     def calendar_roles(self) -> dict:
         raw = getattr(self.cli_args, "calendar_names", None) if self.cli_args is not None else None

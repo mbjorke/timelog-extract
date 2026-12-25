@@ -21,7 +21,8 @@ from core.sources import SLACK_SOURCE
 
 SLACK_API_BASE = "https://slack.com/api"
 SEARCH_COUNT = 100
-MAX_PAGES = 10
+# Slack search.messages documents a maximum of 100 pages.
+MAX_PAGES = 100
 
 _slack_opener = None
 
@@ -182,6 +183,7 @@ def collect_user_messages(
     token: str,
     classify_project: Callable[..., str],
     make_event: Callable[..., Dict[str, Any]],
+    notes: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch the user's own messages in ``[dt_from, dt_to]`` and drop bodies."""
     if not token:
@@ -192,8 +194,12 @@ def collect_user_messages(
     query = _search_window_query(dt_from, dt_to)
     events: List[Dict[str, Any]] = []
     seen: set[str] = set()
+    truncated = False
+    last_page = 0
+    reported_pages: Optional[int] = None
 
     for page in range(1, MAX_PAGES + 1):
+        last_page = page
         payload = _slack_get(
             token,
             "search.messages",
@@ -220,9 +226,12 @@ def collect_user_messages(
             detail = event_detail(match)
             project = classify_project(classify_text(match), profiles)
             row = make_event(SLACK_SOURCE, ts, detail, project)
+            provenance: Dict[str, Any] = {}
             if match.get("ts") is not None:
+                provenance["slack_ts"] = str(match.get("ts"))
                 row["_slack_ts"] = str(match.get("ts"))
             if channel_id:
+                provenance["slack_channel_id"] = channel_id
                 row["_slack_channel_id"] = channel_id
             team = match.get("team")
             team_id = ""
@@ -231,12 +240,25 @@ def collect_user_messages(
             elif team:
                 team_id = str(team)
             if team_id:
+                provenance["slack_team"] = team_id
                 row["_slack_team"] = team_id
+            if provenance:
+                row["source_provenance"] = provenance
             events.append(row)
         paging = messages.get("paging") if isinstance(messages, dict) else None
         pages = paging.get("pages") if isinstance(paging, dict) else None
+        if isinstance(pages, int):
+            reported_pages = pages
         if not isinstance(pages, int) or page >= pages:
             break
+    else:
+        truncated = True
+
+    if truncated and notes is not None:
+        total = reported_pages if reported_pages is not None else "more"
+        notes.append(
+            f"Slack search stopped after {last_page} pages ({total} reported); later messages may be missing"
+        )
 
     events.sort(key=lambda event: event["timestamp"])
     return events

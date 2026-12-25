@@ -246,6 +246,8 @@ class SlackCollectTests(unittest.TestCase):
         classified = [event for event in events if event["project"] == "project-alpha"]
         self.assertGreaterEqual(len(classified), 2)
         self.assertEqual(events[0]["_slack_channel_id"], "C_ALPHA")
+        self.assertEqual(events[0]["source_provenance"]["slack_channel_id"], "C_ALPHA")
+        self.assertEqual(events[0]["source_provenance"]["slack_team"], "T_TEAM")
 
     @patch("collectors.slack.urlopen")
     def test_date_window_drops_outside_messages(self, mock_urlopen):
@@ -276,6 +278,25 @@ class SlackCollectTests(unittest.TestCase):
             )
         self.assertIn("invalid_auth", str(raised.exception))
         self.assertNotIn(TOKEN, str(raised.exception))
+
+    @patch("collectors.slack.urlopen")
+    def test_page_limit_reports_truncation(self, mock_urlopen):
+        payload = _load_fixture()
+        payload["messages"]["paging"] = {"count": 100, "total": 250, "page": 1, "pages": 3}
+        mock_urlopen.return_value = _mock_urlopen(payload)
+        notes: list[str] = []
+        with patch.object(slack_collector, "MAX_PAGES", 1):
+            slack_collector.collect_user_messages(
+                PROFILES,
+                WINDOW_FROM,
+                WINDOW_TO,
+                token=TOKEN,
+                classify_project=lambda text, profiles: _classify(text, profiles),
+                make_event=_make_event,
+                notes=notes,
+            )
+        self.assertTrue(notes)
+        self.assertIn("may be missing", notes[0])
 
     def test_desktop_detection_does_not_read_store(self):
         with tempfile.TemporaryDirectory() as tmp:

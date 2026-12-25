@@ -94,8 +94,9 @@ UTC-aware datetimes. Tests pass explicit windows and do not depend on "today".
 
 Slack search is a remote API. Events are eligible for the local evidence
 shadow log like other collectors: retain timestamp, source, detail, project,
-and namespaced ids (`_slack_ts`, `_slack_channel_id`, `_slack_team`), never
-message bodies.
+and `source_provenance` ids (`slack_ts`, `slack_channel_id`, `slack_team`),
+never message bodies. If Slack reports more search pages than the collector
+reads, `collector_status` carries a note that later messages may be missing.
 
 ## Behavior Contract
 

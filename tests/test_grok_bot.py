@@ -4,11 +4,13 @@ import base64
 import json
 import os
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from collectors import grok_bot
 from collectors.grok_bot import APP_STORE, collect_grok_bot, grok_bot_enabled, history_path
 from core.domain import classify_project
 from core.events import make_event
@@ -107,6 +109,31 @@ class GrokBotTests(unittest.TestCase):
         projects = [e["project"] for e in self.events()]
         self.assertEqual(projects, ["Portal"] * 2 + ["Uncategorized"] * 5)
         self.assertEqual(len(unbound_sessions(self.events(), home=self.home)), 3)
+
+    def test_a_project_bound_to_the_address_is_found(self):
+        self.messages((0, {"content": "https://github.com/example/shared-repo/pull/4"}))
+        bound = [{"name": "Kettu", "match_terms": [], "tracked_urls": ["https://github.com/example/shared-repo"]}]
+        events, _note = collect_grok_bot(bound, *SPAN, self.home, self.data, _classify, _make_event)
+        self.assertEqual([e["project"] for e in events], ["Kettu"])
+
+    def test_reports_at_the_same_time_never_lose_each_others_messages(self):
+        self.messages((0, {}))
+        real, second = grok_bot.read_app, []
+
+        def slow(home):
+            seen = real(home)
+            if not second:  # while the first report merges, the app moves on and another begins
+                self.messages((60, {}))
+                second.append(threading.Thread(target=self.events))
+                second[0].start()
+                second[0].join(0.2)
+            return seen
+
+        with mock.patch("collectors.grok_bot.read_app", side_effect=slow):
+            self.events()
+            second[0].join(10)
+        self.messages((120, {}))
+        self.assertEqual(len(self.events()), 3)
 
     def test_a_file_being_written_and_an_unknown_one_are_passed_over(self):
         self.messages((0, {}))

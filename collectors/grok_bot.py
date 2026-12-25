@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
@@ -122,12 +123,32 @@ def load_history(data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], Optional[st
     return kept, warning
 
 
+@contextmanager
+def _history_lock(data_dir: Path) -> Iterator[None]:
+    """One report at a time adds to the history, also across processes."""
+    folder = history_path(data_dir).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "a", encoding="utf-8") as fh:
+        try:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)  # released when the file closes
+        except (ImportError, OSError):
+            pass
+        yield
+
+
 def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
     """Add what the app has now to what was kept before. Answers all of it, and a note.
 
     A file that could not be read is left as it is: writing over it would lose the
     messages that the app has dropped since.
     """
+    with _history_lock(data_dir):
+        return _merge(home, data_dir)
+
+
+def _merge(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
     kept, warning = load_history(data_dir)
     changed = False
     for bot_id, bot in read_app(home).items():
@@ -144,7 +165,8 @@ def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str
 
 def _day_project(messages: Iterable[Dict[str, Any]], classify: Callable[[str], str]) -> str:
     """One bot helps with many projects, so a day has one only when all its links lead to it."""
-    projects = {classify(str(repo)) for message in messages for repo in message.get("repos") or []}
+    # The whole address, so that a project bound to it by URL is found too.
+    projects = {classify(f"https://github.com/{repo}") for message in messages for repo in message.get("repos") or []}
     return projects.pop() if len(projects) == 1 else classify("")
 
 

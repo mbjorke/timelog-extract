@@ -449,8 +449,10 @@ def compute_sessions(entries, gap_minutes=15):
         return _group_sessions(sorted_entries, gap_minutes)
 
     others = _group_sessions([event for event in sorted_entries if not is_loose_chat(event)], gap_minutes)
-    sessions = [session for session in others if any(map(has_project, session[2]))]
-    loose = chats + [e for *_span, events in others if not any(map(has_project, events)) for e in events]
+    # An explicit time block keeps its own session too, with a project or not.
+    fixed = [any(has_project(e) or "span_end" in e for e in events) for _start, _end, events in others]
+    sessions = [session for session, keep in zip(others, fixed) if keep]
+    loose = chats + [e for (*_span, events), keep in zip(others, fixed) if not keep for e in events]
     starts = [start for start, _end, _events in sessions]
     near = timedelta(minutes=gap_minutes)
     apart: dict[int, list] = {}

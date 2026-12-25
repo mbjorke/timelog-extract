@@ -355,6 +355,12 @@ class ProjectHoursTests(unittest.TestCase):
         chats = [event(m, "Grok Bot") for m in (0, 10, 20, 45, 55, 65)]
         tabs = [event(m, "Chrome") for m in (5, 100)]
         self.assertEqual(minutes(*chats, *tabs), [[0, 5, 10, 20], [45, 55, 65], [100]])
+        # Explicit blocks stay apart, as they do without chats.
+        blocks = [
+            {**event(200, "Calendar", "portal"), "span_end": base + timedelta(minutes=260)},
+            {**event(265, "Calendar"), "span_end": base + timedelta(minutes=320)},
+        ]
+        self.assertEqual(minutes(*blocks, chats[0]), [[0], [200], [265]])
         # Close to other work they are listed in it; none of them bridges it.
         self.assertEqual(minutes(*chats, *tabs, event(32, "GitHub", "portal")), [[0, 5, 10], [20, 32, 45], [55, 65], [100]])
 

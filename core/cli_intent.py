@@ -175,6 +175,7 @@ def intent(
 
     # Interactive: collect the window's events, then ask about each unbound session.
     dt_from, dt_to = get_date_range(date_from, date_to, local_tz)
+    from collectors.cloud_agents import stored_cloud_agent_events
     from collectors.lovable_account import stored_lovable_events
     from core.session_capture import collect_device_events, device_name
 
@@ -182,6 +183,7 @@ def intent(
         profiles, dt_from, dt_to, home=home, device=device_name(None)
     )
     events += stored_lovable_events(profiles, dt_from, dt_to, home=home)
+    events += stored_cloud_agent_events(profiles, dt_from, dt_to, home=home)
     rows = unbound_sessions(events, home=home)
     if not rows:
         console.print(

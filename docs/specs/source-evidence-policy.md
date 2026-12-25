@@ -47,6 +47,7 @@ No source should silently promote classified time into approved invoice time.
 | Toggl | `primary_claim` | yes | yes | no by default | External tracked-time claim; preserve provenance and keep separate from invoice approval. |
 | Cursor / Codex / AI CLI logs / Zed | `direct_work_evidence` | yes | yes | usually yes over passive sources | High value for actual work activity. |
 | Lovable account | `direct_work_evidence` | yes | yes | usually yes over passive sources | One event per prompt sent, from the person's own account. Projects owned by someone else need an explicit yes: the source does not say who prompted. |
+| Cursor/Grok cloud agents | `direct_work_evidence` | yes | yes | usually yes over passive sources | One event per run started, from the person's own account. The time an agent works alone is not counted. A scheduled automation looks the same as a prompt. |
 | GitHub | `delivery_evidence` | yes, cautiously | yes | no by itself | Strong project anchor, weak duration signal unless correlated with other activity. |
 | Chrome / Lovable desktop history | `passive_context` | yes, cautiously | yes | no | Good for context and project hints; noisy for duration. |
 | Apple Mail | `passive_context` | yes, cautiously | yes | no | Communication context; permission-sensitive. |

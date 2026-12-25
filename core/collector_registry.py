@@ -8,7 +8,7 @@ from typing import Any, Callable, List, Optional
 
 from collectors.github import github_source_enabled
 from collectors.toggl import toggl_source_enabled
-from core.sources import LOVABLE_ACCOUNT_SOURCE
+from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
 
 
 @dataclass
@@ -25,6 +25,13 @@ def _lovable_account_spec(collector: Callable) -> CollectorSpec:
 
     enabled, reason = lovable_account_enabled()
     return CollectorSpec(LOVABLE_ACCOUNT_SOURCE, collector, "prompts", enabled=enabled, reason=reason)
+
+
+def _cloud_agents_spec(collector: Callable) -> CollectorSpec:
+    from collectors.cloud_agents import cloud_agents_enabled
+
+    enabled, reason = cloud_agents_enabled()
+    return CollectorSpec(CLOUD_AGENTS_SOURCE, collector, "prompts", enabled=enabled, reason=reason)
 
 
 def build_collector_specs(
@@ -59,6 +66,7 @@ def build_collector_specs(
     collect_conductor: Callable,
     collect_cloud_sessions: Optional[Callable] = None,
     collect_lovable_account: Optional[Callable] = None,
+    collect_cloud_agents: Optional[Callable] = None,
     calendar_has_selection: bool = False,
 ) -> List[CollectorSpec]:
     chrome_enabled = getattr(args, "chrome_source", "on") == "on"
@@ -166,4 +174,5 @@ def build_collector_specs(
             else []
         ),
         *([_lovable_account_spec(collect_lovable_account)] if collect_lovable_account is not None else []),
+        *([_cloud_agents_spec(collect_cloud_agents)] if collect_cloud_agents is not None else []),
     ]

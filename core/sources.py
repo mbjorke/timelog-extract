@@ -8,6 +8,7 @@ JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
 GIT_COMMITS_SOURCE = "Git commits"
 LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
+CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
 
 SOURCE_ORDER = [
     "Claude Code CLI",
@@ -18,6 +19,7 @@ SOURCE_ORDER = [
     "Gemini (web)",
     "Cursor",
     "Cursor (agent)",
+    CLOUD_AGENTS_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Antigravity",
     "Devin Desktop",
@@ -51,6 +53,7 @@ AI_SOURCES = {
     "Gemini CLI",
     "Lovable (desktop)",
     LOVABLE_ACCOUNT_SOURCE,
+    CLOUD_AGENTS_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Codex IDE",
     "Conductor",
@@ -84,6 +87,8 @@ SOURCE_ROLES = {
     # One event per prompt the person sent to Lovable, read from their own
     # account; see collectors/lovable_account.py.
     LOVABLE_ACCOUNT_SOURCE: DIRECT_WORK_EVIDENCE,
+    # One event per run the person started; see collectors/cloud_agents.py.
+    CLOUD_AGENTS_SOURCE: DIRECT_WORK_EVIDENCE,
     "Claude.ai (web)": PASSIVE_CONTEXT,
     "Gemini (web)": PASSIVE_CONTEXT,
     "Gemini CLI": DIRECT_WORK_EVIDENCE,
@@ -156,6 +161,8 @@ ATTENDED_SOURCES = {
     "Lovable (web)",
     # Each event is a prompt the person sent, so the person was there.
     LOVABLE_ACCOUNT_SOURCE,
+    # Each event is the start of a run, not the time the agent then worked alone.
+    CLOUD_AGENTS_SOURCE,
     "Chrome",
     "WordPress",
     "Apple Mail",

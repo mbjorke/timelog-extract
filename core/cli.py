@@ -19,6 +19,7 @@ from core import (
     cli_intent,  # noqa: F401
     cli_jira_sync,  # noqa: F401
     cli_lovable,  # noqa: F401
+    cli_cloud_agents,  # noqa: F401
     cli_map,  # noqa: F401
     cli_mcp,  # noqa: F401
     cli_nocfo_invoice,  # noqa: F401

@@ -11,6 +11,11 @@
   `/__gittan/lovable-account` does the same from the web view.
 - Feat: `Lovable (desktop)` rows show the project's name instead of its id once
   the account is connected.
+- Feat: `gittan cloud-agents connect` counts your Cursor and Grok Build cloud
+  agents, which leave no trace on your computer. One API key covers both. Each
+  prompt you sent becomes an event with the agent's name and repository; the time
+  the agent then worked alone is not counted, and prompts and answers are never
+  stored. See `docs/runbooks/cloud-agents.md`.
 - Install: the one-line installer no longer stops when Python is missing or too
   old, as on a new Mac. It then uses uv, which brings its own Python, and ends
   by saying how to start Gittan.

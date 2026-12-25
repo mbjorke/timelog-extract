@@ -17,7 +17,7 @@ below use `~` for the user home directory.
 
 | Question | Answer |
 | --- | --- |
-| Per-message / per-turn wall-clock locally? | **No** first-class store suitable for billing-grade evidence. |
+| Per-message / per-turn wall-clock locally? | **Yes**, since Cursor keeps its chat list in the `composerHeaders` table (seen December 2026): see *Stored messages*. Older versions: no. |
 | Cached conversation/events API like Claude Desktop? | **No** — Chromium cache holds update checks, not turn timelines. |
 | Honest Cursor timing ceiling for Gittan today? | **`composer.composerHeaders`** in global `state.vscdb`, emitted as bounded burst heartbeats (`collectors/cursor_composer.py`). |
 | Plain Cursor IDE logs? | Timestamped but overwhelmingly IDE background noise (~96% on a validated test-heavy day); weak project attribution. |
@@ -39,6 +39,23 @@ Each composer (agent thread) exposes **session-level** metadata only:
 - `workspaceIdentifier` / `agentLocation` (repo path for classification)
 - `trackedGitRepos[].branches[].lastInteractionAt` (sparse branch touches)
 - `name` (human title — label anchor)
+
+### Stored messages (where the `composerHeaders` table exists)
+
+Same database. The table `composerHeaders` replaced the key above; its `value`
+column has the same JSON per chat. Drafts, chats without a name (nobody wrote in
+them) and subagents are left out. `cursorDiskKV` holds each message:
+
+- `composerData:<chat>` → `fullConversationHeadersOnly[]` with `bubbleId` and `type`
+- `bubbleId:<chat>:<message>` → `createdAt`, `type` (1 is the person's side),
+  `isSimulatedMsg` (Cursor wrote it)
+
+`collectors/cursor_messages.py` gives one event per message a person sent, for
+chats whose transcript has no times. Messages a fork copied and minutes with more
+than five messages (chats rewritten in bulk) are left out. The bursts below are
+not used for these chats.
+
+### Older versions
 
 There are **no** per-bubble or per-turn timestamps in this payload.
 `bubbleId`, `checkpointId`, and `agentKv` references appear in transport/logs

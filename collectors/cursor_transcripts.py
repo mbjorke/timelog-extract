@@ -22,6 +22,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from collectors.ai_logs import _meaningful_label
 from collectors.cursor_composer import (
+    MESSAGES_STORED,
     _attribution_anchors,
     _composer_created_ms,
     _composer_git_context,
@@ -33,6 +34,7 @@ from collectors.cursor_composer import (
     is_subagent,
     load_cursor_workspaces,
 )
+from collectors.cursor_messages import stored_prompt_times, text_key
 from core.sources import has_project
 
 TRANSCRIPT_ROOTS = (
@@ -117,13 +119,14 @@ def _prompts(path: Path) -> Iterable[str]:
 
 def read_prompt_times(
     home: Path, dt_from: datetime, dt_to: datetime, local_tz, created: Optional[Dict[str, float]] = None,
-    skip: Iterable[str] = (),
+    skip: Iterable[str] = (), not_typed: Iterable[str] = (),
 ) -> Dict[str, Tuple[str, List[datetime]]]:
     """Chat id → (folder slug, when each prompt was sent), without copies in forked chats.
 
     A forked chat begins with the prompts of the one it came from. They belong to the
     chat that began first: ``created`` has the times Cursor knows, by chat id. Chats
-    in ``skip`` are not read: an agent wrote their prompts.
+    in ``skip`` are not read: an agent wrote their prompts. ``not_typed`` has the keys
+    of messages Cursor wrote itself.
     """
     files = [item for item in transcript_files(home) if item[1].stem not in skip]
     begun: Dict[str, float] = {}
@@ -140,7 +143,7 @@ def read_prompt_times(
                 continue
             for text in _prompts(path):
                 sent = parse_prompt_time(text, local_tz)
-                if sent is None or not dt_from <= sent <= dt_to:
+                if sent is None or not dt_from <= sent <= dt_to or text_key(text) in not_typed:
                     continue
                 key = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
                 if key in seen:
@@ -181,7 +184,13 @@ def collect_cursor_transcripts(
         str(c.get("composerId") or ""): c for c in _read_composer_headers(cursor_state_db_path(home)) if isinstance(c, dict)
     }
     created = {chat: ms / 1000 for chat, c in composers.items() if (ms := _composer_created_ms(c))}
-    chats = read_prompt_times(home, dt_from, dt_to, local_tz, created, {chat for chat, c in composers.items() if is_subagent(c)})
+    by_agents = {chat for chat, c in composers.items() if is_subagent(c)}
+    in_table = [c for chat, c in composers.items() if c.get(MESSAGES_STORED) and chat not in by_agents]
+    stored, not_typed = stored_prompt_times(cursor_state_db_path(home), in_table, dt_from, dt_to)
+    chats = read_prompt_times(home, dt_from, dt_to, local_tz, created, by_agents, not_typed)
+    for chat_id, times in stored.items():
+        # Older transcripts have no times, and some chats have no transcript.
+        chats.setdefault(chat_id, (_NO_FOLDER, times))
     if not chats:
         return [], set()
     folders = [*load_cursor_workspaces(home).values(), *map(_composer_workspace_path, composers.values())]

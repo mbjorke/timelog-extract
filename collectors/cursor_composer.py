@@ -19,6 +19,9 @@ _UNCATEGORIZED = "Uncategorized"
 SOURCE_NAME = "Cursor"
 
 _COMPOSER_HEADERS_KEY = "composer.composerHeaders"
+#: Set on chats from the table: each message has its own time, so nothing is guessed
+#: from when the chat was made and last changed (``cursor_messages``).
+MESSAGES_STORED = "gittanMessagesStored"
 # Stay below default session gap (15 min in core.domain.compute_sessions).
 _COMPOSER_HEARTBEAT_MINUTES = 14
 # Touches closer than this merge into one continuous burst; wider gaps between
@@ -432,15 +435,16 @@ def _composers_from_table(conn: sqlite3.Connection) -> list[dict]:
     except sqlite3.Error:
         return []  # an older Cursor
     composers = []
-    for value, is_subagent in rows:
+    for value, started_by_agent in rows:
         try:
             composer = json.loads(value)
         except (TypeError, ValueError):
             continue
         if not isinstance(composer, dict) or composer.get("isDraft") or not str(composer.get("name") or "").strip():
             continue
-        if is_subagent:
+        if started_by_agent:
             composer.setdefault("subagentInfo", {})
+        composer[MESSAGES_STORED] = True
         composers.append(composer)
     return composers
 
@@ -494,7 +498,7 @@ def collect_cursor_composer_sessions(
         if not isinstance(composer, dict):
             continue
         composer_id = str(composer.get("composerId") or "").strip()
-        if not composer_id or composer_id in skip or is_subagent(composer):
+        if not composer_id or composer_id in skip or is_subagent(composer) or composer.get(MESSAGES_STORED):
             continue
         span = _composer_activity_span_ms(composer, dt_from, dt_to)
         if span is None:

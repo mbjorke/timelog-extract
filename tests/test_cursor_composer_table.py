@@ -7,12 +7,11 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from collectors.cursor import collect_cursor
 from collectors.cursor_composer import (
     _read_composer_headers,
-    collect_cursor_composer_sessions,
     cursor_state_db_path,
 )
-from collectors.cursor_transcripts import collect_cursor_transcripts
 
 AT = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 DAY = (AT - timedelta(hours=9), AT + timedelta(hours=14))
@@ -35,6 +34,7 @@ class ComposerTableTests(unittest.TestCase):
         self.db.parent.mkdir(parents=True)
         with sqlite3.connect(self.db) as conn:
             conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)")
             conn.execute(
                 "CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, workspaceId TEXT, createdAt INTEGER,"
                 " lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER, recency INTEGER, checkpointAt INTEGER,"
@@ -56,17 +56,52 @@ class ComposerTableTests(unittest.TestCase):
             )
         conn.close()
 
-    def events(self):
-        return collect_cursor_composer_sessions([], *DAY, self.home, _classify, _make_event)
+    def messages(self, chat_id, *messages):
+        """(minutes after nine, text, extra fields) each."""
+        headers, rows = [], []
+        for number, (minute, text, *extra) in enumerate(messages):
+            bubble = {"type": 1, "text": text, "createdAt": (AT + timedelta(minutes=minute)).isoformat(), **(extra or [{}])[0]}
+            headers.append({"bubbleId": f"m{number}", "type": bubble["type"]})
+            rows.append((f"bubbleId:{chat_id}:m{number}", json.dumps(bubble)))
+        rows.append((f"composerData:{chat_id}", json.dumps({"fullConversationHeadersOnly": headers})))
+        with sqlite3.connect(self.db) as conn:
+            conn.executemany("INSERT INTO cursorDiskKV VALUES (?, ?)", rows)
+        conn.close()
 
-    def test_only_chats_a_person_wrote_in_are_work(self):
+    def transcript(self, chat_id, *texts):
+        path = self.home / ".cursor/projects/work-portal/agent-transcripts" / chat_id / f"{chat_id}.jsonl"
+        path.parent.mkdir(parents=True)
+        rows = [{"role": "user", "message": {"content": [{"type": "text", "text": text}]}} for text in texts]
+        path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+
+    def events(self):
+        """(chat's name, minutes after nine) for everything the Cursor source gives."""
+        found = collect_cursor([], *DAY, self.home, timezone.utc, _classify, _make_event)
+        self.assertNotIn("SECRET", str(found))
+        return sorted((e["anchors"]["label"], round((e["timestamp"] - AT).total_seconds() / 60)) for e in found)
+
+    def test_only_what_a_person_wrote_is_work(self):
         self.chat("typed", name="Offer page")
-        self.chat("sub", name="Explore", subagent=1, subagentInfo={"parentComposerId": "typed"})
-        self.chat("flagged", name="Explore", subagent=1)
-        self.chat("draft", name="Draft", isDraft=True)
-        self.chat("empty")
-        events = self.events()
-        self.assertEqual({(e["anchors"]["label"], e["project"]) for e in events}, {("Offer page", "Portal")})
+        self.messages("typed", (0, "SECRET a"), (3, "answer", {"type": 2}), (20, "SECRET b"), (30, "x", {"isSimulatedMsg": True}))
+        for chat_id, fields in {
+            "sub": {"name": "Explore", "subagentInfo": {"parentComposerId": "typed"}},
+            "flagged": {"name": "Explore", "subagent": 1},
+            "draft": {"name": "Draft", "isDraft": True},
+            "unnamed": {},
+        }.items():
+            self.chat(chat_id, **fields)
+            self.messages(chat_id, (40, chat_id))
+        self.chat("empty", name="Opened and closed")
+        self.assertEqual(self.events(), [("Offer page", 0), ("Offer page", 20)])
+
+    def test_copies_in_a_fork_and_times_from_a_rewrite_are_left_out(self):
+        self.chat("first", name="First")
+        self.messages("first", (0, "a"), (10, "b"))
+        self.chat("fork", name="Fork", createdAt=int(AT.timestamp() * 1000) + 1)
+        self.messages("fork", (50, "a"), (50, "b"), (60, "a"))
+        self.chat("rewritten", name="Rewritten", createdAt=int(AT.timestamp() * 1000) + 2)
+        self.messages("rewritten", *((100, f"m{n}") for n in range(9)), (120, "later"))
+        self.assertEqual(self.events(), [("First", 0), ("First", 10), ("Fork", 60), ("Rewritten", 120)])
 
     def test_a_broken_row_hides_nothing_else(self):
         self.chat("typed", name="Offer page")
@@ -84,19 +119,20 @@ class ComposerTableTests(unittest.TestCase):
         self.chat("new", name="New chat")
         self.assertEqual([c["composerId"] for c in _read_composer_headers(self.db)], ["new"])
 
-    def test_transcripts_get_the_chats_name_and_leave_out_subagents(self):
+    def test_a_transcripts_own_times_go_first_without_what_cursor_wrote(self):
         self.chat("typed", name="Offer page")
         self.chat("sub", name="Explore", subagent=1)
-        for chat_id in ("typed", "sub"):
-            path = self.home / ".cursor/projects/work-portal/agent-transcripts" / chat_id / f"{chat_id}.jsonl"
-            path.parent.mkdir(parents=True)
-            text = f"<timestamp>Monday, Dec 7, 2026, 9:00 AM (UTC)</timestamp>\n<user_query>{chat_id}</user_query>"
-            path.write_text(json.dumps({"role": "user", "message": {"content": [{"type": "text", "text": text}]}}))
-        events, chats = collect_cursor_transcripts(
-            [], *DAY, self.home, timezone.utc, _classify, _make_event, "Cursor (agent)"
-        )
-        self.assertEqual(chats, {"typed"})
-        self.assertEqual([(e["detail"], e["project"]) for e in events], [("Offer page", "Portal")])
+        self.messages("typed", (1, "hello  there"), (2, "Continue the plan", {"isSimulatedMsg": True}))
+        timed = "<timestamp>Monday, Dec 7, 2026, 9:{:02d} AM (UTC)</timestamp>\n<user_query>\n{}\n</user_query>"
+        self.transcript("typed", timed.format(0, "hello there"), timed.format(2, "Continue the plan"))
+        self.transcript("sub", timed.format(5, "explore"))
+        self.assertEqual(self.events(), [("Offer page", 0)])
+
+    def test_an_old_transcript_without_times_gets_them_from_the_database(self):
+        self.chat("typed", name="Offer page")
+        self.messages("typed", (7, "hello"))
+        self.transcript("typed", "<user_query>hello</user_query>")
+        self.assertEqual(self.events(), [("Offer page", 7)])
 
 
 if __name__ == "__main__":

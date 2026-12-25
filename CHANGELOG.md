@@ -1,12 +1,15 @@
 # Changelog
 
-## 0.9.0 - 2026-12-26
+## Unreleased
 
 - Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
   local classic and new-Teams History titles and timestamps, and optional Graph
   chat topics and meeting subjects when `TEAMS_ACCESS_TOKEN` is set. Message
   bodies are never collected. `gittan doctor` reports install, History, and
   token state. See `docs/runbooks/teams-source.md`.
+
+## 0.9.0 - 2026-12-26
+
 - Feat: Figma is a source. Gittan reads Figma Desktop `settings.json` for file
   titles and timestamps, and optional `FIGMA_TOKEN` for version history. Design
   document contents, comments, and desktop login tokens are never read. See

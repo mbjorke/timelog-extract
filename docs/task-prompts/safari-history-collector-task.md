@@ -2,12 +2,12 @@
 
 ## Traceability
 
-- story_id: pending
+- story_id: GH-674
 - spec_status: approved
 - implementation_status: built
 - created_at: 2026-12-25
 - last_updated_at: 2026-12-25
-- implementation.pr: pending
+- implementation.pr: #667
 - implementation.branch: cursor/safari-history-collector-6a11
 - implementation.commits: []
 - validation.evidence: tests/test_safari_collect.py + tests/test_safari_status_doctor.py; bash scripts/run_autotests.sh

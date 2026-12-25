@@ -39,13 +39,15 @@ def cloud_agents_enabled(home: Optional[Path] = None) -> Tuple[bool, Optional[st
     return False, "No Cursor/Grok key saved (gittan cloud-agents connect)"
 
 
-def _session(agent_id: str, agent: Dict[str, Any], run: Run) -> str:
-    """The key a person sorts by. Runs in a repository of their own are sorted apart.
+def _session(agent_id: str, agent: Dict[str, Any], run: Run, placed: bool) -> str:
+    """The key a person sorts by: one per agent, except for runs their own repository places.
 
     One agent can work for several customers, so a choice made for the runs without
-    a project must not move those that their repository already placed.
+    a project must not move those that a repository of their own already placed. A run
+    whose own repository fits no project stays with the agent, so that a choice made
+    before the run named its repository still holds.
     """
-    if set(run.repos) == set(agent.get("repos") or []):
+    if not placed or set(run.repos) == set(agent.get("repos") or []):
         return f"cloud-agent:{agent_id}"
     return f"cloud-agent:{agent_id}:{','.join(sorted(run.repos))}"
 
@@ -67,7 +69,8 @@ def events_from_history(
             # Only the repository decides the project: a word in the name could move
             # the hour to another customer.
             project = run_project(run, lambda text: classify_project(text, profiles))
-            anchors = {"session": _session(agent_id, agent, run), "label": name}
+            placed = project != classify_project("", profiles)
+            anchors = {"session": _session(agent_id, agent, run, placed), "label": name}
             detail = name
             if len(run.repos) == 1:
                 anchors["repo"] = run.repos[0]

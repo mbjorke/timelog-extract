@@ -126,6 +126,19 @@ class ReadingTests(CloudAgentsCase):
         sorted_events, changed = apply_intents(events, intents=choice)
         self.assertEqual(([e["project"] for e in sorted_events], changed), (["Bakery", "Portal"], 1))
 
+    def test_a_choice_holds_when_the_run_later_names_a_repository_without_a_project(self):
+        shop, portal = "https://github.com/example/shop", "https://github.com/example/portal"
+        self.api.agent("bc-1", "Coordinator", repo=[shop, portal])
+        self.api.run("bc-1", "2026-11-05T09:00:00Z")
+        self.sync()
+        [loose] = unbound_sessions(self.events(), home=self.dir)
+        choice = {("session", loose["session"]): {"project": "Bakery"}}
+        self.api.runs["bc-1"][0]["git"] = {"branches": [{"repoUrl": shop, "branch": "x"}]}
+        self.api.agents[0]["updatedAt"] = "2026-11-05T09:30:00Z"
+        self.sync()
+        events, _changed = apply_intents(self.events(), intents=choice)
+        self.assertEqual([(e["project"], e["detail"]) for e in events], [("Bakery", "Coordinator · example/shop")])
+
     def test_answers_are_never_stored_and_the_file_is_private(self):
         self.two_agents()
         self.sync()

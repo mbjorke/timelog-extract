@@ -52,12 +52,15 @@ There is **no single automated `release` command** in this repository — follow
 
 ### Gittan and its web view: publish the web view first
 
-`MIN_HIVE_VERSION` in `core/hive_release.py` is the oldest web view the engine can
-serve. When it has moved, publish that web view (gittan-hive's *Hive release*
+`MIN_HIVE_VERSION` in `core/hive_release.py` is the oldest downloaded web view the
+engine leaves in place. Raise it when an older one breaks, or when people should
+get the new one with the upgrade; nothing else tells them about it. When it has moved, publish that web view (gittan-hive's *Hive release*
 workflow) **before** tagging the engine: `gittan serve` then replaces an older
 downloaded web view at its next start. In the other order, upgraded users have a
-page without hours until the web view is out. `GITTAN_HIVE_DOWNLOAD=0` turns the
-replacement off; those users run `gittan hive-install` and restart `gittan serve`.
+failed update at every start until the web view is out. `GITTAN_HIVE_DOWNLOAD=0`
+turns the replacement off; those users run `gittan hive-install` and restart
+`gittan serve`. A pinned `GITTAN_HIVE_MANIFEST` or `hive_manifest` that is too old
+must be updated or removed first, or the same version is installed again.
 
 ### Git tag ≠ GitHub Release
 

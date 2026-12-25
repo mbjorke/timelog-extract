@@ -16,12 +16,18 @@ import hashlib
 import json
 import os
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from core.config import ENV_GITTAN_HOME, canonical_gittan_home
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
 
 OPLOG_FILENAME = "toggl_oplog.jsonl"
 
@@ -33,6 +39,21 @@ def oplog_path(home: Optional[Path] = None) -> Path:
     env_home = str(os.environ.get(ENV_GITTAN_HOME, "")).strip()
     base = Path(env_home).expanduser() if env_home else canonical_gittan_home()
     return base / OPLOG_FILENAME
+
+
+@contextmanager
+def _oplog_lock(path: Path) -> Iterator[None]:
+    """Keep an append from ``gittan serve`` out of a rewrite by the CLI, and the reverse.
+
+    A row appended between the rewrite's read and its replace would be lost, and
+    with it the way to undo that entry. Each call opens the file anew, so the lock
+    also holds between threads.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a", encoding="utf-8") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)  # released when the file closes
+        yield
 
 
 def new_op_id() -> str:
@@ -116,8 +137,7 @@ def record_push(
         payload_hash=payload_hash(payload),
     )
     path = oplog_path(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
+    with _oplog_lock(path), path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row.to_dict(), separators=(",", ":")) + "\n")
     return row
 
@@ -170,6 +190,11 @@ def mark_rolled_back(op_id: str, entry_ids: set, home: Optional[Path] = None) ->
     so a re-run rollback is a clean no-op.
     """
     path = oplog_path(home)
+    with _oplog_lock(path):
+        _rewrite_rolled_back(path, op_id, entry_ids, home)
+
+
+def _rewrite_rolled_back(path: Path, op_id: str, entry_ids: set, home: Optional[Path]) -> None:
     rows = read_oplog(home)
     if not rows:
         return

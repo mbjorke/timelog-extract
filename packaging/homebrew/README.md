@@ -3,7 +3,7 @@
 [`gittan.rb`](gittan.rb) is the formula. It lives here so CI can check it on a
 real Mac (`.github/workflows/homebrew.yml`); people install it from a tap repo.
 
-Pilot install (once the tap repo exists):
+Install:
 
 ```bash
 brew install mbjorke/tap/gittan

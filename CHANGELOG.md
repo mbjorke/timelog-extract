@@ -8,7 +8,9 @@
   (`~/.gittan/serve-token`, mode 0600). `gittan serve` opens the web view with
   it, so there is nothing to type. The web view must be 0.2.0 or newer.
 - Feat: `gittan serve` replaces a downloaded web view that is too old for this
-  Gittan by itself, so upgrading only Gittan never leaves a page without hours.
+  Gittan by itself, so upgrading only Gittan does not leave a page without hours.
+  With `GITTAN_HIVE_DOWNLOAD=0`, or a pinned source that is too old itself, it
+  keeps the old one and says so: run `gittan hive-install`, then restart.
 - Feat: with a gittan-hive clone, `gittan serve` rebuilds the web view when the
   clone has moved on.
 - Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has

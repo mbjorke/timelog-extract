@@ -328,6 +328,30 @@ class ProjectHoursTests(unittest.TestCase):
         sorted_by_hand = [{**chat, "project": "bakery"} for chat in chats]
         self.assertGreater(hours_of(work + sorted_by_hand)["bakery"], alone["bakery"])
 
+        # The web view gives a customer the whole session, so that must not grow either.
+        def spans(events):
+            return [(s, e, session_duration_hours(c, s, e, 15, 5, AI_SOURCES)) for s, e, c in compute_sessions(events)
+                    if any(event["project"] != "Uncategorized" for event in c)]
+
+        self.assertEqual(spans(work + chats), spans(work))
+        visit = [event(0, "WordPress", "bakery")]  # a shorter least time than a chat has
+        self.assertEqual(spans(visit + chats[:1]), spans(visit))
+
+    def test_chats_without_a_project_make_sessions_of_their_own(self):
+        base = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+
+        def event(minute, source, project="Uncategorized"):
+            return {"source": source, "project": project, "local_ts": base + timedelta(minutes=minute), "n": minute}
+
+        def minutes(*events):
+            return [[e["n"] for e in chunk] for _start, _end, chunk in compute_sessions(list(events))]
+
+        chats = [event(m, "Grok Bot") for m in (0, 10, 20, 45, 55, 65)]
+        tabs = [event(m, "Chrome") for m in (5, 100)]
+        self.assertEqual(minutes(*chats, *tabs), [[0, 5, 10, 20], [45, 55, 65], [100]])
+        # Close to other work they are listed in it; none of them bridges it.
+        self.assertEqual(minutes(*chats, *tabs, event(32, "GitHub", "portal")), [[0, 5, 10], [20, 32, 45], [55, 65], [100]])
+
 
 if __name__ == "__main__":
     unittest.main()

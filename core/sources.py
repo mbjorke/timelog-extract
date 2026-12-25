@@ -156,8 +156,25 @@ OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE, GR
 
 # Chats that are not tied to a folder or a customer. Without a project they say that
 # the person was at work, not for whom, so they never take time that other evidence
-# in the same session already places (core/project_hours.py).
+# around them already places (core/domain.py::compute_sessions).
 OPEN_CHAT_SOURCES = frozenset({GROK_BOT_SOURCE, "Cursor (agent)"})
+
+
+def is_loose_chat(event: dict) -> bool:
+    """A chat message that nothing ties to a project."""
+    return event.get("source") in OPEN_CHAT_SOURCES and not has_project(event)
+
+
+def has_project(event: dict) -> bool:
+    return event.get("project") not in (None, "", "Uncategorized")
+
+
+def without_loose_chats(session_events: list) -> list:
+    """The events that decide a session's time: loose chats only when nothing has a project."""
+    if any(map(is_loose_chat, session_events)) and any(map(has_project, session_events)):
+        return [event for event in session_events if not is_loose_chat(event)]
+    return session_events
+
 
 # Attendance categories per GH-284.
 # Attended: user is present (IDE focus, browser, manual logs, meetings).

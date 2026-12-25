@@ -12,17 +12,19 @@ next, and does it belong in this repo?*
 - story_id.note: no issue by design — per the `gittan-product-owner` issue-lifecycle
   rule, the issue is opened by whoever starts M-0
 - spec_status: `draft`
-- implementation_status: `not built`
+- covers: mcp, mcp-setup
+- implementation_status: `built`
 - created_at: `2026-11-26`
-- last_updated_at: `2026-12-06`
-- implementation.pr: `pending`
-- implementation.branch: `pending`
+- last_updated_at: `2026-12-24`
+- implementation.pr: `#641`
+- implementation.branch: `claude/project-thread-3xc71d`
 - implementation.commits: `[]`
-- validation.evidence: `pending`
-- validation.decision: `conditional GO` — for M-0 only; M-1..M-4 wait on M-0's answer
+- validation.evidence: `tests/test_mcp_tools.py`, `tests/test_mcp_protocol.py`, `tests/test_mcp_setup.py`; the official MCP client (2.4.1) against a synthetic home, both protocol generations. Not yet tried with a real assistant
+- validation.decision: `GO` — M-0 is answered in `docs/decisions/gittan-mcp-server.md`
 - changelog:
   - `2026-11-26: Initial pass. Answers "MCP next?" with next (not now), places it in this repo as a gittan mcp entry point, and extends the intent-capture MCP draft with the approval and invoice-basis tools.`
   - `2026-12-06: Added "Tool conventions": user-facing identifiers instead of internal ids, and a next step in every response. Learned from an accounting tool's public curated MCP.`
+  - `2026-12-24: M-0 decided and M-1..M-4 built. Changed: "no network request" is now "nothing beyond what gittan report does"; hours follow the web view's lead project; a write takes the handle of a listed row, which also carries the hours that were shown; the basis warns when hours may be billed already.`
 
 ---
 
@@ -199,6 +201,18 @@ Feature: Chat from hours to an invoice basis
     Then nothing is written
     And the reply lists both projects as candidates
 
+  Scenario: The hours changed after they were shown
+    Given the assistant showed 2 hours for "Customer X" on Friday
+    And Gittan now observes 3 hours
+    When the assistant confirms with the handle it was shown
+    Then nothing is written
+    And the reply gives the new hours
+
+  Scenario: The hours may be billed already
+    Given a NoCFO draft Gittan made for "Customer X" in November
+    When the assistant asks for the November basis for "Customer X"
+    Then the reply warns about the earlier draft
+
   Scenario: The operator approves in chat
     Given a proposal of 3.5 hours for "Customer X" on Friday
     When the operator says "yes, 3.5 h is right"
@@ -214,7 +228,8 @@ Feature: Chat from hours to an invoice basis
   Scenario: Gittan does not talk to the accounting tool
     Given the Gittan MCP server is running
     When any Gittan tool is called
-    Then no network request is made
+    Then nothing is sent to an accounting tool
+    And no request is made that `gittan report` would not make
 
   Scenario: The basis is ready for an accounting draft
     Given 12 confirmed hours for "Customer X" in November

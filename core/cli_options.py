@@ -14,7 +14,7 @@ def package_version() -> str:
     try:
         return importlib.metadata.version("timelog-extract")
     except importlib.metadata.PackageNotFoundError:
-        return "0.8.0-dev"
+        return "0.9.0-dev"
 
 
 @dataclass
@@ -68,6 +68,7 @@ class TimelogRunOptions:
     chrome_source: str = "on"
     mail_source: str = "auto"
     github_source: str = "auto"
+    figma_source: str = "auto"
     calendar_source: str = "off"
     git_source: bool = False
     calendar_names: Optional[str] = None

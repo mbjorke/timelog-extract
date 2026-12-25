@@ -10,7 +10,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | --- | --- |
 | Commands | 51 |
 | Command groups | 4 |
-| Collectors | 23 |
+| Collectors | 24 |
 | Per-project config fields | 18 |
 
 ## Commands
@@ -91,6 +91,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | Cursor | events | (no spec) |
 | Cursor checkpoints | events | (no spec) |
 | Devin Desktop | events | (no spec) |
+| Figma | events | (no spec) |
 | Gemini (web, specific URLs) | visits | (no spec) |
 | Gemini CLI | events | (no spec) |
 | GitHub | events | (no spec) |

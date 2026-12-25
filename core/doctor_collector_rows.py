@@ -271,8 +271,12 @@ def _add_teams_row(ctx: DoctorCollectorContext) -> None:
 
     installed, reason = detect_teams_install(ctx.home)
     history = teams_history_candidates(ctx.home)
-    if history:
+    readable = [path for path in history if sqlite_db_probe_ok(path, table_name="urls")]
+    if readable:
         _row(ctx, "Microsoft Teams", ctx.ok_icon, "History readable")
+        return
+    if history:
+        _row(ctx, "Microsoft Teams", ctx.warn_icon, "History found but query failed")
         return
     if reason == "Full Disk Access required":
         _row(ctx, "Microsoft Teams", ctx.fail_icon, "Full Disk Access required")

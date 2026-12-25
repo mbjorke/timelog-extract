@@ -460,7 +460,29 @@ def compute_sessions(entries, gap_minutes=15):
             s_events = [event]
 
     sessions.append((s_start, s_end, s_events))
-    return sessions
+    return [_teams_meeting_bounds(start, end, events) for start, end, events in sessions]
+
+
+def _is_teams_meeting(event) -> bool:
+    return str(event.get("teams_kind") or "") == "meeting"
+
+
+def _teams_meeting_bounds(start, end, events):
+    """Meetings stay in the session for classification but do not own the clock.
+
+    A meeting-only session collapses to a point. When work evidence is present,
+    session bounds come from the non-meeting events so meetings cannot extend
+    worked time.
+    """
+    if not events or not any(_is_teams_meeting(event) for event in events):
+        return start, end, events
+    work = [event for event in events if not _is_teams_meeting(event)]
+    if not work:
+        point = events[0]["local_ts"]
+        return point, point, events
+    work_start = min(event["local_ts"] for event in work)
+    work_end = max(event_end_ts(event) for event in work)
+    return work_start, work_end, events
 
 
 def session_duration_hours(

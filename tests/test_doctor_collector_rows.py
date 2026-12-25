@@ -63,6 +63,18 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             self.assertEqual(rows["Claude Desktop"], "Not installed")
             self.assertEqual(rows["Microsoft Teams"], "Not installed")
 
+    def test_broken_teams_history_is_not_reported_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            history = home / "Library" / "Application Support" / "Microsoft" / "Teams" / "History"
+            history.parent.mkdir(parents=True)
+            history.write_bytes(b"not a sqlite database")
+            rows = {
+                label: _plain(detail)
+                for label, _, detail in _capture_rows(home)
+            }
+            self.assertEqual(rows["Microsoft Teams"], "History found but query failed")
+
     def test_web_url_sources_require_chrome_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             rows = {

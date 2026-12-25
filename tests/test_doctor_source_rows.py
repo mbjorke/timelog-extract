@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from rich.table import Table
@@ -380,11 +382,11 @@ class AddTeamsDoctorRowTests(unittest.TestCase):
 
     def test_teams_without_token_shows_not_configured_and_hides_secrets(self):
         table, rows = _make_table()
-        with patch.dict(
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
             "os.environ",
             {"TEAMS_ACCESS_TOKEN": "", "MICROSOFT_GRAPH_TOKEN": ""},
             clear=False,
-        ):
+        ), patch("pathlib.Path.home", return_value=Path(tmp)):
             add_teams_doctor_row(table, "auto")
         label, icon, msg = rows[0]
         self.assertEqual(label, "Teams Source")

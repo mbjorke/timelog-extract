@@ -234,10 +234,19 @@ def add_teams_doctor_row(table: Table, teams_source: str) -> None:
     """Append Microsoft Teams Graph/token status. Never prints the token."""
     from pathlib import Path
 
-    from collectors.teams import resolve_teams_access_token, teams_source_enabled
+    from collectors.teams import (
+        resolve_teams_access_token,
+        teams_history_candidates,
+        teams_source_enabled,
+    )
+    from core.doctor_table_checks import sqlite_db_probe_ok
 
     args = argparse.Namespace(teams_source=teams_source)
-    enabled, reason = teams_source_enabled(args, home=Path.home())
+    home = Path.home()
+    enabled, reason = teams_source_enabled(args, home=home)
+    history_ok = any(
+        sqlite_db_probe_ok(path, table_name="urls") for path in teams_history_candidates(home)
+    )
     token_present = bool(resolve_teams_access_token(args))
     if teams_source == "off":
         table.add_row(
@@ -247,7 +256,12 @@ def add_teams_doctor_row(table: Table, teams_source: str) -> None:
         )
         return
     if enabled:
-        source_note = "Graph token present" if token_present else "local History readable"
+        if token_present:
+            source_note = "Graph token present"
+        elif history_ok:
+            source_note = "local History readable"
+        else:
+            source_note = "local Teams data present"
         table.add_row(
             "Teams Source",
             OK_ICON,

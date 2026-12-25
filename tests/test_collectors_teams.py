@@ -363,6 +363,129 @@ class TeamsCollectorTests(unittest.TestCase):
             self.assertFalse(teams.enabled)
             self.assertIn("off", teams.reason or "")
 
+    def test_titles_are_not_label_anchors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            _write_history(
+                _classic_history(home),
+                [
+                    (
+                        datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc),
+                        "https://teams.microsoft.com/",
+                        "Project Alpha standup | Microsoft Teams",
+                    )
+                ],
+            )
+            events = self._collect(home)
+            self.assertNotIn("anchors", events[0])
+
+    def test_meeting_only_sessions_do_not_create_hours(self):
+        from core.analytics import estimate_hours_by_day, group_by_day
+        from core.domain import compute_sessions, session_duration_hours
+        from core.sources import AI_SOURCES
+
+        events = [
+            {
+                "source": "Microsoft Teams",
+                "timestamp": datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc),
+                "detail": "Project Alpha review",
+                "project": "project-alpha",
+                "teams_kind": "meeting",
+            },
+            {
+                "source": "Microsoft Teams",
+                "timestamp": datetime(2026, 4, 1, 9, 10, tzinfo=timezone.utc),
+                "detail": "Project Alpha follow-up",
+                "project": "project-alpha",
+                "teams_kind": "meeting",
+            },
+        ]
+        days = group_by_day(events, timezone.utc)
+
+        def _dur(evts, start, end, min_s, min_p):
+            return session_duration_hours(evts, start, end, min_s, min_p, AI_SOURCES)
+
+        overall = estimate_hours_by_day(days, 15, 15, 5, compute_sessions, _dur)
+        self.assertEqual(overall["2026-04-01"]["hours"], 0.0)
+
+    def test_meetings_do_not_extend_work_span(self):
+        from core.analytics import estimate_hours_by_day, group_by_day
+        from core.domain import compute_sessions, session_duration_hours
+        from core.sources import AI_SOURCES
+
+        events = [
+            {
+                "source": "Microsoft Teams",
+                "timestamp": datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc),
+                "detail": "Project Alpha review",
+                "project": "project-alpha",
+                "teams_kind": "meeting",
+            },
+            {
+                "source": "Cursor",
+                "timestamp": datetime(2026, 4, 1, 9, 10, tzinfo=timezone.utc),
+                "detail": "edit",
+                "project": "project-alpha",
+            },
+            {
+                "source": "Microsoft Teams",
+                "timestamp": datetime(2026, 4, 1, 9, 14, tzinfo=timezone.utc),
+                "detail": "Project Alpha follow-up",
+                "project": "project-alpha",
+                "teams_kind": "meeting",
+            },
+        ]
+        days = group_by_day(events, timezone.utc)
+
+        def _dur(evts, start, end, min_s, min_p):
+            return session_duration_hours(evts, start, end, min_s, min_p, AI_SOURCES)
+
+        overall = estimate_hours_by_day(days, 15, 15, 5, compute_sessions, _dur)
+        # Cursor is not an AI_SOURCES floor; one point uses the passive minimum,
+        # not the span between the surrounding meetings.
+        self.assertAlmostEqual(overall["2026-04-01"]["hours"], 5 / 60)
+
+    def test_later_history_failure_keeps_earlier_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            good = _classic_history(home)
+            _write_history(
+                good,
+                [
+                    (
+                        datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc),
+                        "https://teams.microsoft.com/",
+                        "Kept title | Microsoft Teams",
+                    )
+                ],
+            )
+            bad = _linux_history(home)
+            bad.parent.mkdir(parents=True, exist_ok=True)
+            bad.write_bytes(b"not a sqlite database")
+            events = self._collect(home)
+            self.assertEqual([event["detail"] for event in events], ["Kept title"])
+            self.assertTrue(getattr(events, "note", ""))
+
+    def test_graph_page_cap_sets_note(self):
+        pages = {"n": 0}
+
+        def fake_urlopen(req, timeout=20):
+            pages["n"] += 1
+            if "/me/chats" in req.full_url:
+                return _FakeResponse(
+                    {
+                        "value": [],
+                        "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/chats?$skiptoken=more",
+                    }
+                )
+            return _FakeResponse({"value": []})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("collectors.teams.urlopen", side_effect=fake_urlopen):
+                events = self._collect(Path(tmp), token="example-graph-token")
+        self.assertEqual(list(events), [])
+        self.assertIn("paging stopped", getattr(events, "note", ""))
+
 
 class _FakeResponse:
     def __init__(self, payload):

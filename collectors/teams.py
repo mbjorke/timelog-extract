@@ -22,7 +22,6 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request
 
-from collectors.ai_logs import _anchors
 from collectors.chrome import chrome_time_range, chrome_ts
 from core.chrome_epoch import CHROME_EPOCH_DELTA_US
 from core.http_security import build_https_opener
@@ -245,6 +244,38 @@ def _query_history(history_path: Path, dt_from: datetime, dt_to: datetime) -> Li
         raise RuntimeError(f"Teams History unreadable: {exc}") from exc
 
 
+def _collect_one_history(
+    history_path: Path,
+    profiles: List[Dict[str, Any]],
+    dt_from: datetime,
+    dt_to: datetime,
+    classify_project: Callable,
+    make_event: Callable,
+    seen: Optional[set] = None,
+) -> List[dict]:
+    results: List[dict] = []
+    seen_keys = seen if seen is not None else set()
+    for visit_cu, url, title in _query_history(history_path, dt_from, dt_to):
+        if url and not _is_teams_url(url):
+            continue
+        ts = chrome_ts(visit_cu, CHROME_EPOCH_DELTA_US)
+        if not _in_window(ts, dt_from, dt_to):
+            continue
+        label = _clean_title(title) or "Teams"
+        key = (ts.isoformat(), label)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        project = classify_project(f"{label} {url}", profiles)
+        # Titles stay in detail for classification. Do not set anchors.label:
+        # that weight is reserved for explicit operator intent.
+        event = make_event(TEAMS_SOURCE, ts, label, project)
+        event["_teams_event_id"] = f"history:{visit_cu}:{label}"
+        event["teams_kind"] = "visit"
+        results.append(event)
+    return results
+
+
 def collect_local_history(
     profiles: List[Dict[str, Any]],
     dt_from: datetime,
@@ -255,29 +286,24 @@ def collect_local_history(
 ) -> List[dict]:
     results: List[dict] = []
     seen: set[Tuple[str, str]] = set()
+    errors: List[str] = []
     for history_path in teams_history_candidates(home):
-        for visit_cu, url, title in _query_history(history_path, dt_from, dt_to):
-            if url and not _is_teams_url(url):
-                continue
-            ts = chrome_ts(visit_cu, CHROME_EPOCH_DELTA_US)
-            if not _in_window(ts, dt_from, dt_to):
-                continue
-            label = _clean_title(title) or "Teams"
-            key = (ts.isoformat(), label)
-            if key in seen:
-                continue
-            seen.add(key)
-            project = classify_project(f"{label} {url}", profiles)
-            event = make_event(
-                TEAMS_SOURCE,
-                ts,
-                label,
-                project,
-                anchors=_anchors(label=label) if label else None,
+        try:
+            results.extend(
+                _collect_one_history(
+                    history_path,
+                    profiles,
+                    dt_from,
+                    dt_to,
+                    classify_project,
+                    make_event,
+                    seen=seen,
+                )
             )
-            event["_teams_event_id"] = f"history:{visit_cu}:{label}"
-            event["teams_kind"] = "visit"
-            results.append(event)
+        except RuntimeError as exc:
+            errors.append(str(exc))
+    if errors and not results:
+        raise RuntimeError("; ".join(errors))
     return results
 
 
@@ -304,7 +330,11 @@ def _graph_get(url: str, token: str) -> Dict[str, Any]:
     return payload
 
 
-def _graph_pages(path_or_url: str, token: str) -> Iterable[Dict[str, Any]]:
+def _graph_pages(
+    path_or_url: str,
+    token: str,
+    notes: Optional[List[str]] = None,
+) -> Iterable[Dict[str, Any]]:
     url = path_or_url if path_or_url.startswith("https://") else f"{GRAPH_API_BASE}{path_or_url}"
     for _ in range(_MAX_GRAPH_PAGES):
         payload = _graph_get(url, token)
@@ -317,6 +347,10 @@ def _graph_pages(path_or_url: str, token: str) -> Iterable[Dict[str, Any]]:
         if not next_link:
             return
         url = str(next_link)
+    if notes is not None:
+        notes.append(
+            f"Microsoft Graph paging stopped after {_MAX_GRAPH_PAGES} pages; later items may be missing"
+        )
 
 
 def collect_graph_metadata(
@@ -326,16 +360,27 @@ def collect_graph_metadata(
     token: str,
     classify_project: Callable,
     make_event: Callable,
+    notes: Optional[List[str]] = None,
 ) -> List[dict]:
     """Chat topics and meeting subjects only — never messages or previews."""
     results: List[dict] = []
     start = dt_from.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     end = dt_to.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    errors: List[str] = []
 
-    for chat in _graph_pages(
-        "/me/chats?$select=id,topic,chatType,createdDateTime,lastUpdatedDateTime&$top=50",
-        token,
-    ):
+    try:
+        chats = list(
+            _graph_pages(
+                "/me/chats?$select=id,topic,chatType,createdDateTime,lastUpdatedDateTime&$top=50",
+                token,
+                notes=notes,
+            )
+        )
+    except RuntimeError as exc:
+        chats = []
+        errors.append(str(exc))
+
+    for chat in chats:
         ts = _parse_graph_ts(chat.get("lastUpdatedDateTime") or chat.get("createdDateTime"))
         if ts is None or not _in_window(ts, dt_from, dt_to):
             continue
@@ -343,25 +388,28 @@ def collect_graph_metadata(
         chat_type = str(chat.get("chatType") or "chat").strip() or "chat"
         label = topic[:80] if topic else f"Teams {chat_type}"
         project = classify_project(label, profiles)
-        event = make_event(
-            TEAMS_SOURCE,
-            ts,
-            label,
-            project,
-            anchors=_anchors(label=topic) if topic else None,
-        )
+        event = make_event(TEAMS_SOURCE, ts, label, project)
         chat_id = str(chat.get("id") or "")
         if chat_id:
             event["_teams_event_id"] = f"chat:{chat_id}:{ts.isoformat()}"
         event["teams_kind"] = "chat"
         results.append(event)
 
-    for meeting in _graph_pages(
-        "/me/calendar/calendarView"
-        f"?startDateTime={start}&endDateTime={end}"
-        "&$select=id,subject,start,end,isAllDay,isCancelled&$top=50",
-        token,
-    ):
+    try:
+        meetings = list(
+            _graph_pages(
+                "/me/calendar/calendarView"
+                f"?startDateTime={start}&endDateTime={end}"
+                "&$select=id,subject,start,end,isAllDay,isCancelled&$top=50",
+                token,
+                notes=notes,
+            )
+        )
+    except RuntimeError as exc:
+        meetings = []
+        errors.append(str(exc))
+
+    for meeting in meetings:
         if meeting.get("isAllDay") or meeting.get("isCancelled"):
             continue
         start_info = meeting.get("start") or {}
@@ -371,18 +419,16 @@ def collect_graph_metadata(
         subject = str(meeting.get("subject") or "").strip()
         label = subject[:80] if subject else "Teams meeting"
         project = classify_project(label, profiles)
-        event = make_event(
-            TEAMS_SOURCE,
-            ts,
-            label,
-            project,
-            anchors=_anchors(label=subject) if subject else None,
-        )
+        event = make_event(TEAMS_SOURCE, ts, label, project)
         meeting_id = str(meeting.get("id") or "")
         if meeting_id:
             event["_teams_event_id"] = f"meeting:{meeting_id}"
         event["teams_kind"] = "meeting"
         results.append(event)
+    if notes is not None:
+        notes.extend(errors)
+    elif errors and not results:
+        raise RuntimeError("; ".join(errors))
     return results
 
 
@@ -404,27 +450,42 @@ def collect_teams(
     """
     events: List[dict] = []
     errors: List[str] = []
-    history = teams_history_candidates(home)
-    if history:
+    seen: set[Tuple[str, str]] = set()
+    for history_path in teams_history_candidates(home):
         try:
             events.extend(
-                collect_local_history(
-                    profiles, dt_from, dt_to, home, classify_project, make_event
+                _collect_one_history(
+                    history_path,
+                    profiles,
+                    dt_from,
+                    dt_to,
+                    classify_project,
+                    make_event,
+                    seen=seen,
                 )
             )
         except RuntimeError as exc:
             errors.append(str(exc))
     if token:
+        notes: List[str] = []
         try:
             events.extend(
                 collect_graph_metadata(
-                    profiles, dt_from, dt_to, token, classify_project, make_event
+                    profiles,
+                    dt_from,
+                    dt_to,
+                    token,
+                    classify_project,
+                    make_event,
+                    notes=notes,
                 )
             )
         except RuntimeError as exc:
             errors.append(str(exc))
-    if errors and not events:
-        raise RuntimeError("; ".join(errors))
+        errors.extend(notes)
+    hard_errors = [text for text in errors if "paging stopped" not in text]
+    if hard_errors and not events:
+        raise RuntimeError("; ".join(hard_errors))
     events.sort(key=lambda row: row["timestamp"])
     if errors:
         noted = NotedEvents(events)

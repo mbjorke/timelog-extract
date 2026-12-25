@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Feat: Gittan remembers which hours were invoiced, with text, price and where they
+  went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
+  are left out of the next NoCFO draft and of `gittan_invoice_basis`.
+- Fix: a NoCFO draft for one week and then one for the whole month no longer puts
+  that week on two invoices.
+- Feat: `/__gittan/invoiced` makes a work report as PDF for hours you invoice in
+  another system, and takes it back if you change your mind.
 - Feat: the Claude plugin writes the email that tells a customer what the hours went
   to, and a list per day. Your rules for each customer stay on your computer, in
   `~/.gittan/invoice/customers/<name>.report.md`, and are read only when a text or

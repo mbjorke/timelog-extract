@@ -10,10 +10,12 @@ profile): the row copies them from the product read just before the draft is
 created, and Gittan supplies only the hour count. Gittan does not do VAT. The receiver is the profile's ``nocfo_contact_id``.
 
 A local append-only op-log (``<gittan data dir>/nocfo_oplog.jsonl``) records a
-``pending`` row before each POST and ``created`` / ``rejected`` after it. The
-latest row per contact + period decides: ``created`` and ``pending`` (an
-uncertain outcome, e.g. a timeout) both block another POST until the user checks
-NoCFO; only a definite HTTP rejection allows a retry.
+``pending`` row before each POST and ``created`` / ``rejected`` after it. A
+``pending`` row (an uncertain outcome, e.g. a timeout) blocks another POST for the
+contact and any overlapping period until the user checks NoCFO; only a definite
+HTTP rejection allows a retry. So does a ``created`` draft from before Gittan kept
+its rows. The hours of newer drafts are in ``core/invoiced_time.py`` and are taken
+off the next draft instead, whatever its period.
 """
 
 from __future__ import annotations
@@ -34,6 +36,14 @@ try:
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None  # type: ignore[assignment]
+
+from core.invoiced_time import (
+    Invoiced,
+    InvoicedRow,
+    InvoicedTimeError,
+    record_invoiced,
+    recorded_refs,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _OPLOG_THREAD_LOCKS: Dict[str, threading.Lock] = {}
@@ -63,6 +73,7 @@ class DraftRow:
     day: str
     hours: float
     text: str = ""  # what the operator wrote for the invoice (core/block_edits.py)
+    refs: Tuple[str, ...] = ()  # the blocks behind the hours
 
 
 @dataclass
@@ -171,6 +182,7 @@ def build_drafts(
     project_filter: Optional[str] = None,
     invoicing_date: Optional[str] = None,
     texts: Optional[Dict[Tuple[str, str], str]] = None,
+    refs: Optional[Dict[Tuple[str, str], Tuple[str, ...]]] = None,
 ) -> Tuple[List[DraftInvoice], Dict[str, float]]:
     """Group approved ``{(project, day): hours}`` into one draft per contact.
 
@@ -198,7 +210,8 @@ def build_drafts(
             target.contact_id,
             DraftInvoice(target.contact_id, date_from, date_to, inv_date),
         )
-        draft.rows.append((DraftRow(project, day, hours, (texts or {}).get((project, day), "")), target.product_id))
+        row = DraftRow(project, day, hours, (texts or {}).get((project, day), ""), (refs or {}).get((project, day), ()))
+        draft.rows.append((row, target.product_id))
         if target.customer:
             customers_by_contact.setdefault(target.contact_id, set()).add(target.customer)
     for cid, draft in drafts.items():
@@ -247,7 +260,7 @@ def skip_reason(prior: "NocfoOpRow") -> str:
             "exist in NoCFO. Check NoCFO, then use --force-new if there is none."
         )
     return (
-        f"Skipped: draft {prior.invoice_id} already created for this contact and period "
+        f"Skipped: draft {prior.invoice_id} already created for this contact ({op_period(prior)}) "
         f"on {prior.created_at}. Use --force-new to create another."
     )
 
@@ -371,7 +384,10 @@ def blocking_markers(
     *,
     data_dir: Optional[Path] = None,
 ) -> Dict[str, NocfoOpRow]:
-    """Op per marker that blocks a new POST.
+    """Op per marker that blocks a new POST for its contact and period (see ``blocking_op``).
+
+    A ``created`` draft whose rows are in ``core/invoiced_time.py`` does not block:
+    its hours are already taken off what is left to invoice.
 
     Every ``pending`` row is one POST attempt. A ``created`` row settles every
     unsettled attempt with its Idempotency-Key (NoCFO keeps one draft per key);
@@ -381,6 +397,10 @@ def blocking_markers(
     unsettled ``pending`` attempt. The latest unsettled attempt is returned
     first, else the latest ``created`` draft.
     """
+    try:
+        followed = recorded_refs("nocfo", _resolve_oplog_path(home, data_dir).parent)
+    except InvoicedTimeError as exc:
+        raise NocfoOplogError(str(exc)) from None
     last_created: Dict[str, NocfoOpRow] = {}
     unsettled: Dict[str, List[NocfoOpRow]] = {}
     for row in load_ops(home, data_dir=data_dir):
@@ -399,7 +419,7 @@ def blocking_markers(
                 if open_attempts[i].idempotency_key == row.idempotency_key:
                     del open_attempts[i]
                     break
-        if row.status == "created":
+        if row.status == "created" and row.invoice_id not in followed:
             last_created[row.marker] = row
     blocking: Dict[str, NocfoOpRow] = {}
     for marker, open_attempts in unsettled.items():
@@ -410,6 +430,46 @@ def blocking_markers(
         elif marker in last_created:
             blocking[marker] = last_created[marker]
     return blocking
+
+
+def blocking_op(blocking: Dict[str, NocfoOpRow], draft: DraftInvoice) -> Optional[NocfoOpRow]:
+    """What stops ``draft``: its own period, else an overlapping one for the same contact.
+
+    One week and then its whole month are two markers but the same hours.
+    """
+    if draft.marker in blocking:
+        return blocking[draft.marker]
+    for marker, row in blocking.items():
+        parsed = parse_marker(marker)
+        if parsed and parsed[0] == draft.contact_id and parsed[1] <= draft.date_to and parsed[2] >= draft.date_from:
+            return row
+    return None
+
+
+def op_period(row: NocfoOpRow) -> str:
+    parsed = parse_marker(row.marker)
+    return f"{parsed[1]} – {parsed[2]}" if parsed else "an unknown period"
+
+
+def record_invoiced_draft(
+    draft: DraftInvoice, body: Dict[str, Any], invoice_id: str, customer: Tuple[str, str], *, data_dir: Optional[Path] = None
+) -> None:
+    """Remember the rows of a draft NoCFO made, with the unit prices that were sent."""
+    rows = tuple(
+        InvoicedRow(row.project, row.day, row.hours, row.text, _as_price(sent.get("amount")), row.refs)
+        for (row, _), sent in zip(draft.rows, body["rows"])
+    )
+    record_invoiced(
+        Invoiced("nocfo", customer[0], customer[1] or draft.customer_name, draft.date_from, draft.date_to, rows, ref=invoice_id),
+        data_dir,
+    )
+
+
+def _as_price(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _thread_lock_for(path: Path) -> threading.Lock:

@@ -626,6 +626,7 @@ class GittanTools:
     def invoice_basis(self, args: Dict[str, Any]) -> Dict[str, Any]:
         from core.block_edits import invoice_texts
         from core.customer_writing import writing_for
+        from core.invoiced_time import InvoicedTimeError, invoiced_hours, still_to_invoice
 
         start, end = parse_period(args["period"])
         records = load_records(data_dir=self.config.data_dir)
@@ -636,6 +637,11 @@ class GittanTools:
         for rec in latest_by_id(records).values():
             if rec.source == "manual" and rec.state in REPORTED_STATES:
                 notes[(rec.project, rec.date)].append(rec.note.strip())
+        try:
+            already = invoiced_hours(self.config.data_dir)
+        except InvoicedTimeError as exc:
+            raise ToolError(str(exc)) from None
+        billed = _hours(sum(h for (project, day), h in already.items() if project in projects and start <= day <= end))
         rows = [
             {
                 "date": day,
@@ -644,7 +650,7 @@ class GittanTools:
                 "hours": _hours(hours),
             }
             for (project, day), hours in sorted(
-                reported_hours_by_project_day(data_dir=self.config.data_dir, records=records).items(),
+                still_to_invoice(reported_hours_by_project_day(data_dir=self.config.data_dir, records=records), already).items(),
                 key=lambda kv: (kv[0][1], kv[0][0]),
             )
             if project in projects and start <= day <= end and _hours(hours) > 0
@@ -657,7 +663,10 @@ class GittanTools:
             "rows": rows,
             "total_hours": _hours(sum(r["hours"] for r in rows)),
             "unit": "hours",
+            **({"already_invoiced_hours": billed} if billed else {}),
         }
+        if not rows and billed:
+            return {**out, **_next(None, "Every approved hour here is already invoiced. Tell the person; do not invoice it again.")}
         if not rows:
             return {**out, **_next("gittan_reported_proposals", "No approved hours for this customer and period. The person has to approve them first.")}
         if args.get("include_writing"):

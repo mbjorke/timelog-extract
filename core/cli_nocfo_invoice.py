@@ -24,6 +24,15 @@ import typer
 from core.block_edits import invoice_texts
 from core.cli_app import app
 from core.config import default_projects_config_option, load_projects_config_payload
+from core.customer_files import billing_layer
+from core.invoiced_time import (
+    InvoicedTimeError,
+    customer_of,
+    invoiced_hours,
+    refs_by_project_day,
+    still_to_invoice,
+    where_invoiced,
+)
 from core.nocfo_client import (
     ENV_BUSINESS,
     ENV_TOKEN,
@@ -45,11 +54,14 @@ from core.nocfo_invoice import (
     NocfoOplogError,
     NocfoOpRow,
     blocking_markers,
+    blocking_op,
     build_drafts,
     build_mapping,
     missing_receiver_fields,
+    op_period,
     oplog_lock,
     payload_hash,
+    record_invoiced_draft,
     record_op,
 )
 from core.nocfo_timesheet import attach_timesheet_to_draft, build_timesheet_spec
@@ -102,7 +114,7 @@ def _skip_reason(prior) -> str:
     if prior.status == "pending":
         return (f"Skipped: an earlier attempt on {prior.created_at} did not finish, so a draft may "
                 "exist in NoCFO. Check NoCFO, then use --force-new if there is none.")
-    return (f"Skipped: draft {prior.invoice_id} already created for this contact and period "
+    return (f"Skipped: draft {prior.invoice_id} already created for this contact ({op_period(prior)}) "
             f"on {prior.created_at}. Use --force-new to create another.")
 
 
@@ -128,10 +140,23 @@ def nocfo_invoice(
     mapping = build_mapping(payload.get("projects", []))
     records = load_records()
     approved = reported_hours_by_project_day(records=records)
-    drafts, unmapped = build_drafts(approved, mapping, start, end, project_filter=project, texts=invoice_texts(records=records))
+    try:
+        already = {} if force_new else invoiced_hours()
+    except InvoicedTimeError as exc:
+        raise typer.BadParameter(str(exc))
+    drafts, unmapped = build_drafts(
+        still_to_invoice(approved, already), mapping, start, end,
+        project_filter=project, texts=invoice_texts(records=records), refs=refs_by_project_day(records),
+    )
 
     for name, hours in sorted(unmapped.items()):
         typer.echo(f"Not invoiced (no nocfo_contact_id/nocfo_product_id): {name} {hours:.2f} h")
+    if not drafts and already:
+        holding = where_invoiced(start, end, None if project is None else [project])
+        if holding:
+            typer.echo(f"Every approved hour in this period is already invoiced: {', '.join(holding)}. "
+                       "Use --force-new to create another draft of them.")
+            return
     if not drafts:
         typer.echo("No approved hours to invoice in this period.")
         typer.echo("Next: approve hours with `gittan reported review`, and map projects with "
@@ -156,7 +181,7 @@ def nocfo_invoice(
     seen = _blocking_or_exit(creds.business)
     # Only read products for drafts that can still be created, so a deleted
     # product behind an already-invoiced period cannot block the others.
-    to_create = [d for d in drafts if force_new or d.marker not in seen]
+    to_create = [d for d in drafts if force_new or blocking_op(seen, d) is None]
     products = {}
     for pid in sorted({pid for d in to_create for pid in d.product_ids}):
         try:
@@ -175,7 +200,7 @@ def nocfo_invoice(
         contact = contacts.get(draft.contact_id)
         contact_name = str((contact or {}).get("name") or "").strip() or None
         _print_draft(draft, customer_name=contact_name, attach_timesheet=attach_timesheet)
-        prior = seen.get(draft.marker)
+        prior = blocking_op(seen, draft)
         if prior and not force_new:
             typer.echo(_skip_reason(prior))
             skipped += 1
@@ -203,9 +228,13 @@ def nocfo_invoice(
         # another run (CLI or bridge) may have started or created this draft meanwhile.
         try:
             with oplog_lock():
-                prior = _blocking_or_exit(creds.business).get(draft.marker)
+                prior = blocking_op(_blocking_or_exit(creds.business), draft)
                 if prior and not force_new:
                     typer.echo(_skip_reason(prior))
+                    skipped += 1
+                    continue
+                if not force_new and invoiced_hours() != already:
+                    typer.echo("Skipped: hours were invoiced while you decided. Nothing was sent. Run this again.")
                     skipped += 1
                     continue
                 # Retrying an unfinished attempt with the same body reuses its key, so
@@ -215,6 +244,8 @@ def nocfo_invoice(
                 else:
                     key = str(uuid.uuid4())
                 record_op(op("pending"))  # durable before the POST, so a lost response still blocks a repeat
+        except InvoicedTimeError as exc:
+            raise typer.BadParameter(str(exc))
         except OSError as exc:
             raise typer.BadParameter(f"Could not write the local NoCFO op-log ({exc}); nothing was sent.")
         try:
@@ -247,6 +278,12 @@ def nocfo_invoice(
         invoice_id = str(response.get("id"))
         created += 1
         typer.echo(f"Created NoCFO draft invoice id={invoice_id} (status {response.get('status', 'DRAFT')}).")
+        try:
+            customer = customer_of([r.project for r, _ in draft.rows], billing_layer(payload))
+            record_invoiced_draft(draft, body, invoice_id, customer)
+            already = invoiced_hours()
+        except (OSError, InvoicedTimeError) as exc:
+            typer.echo(f"Warning: could not remember which hours draft {invoice_id} holds ({exc}). The period stays blocked instead.")
         try:
             with oplog_lock():
                 record_op(op("created", invoice_id))

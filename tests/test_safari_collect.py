@@ -63,6 +63,7 @@ class SafariCollectTests(unittest.TestCase):
             make_event=make_event,
             include_all=kwargs.get("include_all", False),
             history_path=kwargs.get("history_path"),
+            contains_url=kwargs.get("contains_url"),
         )
 
     def test_parses_visit_and_cocoa_timestamp(self):
@@ -174,6 +175,20 @@ class SafariCollectTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 query_safari(self.db_path, WINDOW_FROM, WINDOW_TO)
         self.assertEqual(str(ctx.exception), "Full Disk Access required")
+
+    def test_blocked_folder_says_full_disk_access(self):
+        with patch.object(Path, "exists", side_effect=PermissionError(1, "Operation not permitted")):
+            with self.assertRaises(RuntimeError) as ctx:
+                query_safari(self.db_path, WINDOW_FROM, WINDOW_TO)
+        self.assertEqual(str(ctx.exception), "Full Disk Access required")
+
+    def test_raw_mode_honours_the_url_filter(self):
+        ts = datetime(2026, 4, 10, 11, 0, tzinfo=timezone.utc)
+        insert_visit(self.db_path, "https://alpha.example.test/a", "Wanted", ts)
+        insert_visit(self.db_path, "https://bank.example.test/b", "Other", ts)
+        events = self._collect(include_all=True, contains_url="alpha.example")
+        self.assertEqual(len(events), 1)
+        self.assertIn("Wanted", events[0]["detail"])
 
     def test_locked_db_is_read_from_copy(self):
         ts = datetime(2026, 4, 10, 15, 0, tzinfo=timezone.utc)

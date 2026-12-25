@@ -212,7 +212,13 @@ def safari_source_enabled(
 
 def query_safari(history_path: Path, dt_from: datetime, dt_to: datetime):
     """Read Safari visits in ``[dt_from, dt_to]`` from a copied SQLite DB."""
-    if not history_path.exists():
+    # Without Full Disk Access, macOS refuses even to say whether the file exists.
+    try:
+        found = history_path.exists()
+    except OSError as exc:
+        reason = "Full Disk Access required" if _is_permission_error(exc) else f"Safari history unreadable: {exc}"
+        raise RuntimeError(reason) from exc
+    if not found:
         raise RuntimeError("Safari history database not found")
     start_cocoa = utc_to_cocoa(dt_from)
     end_cocoa = utc_to_cocoa(dt_to)
@@ -272,6 +278,7 @@ def collect_safari(
     make_event: Callable,
     include_all: bool = False,
     history_path: Optional[str | Path] = None,
+    contains_url: str | None = None,
 ):
     """Collect Safari visits in the requested window.
 
@@ -294,7 +301,8 @@ def collect_safari(
             return []
     rows = query_safari(path, dt_from, dt_to)
     if include_all:
-        filtered = list(rows)
+        needle = (contains_url or "").lower()
+        filtered = [row for row in rows if needle in (row[1] or "").lower()]
     else:
         keywords = sorted(
             {

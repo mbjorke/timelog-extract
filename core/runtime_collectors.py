@@ -171,6 +171,7 @@ class RuntimeCollectors:
             self.make_event,
             include_all=include_all,
             history_path=safari_history_override(self.cli_args),
+            contains_url=str(getattr(self.cli_args, "chrome_contains_url", "") or "").strip() or None,
         )
 
     def collect_lovable_desktop(self, profiles, dt_from, dt_to):

@@ -146,6 +146,8 @@ def _item(raw: Any) -> Dict[str, Any]:
 
 
 def _already_there(item: Dict[str, Any], entries: List[Dict[str, Any]], now: datetime) -> bool:
+    # A trace of a minute is written with its least billable length: both spans must be free.
+    item_end = max(item["end"], item["start"] + timedelta(seconds=item["seconds"]))
     for raw in entries:
         start, duration = reading._instant(raw.get("start")), raw.get("duration")
         if raw.get("server_deleted_at") or start is None or not isinstance(duration, (int, float)):
@@ -156,7 +158,7 @@ def _already_there(item: Dict[str, Any], entries: List[Dict[str, Any]], now: dat
         if GITTAN_TAG in tags and abs((start - item["start"]).total_seconds()) <= OVERLAP_SECONDS:
             return True
         end = now if duration < 0 else start + timedelta(seconds=duration)
-        if (min(end, item["end"]) - max(start, item["start"])).total_seconds() > OVERLAP_SECONDS:
+        if (min(end, item_end) - max(start, item["start"])).total_seconds() > OVERLAP_SECONDS:
             return True
     return False
 
@@ -196,6 +198,7 @@ def _add(body: dict, projects_config: Path, config_lock: Any) -> Dict[str, Any]:
         except _FAILURES as exc:
             return {"ok": False, "data": _why(exc)}
         op_id, added, skipped = new_op_id(), [], []
+        undoable = False
         stopped: Optional[Dict[str, Any]] = None
         for index, item in enumerate(items):
             if _already_there(item, present, datetime.now(timezone.utc)):
@@ -226,10 +229,15 @@ def _add(body: dict, projects_config: Path, config_lock: Any) -> Dict[str, Any]:
                 stopped = {"code": "log_failed"}
                 try:
                     toggl.delete_toggl_time_entry(creds, entry_id)
-                except RuntimeError:
+                except _FAILURES as left:
+                    logging.warning("Toggl entry %s could not be removed either: %s", entry_id, left)
+                    stopped = {"code": "not_undoable"}
                     added.append(index)
                 break
             added.append(index)
+            undoable = True
+            # The next row must not land on this one either.
+            present.append({"start": item["start"].isoformat(), "duration": item["seconds"], "tags": [GITTAN_TAG]})
         reading.forget_toggl_entries()
     if added:
         with config_lock:
@@ -238,7 +246,7 @@ def _add(body: dict, projects_config: Path, config_lock: Any) -> Dict[str, Any]:
         return {"ok": False, "data": stopped}
     return {
         "ok": True,
-        "data": {"code": "ok", "opId": op_id if added else None, "added": added, "skipped": skipped, "stopped": stopped},
+        "data": {"code": "ok", "opId": op_id if undoable else None, "added": added, "skipped": skipped, "stopped": stopped},
     }
 
 

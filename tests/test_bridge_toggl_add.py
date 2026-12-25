@@ -143,6 +143,29 @@ class TogglAddTests(unittest.TestCase):
             self.assertEqual(self.add()["data"]["code"], "log_failed")
         self.assertEqual(self.toggl.entries, [])
 
+    def test_an_entry_neither_logged_nor_removed_is_not_called_undoable(self):
+        self.toggl.fail["DELETE"] = (0, http_error(503))
+        with patch.object(route, "record_push", side_effect=OSError("disk full")):
+            out = self.add()["data"]
+        self.assertEqual((out["added"], out["opId"], out["stopped"]), ([0], None, {"code": "not_undoable"}))
+
+    def test_one_batch_never_covers_the_same_hour_twice(self):
+        half_past = {**ITEM, "start": "2026-12-16T10:30:00", "end": "2026-12-16T11:30:00"}
+        after = {**ITEM, "start": "2026-12-16T11:00:00", "end": "2026-12-16T12:00:00"}
+        out = self.add(ITEM, ITEM, half_past, after)["data"]
+        self.assertEqual((out["added"], out["skipped"]), ([0, 3], [1, 2]))
+
+    def test_the_length_written_must_be_free_too(self):
+        self.toggl.entries = [{"id": 1, "start": "2026-12-16T08:05:00Z", "duration": 3600, "tags": None}]
+        out = self.add({**ITEM, "end": "2026-12-16T10:01:00", "seconds": 900})["data"]
+        self.assertEqual(out["skipped"], [0])
+
+    def test_undo_answers_when_the_log_cannot_be_updated(self):
+        op_id = self.add()["data"]["opId"]
+        with patch("core.toggl_oplog.mark_rolled_back", side_effect=OSError("disk full")):
+            self.assertEqual(self.undo(op_id)["data"], {"code": "ok", "removed": 1})
+        self.assertEqual(reading.toggl_entries({"from": "2026-12-14", "to": "2026-12-20"}, self.config)["data"]["entries"], [])
+
     def test_undo_removes_only_what_was_added_and_can_be_retried(self):
         mine = {"id": 1, "start": "2026-12-16T06:00:00Z", "duration": 3600, "tags": None}
         self.toggl.entries = [mine]
@@ -159,6 +182,17 @@ class TogglAddTests(unittest.TestCase):
         self.add()
         creds = route.toggl.resolve_toggl_credentials(object())
         self.assertIn("gittan:8001:2026-12-16", existing_marker_tags(creds, "2026-12-16", "2026-12-17"))
+
+    def test_toggl_sync_counts_days_as_the_report_does_across_a_clock_change(self):
+        with patch.dict(os.environ, {"TZ": "CET-1CEST,M3.5.0,M10.5.0/3"}):
+            time.tzset()
+            offset = time.localtime().tm_isdst
+            other_half = "2026-01-15" if offset else "2026-07-01"
+            late = "00:15:00" if offset else "23:30:00"
+            self.add({**ITEM, "start": f"{other_half}T{late}", "end": f"{other_half}T{late}", "seconds": 900})
+            creds = route.toggl.resolve_toggl_credentials(object())
+            self.assertEqual(existing_marker_tags(creds, other_half, other_half), {f"gittan:8001:{other_half}"})
+        time.tzset()
 
     def test_projects_and_their_links(self):
         self.add()

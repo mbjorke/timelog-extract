@@ -17,7 +17,7 @@ way from suggested hours to an invoice basis.
 
 ## What you need
 
-Gittan on the same computer, in a version that has `gittan mcp` (newer than 0.7.0).
+Gittan on the same computer, in a version that has `gittan mcp` (0.8.0 or newer).
 The plugin starts the program you installed. It does not download or install anything.
 It looks on the PATH and in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
 If yours is somewhere else, as after `pip install --user` on a Mac, run

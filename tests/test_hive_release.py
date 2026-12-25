@@ -295,6 +295,7 @@ class OpenBrowserTest(unittest.TestCase):
 
 
 class BackgroundDownloadTest(unittest.TestCase):
+    @mock.patch("core.hive_release.MIN_HIVE_VERSION", "0.2.0")
     def test_serve_downloads_when_there_is_no_clone(self):
         with tempfile.TemporaryDirectory() as tmp:
             ui = Path(tmp) / "hive"
@@ -326,7 +327,9 @@ class TooOldWebViewTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
         self.ui = self.home / "hive"
-        for patcher in (mock.patch("core.hive_install.find_hive_source", return_value=None),
+        # The rule is under test, not today's version, so a release need not edit these.
+        for patcher in (mock.patch("core.hive_release.MIN_HIVE_VERSION", "0.2.0"),
+                        mock.patch("core.hive_install.find_hive_source", return_value=None),
                         mock.patch.dict("os.environ", {"GITTAN_HIVE_MANIFEST": BASE + "gittan-hive.json",
                                                        "GITTAN_HIVE_DOWNLOAD": "1"})):
             patcher.start()

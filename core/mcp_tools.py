@@ -151,14 +151,16 @@ class GittanTools:
             rows = [row for row in rows if row.project in wanted]
         return start, end, rows, directory
 
-    def _too_low(self, start: str) -> Dict[str, str]:
-        """A warning when apps may have deleted what they knew about these days, and Gittan kept no copy."""
+    def _saved_log(self, start: str) -> Dict[str, str]:
+        """Whether Gittan keeps a copy, and a warning when it does not and apps may have deleted these days."""
         from core.evidence_store import shadow_log_config_setting
 
         age = (today() - date.fromisoformat(start)).days
-        if age < KEPT_BY_APPS_DAYS or shadow_log_config_setting(self.config.projects_config) == "on":
-            return {}
+        kept = shadow_log_config_setting(self.config.projects_config)
+        if age < KEPT_BY_APPS_DAYS or kept == "on":
+            return {"shadow_log": kept}
         return {
+            "shadow_log": kept,
             "warning": "These hours may be too low. Many apps delete their history after about a month, and Gittan "
             'keeps no copy unless "shadow_log": "on" is set in timelog_projects.json. Say so before the person approves them.'
         }
@@ -200,7 +202,7 @@ class GittanTools:
             "observed_hours": _hours(sum(per_day.values())),
             "projects": projects,
             "hours_per_day": {day: _hours(h) for day, h in sorted(per_day.items())},
-            **self._too_low(start),
+            **self._saved_log(start),
         }
         if not rows:
             return {**out, **_next(None, "Gittan saw no work in this period. Another period may have some; `gittan doctor` shows which sources it can read.")}
@@ -452,7 +454,7 @@ class GittanTools:
             "already_decided": len(decided),
             "hours_without_project": _hours(no_project),
             "chats_without_project": len(self._unsorted_chats({"from": start, "to": end})["sessions"]),
-            **self._too_low(start),
+            **self._saved_log(start),
         }
         if everything:
             out["decided"] = decided

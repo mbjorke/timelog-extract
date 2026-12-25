@@ -125,9 +125,14 @@ class McpToolsTests(unittest.TestCase):
     def test_old_hours_come_with_a_warning_unless_gittan_keeps_the_log(self):
         for tool in ("gittan_report", "gittan_reported_proposals"):
             self.assertIn("too low", self.call(tool, period=WEEK)["warning"])
-            self.assertNotIn("warning", self.call(tool, period="today"))
+            today = self.call(tool, period="today")
+            self.assertNotIn("warning", today)
+            self.assertEqual(today["shadow_log"], "off")
         self.config.projects_config.write_text(json.dumps({**CONFIG, "shadow_log": "on"}), encoding="utf-8")
-        self.assertNotIn("warning", self.call("gittan_report", period=WEEK))
+        for tool in ("gittan_report", "gittan_reported_proposals"):
+            out = self.call(tool, period=WEEK)
+            self.assertNotIn("warning", out)
+            self.assertEqual(out["shadow_log"], "on")  # the Claude plugin's skill reads this
 
     def test_the_same_period_is_read_once(self):
         self.call("gittan_report", period=WEEK)

@@ -274,6 +274,8 @@ class TeamsCollectorTests(unittest.TestCase):
                 {
                     "id": "meet-1",
                     "subject": "Project Alpha review",
+                    "isOnlineMeeting": True,
+                    "onlineMeetingProvider": "teamsForBusiness",
                     "isAllDay": False,
                     "isCancelled": False,
                     "start": {"dateTime": "2026-04-01T16:00:00.0000000", "timeZone": "UTC"},
@@ -498,6 +500,38 @@ class TeamsCollectorTests(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertEqual({event["teams_kind"] for event in events}, {"meeting"})
         self.assertEqual(self._project_hours(events), {})
+
+    def test_only_teams_meetings_are_read_and_private_subjects_stay_out(self):
+        base = {
+            "start": {"dateTime": "2026-04-01T10:00:00", "timeZone": "UTC"},
+            "isOnlineMeeting": True,
+            "onlineMeetingProvider": "teamsForBusiness",
+            "sensitivity": "normal",
+            "responseStatus": {"response": "accepted"},
+        }
+        meetings = [
+            {**base, "id": "1", "subject": "Alpha review"},
+            {**base, "id": "2", "subject": "Dentist", "isOnlineMeeting": False, "onlineMeetingProvider": "unknown"},
+            {**base, "id": "3", "subject": "Salary talk", "sensitivity": "private"},
+            {**base, "id": "4", "subject": "Declined call", "responseStatus": {"response": "declined"}},
+        ]
+
+        def fake_urlopen(req, timeout=20):
+            return _FakeResponse({"value": [] if "/me/chats" in req.full_url else meetings})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("collectors.teams.urlopen", side_effect=fake_urlopen):
+                events = self._collect(Path(tmp), token="example-graph-token")
+        self.assertEqual([event["detail"] for event in events], ["Alpha review", "Teams meeting"])
+
+    def test_reopening_one_chat_does_not_outweigh_the_work(self):
+        work = [self._event(0, source="TIMELOG.md"), *(self._event(m) for m in range(10, 61, 10))]
+        chat = [
+            {**self._event(m, project="project-beta", source="Microsoft Teams"), "detail": "Beta chat"}
+            for m in range(1, 13)
+        ]
+        once = self._project_hours(work + chat[:1])
+        self.assertEqual(self._project_hours(work + chat), once)
 
     def test_failed_graph_page_keeps_earlier_pages(self):
         def fake_urlopen(req, timeout=20):

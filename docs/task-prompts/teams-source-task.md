@@ -9,7 +9,7 @@ activity in Gittan with safe defaults, strict privacy, and clear diagnostics.
 - spec_status: approved
 - implementation_status: built
 - created_at: 2026-12-25
-- last_updated_at: 2026-12-25
+- last_updated_at: 2026-12-26
 - implementation.pr: #669
 - implementation.branch: cursor/teams-source-collector-d710
 - implementation.commits: []
@@ -20,6 +20,7 @@ activity in Gittan with safe defaults, strict privacy, and clear diagnostics.
   - 2026-12-25: Initial task story and Behavior Contract for the Teams collector.
   - 2026-12-25: Collector, doctor rows, and fixture tests built.
   - 2026-12-25: Meetings never start, extend, bridge, or take hours, also when replayed from the evidence log; failed Graph pages keep earlier pages.
+  - 2026-12-26: Only Teams meetings are read from the calendar, private subjects stay out, and `gittan map` and commit-first no longer read Teams.
 
 ## Why this matters
 

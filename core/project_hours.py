@@ -18,7 +18,8 @@ from core.sources import AI_SOURCES, session_is_presence_signal_only
 # Status: heuristic — not invoice-calibrated. Change only with a named fixture /
 # operator day that shows the failure mode (see event_attribution_weight docstring).
 _HIGH_SIGNAL_MIN_WEIGHT = 5.0
-_BROWSER_TAB_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+# Teams visits are page views too: going back to one chat ten times is one hint, not ten.
+_BROWSER_TAB_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)", "Microsoft Teams"})
 
 
 def event_attribution_weight(event: dict) -> float:

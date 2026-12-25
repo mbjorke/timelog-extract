@@ -174,6 +174,7 @@ def build_run_context(
         args.source_strategy = "balanced"
         args.mail_source = "off"
         args.chrome_source = "off"
+        args.teams_source = "off"
         args.screen_time = "off"
         if args.worklog is None:
             with tempfile.NamedTemporaryFile(
@@ -309,7 +310,7 @@ def build_run_context(
         if attribution_mode == "commit-first":
             print("Attribution mode: commit-first (GitHub-focused comparison preset)")
             print(
-                "Preset sources: github=on, chrome=off, mail=off, screen_time=off, source_strategy=balanced"
+                "Preset sources: github=on, chrome=off, mail=off, teams=off, screen_time=off, source_strategy=balanced"
             )
         profile_hints = {
             "lenient": "keep almost all collector diagnostics/events",

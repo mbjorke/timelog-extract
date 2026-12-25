@@ -8,7 +8,9 @@ team/channel/meeting titles. It does not read chat or channel message bodies.
 - Local Chromium/WebView **History** inside classic Teams and new Teams v2
   data folders (macOS and Linux).
 - Optional Microsoft Graph metadata when `TEAMS_ACCESS_TOKEN` or
-  `MICROSOFT_GRAPH_TOKEN` is set: chat topics and calendar meeting subjects.
+  `MICROSOFT_GRAPH_TOKEN` is set: chat topics and Teams meeting subjects. Other
+  Outlook appointments and declined meetings are skipped, and a meeting marked
+  private shows as "Teams meeting".
 
 IndexedDB conversation caches are not opened.
 

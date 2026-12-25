@@ -253,6 +253,7 @@ class SourceStrategyTests(unittest.TestCase):
                 self.assertEqual(ctx.args.github_source, "on")
                 self.assertEqual(ctx.args.mail_source, "off")
                 self.assertEqual(ctx.args.chrome_source, "off")
+                self.assertEqual(ctx.args.teams_source, "off")
                 self.assertEqual(ctx.args.screen_time, "off")
                 self.assertEqual(ctx.args.source_strategy, "balanced")
 

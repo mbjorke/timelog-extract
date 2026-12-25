@@ -322,6 +322,15 @@ def _graph_pages(
         )
 
 
+def _is_teams_calendar_event(meeting: Dict[str, Any]) -> bool:
+    """The calendar holds everything in Outlook. Keep Teams meetings the person did not decline."""
+    if not meeting.get("isOnlineMeeting"):
+        return False
+    if str(meeting.get("onlineMeetingProvider") or "unknown").startswith("skype"):
+        return False
+    return str((meeting.get("responseStatus") or {}).get("response") or "").lower() != "declined"
+
+
 def _collect_pages(path: str, token: str, notes: List[str], errors: List[str]) -> List[Dict[str, Any]]:
     """Read all pages; if one fails, keep the pages that were already read."""
     items: List[Dict[str, Any]] = []
@@ -371,20 +380,22 @@ def collect_graph_metadata(
     meetings = _collect_pages(
         "/me/calendar/calendarView"
         f"?startDateTime={start}&endDateTime={end}"
-        "&$select=id,subject,start,end,isAllDay,isCancelled&$top=50",
+        "&$select=id,subject,start,end,isAllDay,isCancelled,isOnlineMeeting,onlineMeetingProvider,sensitivity,responseStatus"
+        "&$top=50",
         token,
         page_notes,
         errors,
     )
 
     for meeting in meetings:
-        if meeting.get("isAllDay") or meeting.get("isCancelled"):
+        if meeting.get("isAllDay") or meeting.get("isCancelled") or not _is_teams_calendar_event(meeting):
             continue
         start_info = meeting.get("start") or {}
         ts = _parse_graph_ts(start_info)
         if ts is None or not _in_window(ts, dt_from, dt_to):
             continue
-        subject = str(meeting.get("subject") or "").strip()
+        private = str(meeting.get("sensitivity") or "normal").lower() != "normal"
+        subject = "" if private else str(meeting.get("subject") or "").strip()
         label = subject[:80] if subject else "Teams meeting"
         project = classify_project(label, profiles)
         event = make_event(TEAMS_SOURCE, ts, label, project)

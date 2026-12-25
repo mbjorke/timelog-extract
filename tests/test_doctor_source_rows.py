@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from rich.table import Table
 
 from core.doctor_source_rows import (
+    add_figma_doctor_row,
     add_gh_cli_doctor_row,
     add_github_doctor_row,
     add_jira_doctor_row,
@@ -397,13 +398,60 @@ class AddTeamsDoctorRowTests(unittest.TestCase):
 
     def test_teams_token_present_never_prints_token(self):
         table, rows = _make_table()
-        with patch.dict("os.environ", {"TEAMS_ACCESS_TOKEN": "example-graph-token"}, clear=False):
-            add_teams_doctor_row(table, "auto")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"TEAMS_ACCESS_TOKEN": "example-graph-token"}, clear=False
+        ):
+            add_teams_doctor_row(table, "auto", home=tmp)
         label, icon, msg = rows[0]
         self.assertEqual(label, "Teams Source")
         self.assertEqual(icon, OK_ICON)
         self.assertIn("token present", msg)
         self.assertNotIn("example-graph-token", msg)
+
+    def test_teams_broken_history_without_token_warns(self):
+        table, rows = _make_table()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"TEAMS_ACCESS_TOKEN": "", "MICROSOFT_GRAPH_TOKEN": ""}, clear=False
+        ):
+            history = Path(tmp) / "Library" / "Application Support" / "Microsoft" / "Teams" / "History"
+            history.parent.mkdir(parents=True)
+            history.write_bytes(b"not a sqlite database")
+            add_teams_doctor_row(table, "auto", home=tmp)
+        _label, icon, msg = rows[0]
+        self.assertEqual(icon, WARN_ICON)
+        self.assertIn("query failed", msg)
+
+
+class AddFigmaDoctorRowTests(unittest.TestCase):
+    def test_figma_auto_without_prereqs_shows_not_configured(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"FIGMA_TOKEN": ""}, clear=False):
+            add_figma_doctor_row(table, "auto")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Figma Source")
+        self.assertEqual(icon, NA_ICON)
+        self.assertIn("Not configured", msg)
+        self.assertIn("FIGMA_TOKEN", msg)
+        self.assertNotIn("figd_", msg)
+
+    def test_figma_auto_with_token_shows_enabled_without_printing_token(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"FIGMA_TOKEN": "figd_secret_token_value"}, clear=False):
+            add_figma_doctor_row(table, "auto")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Figma Source")
+        self.assertEqual(icon, OK_ICON)
+        self.assertIn("token present", msg)
+        self.assertNotIn("figd_secret_token_value", msg)
+
+    def test_figma_off_shows_disabled(self):
+        table, rows = _make_table()
+        with patch.dict("os.environ", {"FIGMA_TOKEN": "figd_secret_token_value"}, clear=False):
+            add_figma_doctor_row(table, "off")
+        label, icon, msg = rows[0]
+        self.assertEqual(label, "Figma Source")
+        self.assertEqual(icon, NA_ICON)
+        self.assertIn("off", msg)
 
 
 if __name__ == "__main__":

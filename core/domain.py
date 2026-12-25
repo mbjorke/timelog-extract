@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import math
 import re
+from datetime import timedelta
 from typing import Any, Dict, List, Optional, Set
 from urllib.parse import urlparse, urlunparse
 
@@ -427,7 +428,15 @@ def compute_sessions(entries, gap_minutes=15):
     their end. The gap between two explicit blocks is never bridged: a break
     the user left between two entered blocks is not inferred work. A gap next
     to ordinary point evidence is bridged as before.
+
+    Teams meetings are scheduled context. They never start, extend, or bridge
+    a session: sessions are built from the other events, then each meeting
+    joins the first session within the gap, or stands alone as a point.
     """
+    meetings = [entry for entry in entries if is_teams_meeting(entry)]
+    if meetings:
+        work = [entry for entry in entries if not is_teams_meeting(entry)]
+        return _attach_meetings(compute_sessions(work, gap_minutes), meetings, gap_minutes)
     if not entries:
         return []
     sorted_entries = sorted(entries, key=lambda x: x["local_ts"])
@@ -460,29 +469,29 @@ def compute_sessions(entries, gap_minutes=15):
             s_events = [event]
 
     sessions.append((s_start, s_end, s_events))
-    return [_teams_meeting_bounds(start, end, events) for start, end, events in sessions]
+    return sessions
 
 
-def _is_teams_meeting(event) -> bool:
+def is_teams_meeting(event) -> bool:
     return str(event.get("teams_kind") or "") == "meeting"
 
 
-def _teams_meeting_bounds(start, end, events):
-    """Meetings stay in the session for classification but do not own the clock.
-
-    A meeting-only session collapses to a point. When work evidence is present,
-    session bounds come from the non-meeting events so meetings cannot extend
-    worked time.
-    """
-    if not events or not any(_is_teams_meeting(event) for event in events):
-        return start, end, events
-    work = [event for event in events if not _is_teams_meeting(event)]
-    if not work:
-        point = events[0]["local_ts"]
-        return point, point, events
-    work_start = min(event["local_ts"] for event in work)
-    work_end = max(event_end_ts(event) for event in work)
-    return work_start, work_end, events
+def _attach_meetings(sessions, meetings, gap_minutes):
+    """Add meetings to nearby sessions without changing any session's bounds."""
+    gap = timedelta(minutes=gap_minutes)
+    out = [(start, end, list(events)) for start, end, events in sessions]
+    standalone = []
+    for meeting in meetings:
+        ts = meeting["local_ts"]
+        for start, end, events in out:
+            if start <= ts <= end or start - gap < ts < end + gap:
+                events.append(meeting)
+                break
+        else:
+            standalone.append((ts, ts, [meeting]))
+    for _start, _end, events in out:
+        events.sort(key=lambda event: event["local_ts"])
+    return sorted(out + standalone, key=lambda session: session[0])
 
 
 def session_duration_hours(
@@ -494,6 +503,12 @@ def session_duration_hours(
     ai_sources,
 ):
     from core.sources import PASSIVE_CONTEXT, get_source_role
+
+    # Scheduled meetings are context: they add no time and never affect the floor.
+    if session_events:
+        session_events = [event for event in session_events if not is_teams_meeting(event)]
+        if not session_events:
+            return 0.0
 
     min_h = min_session_minutes / 60
     min_passive_h = min_session_passive_minutes / 60

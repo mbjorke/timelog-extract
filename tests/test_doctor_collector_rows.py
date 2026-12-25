@@ -61,6 +61,7 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             self.assertEqual(rows["Codex IDE"], "Not installed")
             self.assertEqual(rows["Gemini CLI"], "Not installed")
             self.assertEqual(rows["Claude Desktop"], "Not installed")
+            self.assertEqual(rows["Figma"], "Not installed")
             self.assertEqual(rows["Microsoft Teams"], "Not installed")
 
     def test_broken_teams_history_is_not_reported_readable(self):

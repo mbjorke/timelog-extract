@@ -19,6 +19,7 @@ activity in Gittan with safe defaults, strict privacy, and clear diagnostics.
 - changelog:
   - 2026-12-25: Initial task story and Behavior Contract for the Teams collector.
   - 2026-12-25: Collector, doctor rows, and fixture tests built.
+  - 2026-12-25: Meetings never start, extend, bridge, or take hours, also when replayed from the evidence log; failed Graph pages keep earlier pages.
 
 ## Why this matters
 

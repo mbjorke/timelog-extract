@@ -276,37 +276,6 @@ def _collect_one_history(
     return results
 
 
-def collect_local_history(
-    profiles: List[Dict[str, Any]],
-    dt_from: datetime,
-    dt_to: datetime,
-    home: Path,
-    classify_project: Callable,
-    make_event: Callable,
-) -> List[dict]:
-    results: List[dict] = []
-    seen: set[Tuple[str, str]] = set()
-    errors: List[str] = []
-    for history_path in teams_history_candidates(home):
-        try:
-            results.extend(
-                _collect_one_history(
-                    history_path,
-                    profiles,
-                    dt_from,
-                    dt_to,
-                    classify_project,
-                    make_event,
-                    seen=seen,
-                )
-            )
-        except RuntimeError as exc:
-            errors.append(str(exc))
-    if errors and not results:
-        raise RuntimeError("; ".join(errors))
-    return results
-
-
 def _graph_get(url: str, token: str) -> Dict[str, Any]:
     parsed = urlparse(url)
     if (parsed.scheme or "").lower() != "https" or (parsed.hostname or "").lower() != _GRAPH_HOST:
@@ -353,6 +322,17 @@ def _graph_pages(
         )
 
 
+def _collect_pages(path: str, token: str, notes: List[str], errors: List[str]) -> List[Dict[str, Any]]:
+    """Read all pages; if one fails, keep the pages that were already read."""
+    items: List[Dict[str, Any]] = []
+    try:
+        for item in _graph_pages(path, token, notes=notes):
+            items.append(item)
+    except RuntimeError as exc:
+        errors.append(str(exc))
+    return items
+
+
 def collect_graph_metadata(
     profiles: List[Dict[str, Any]],
     dt_from: datetime,
@@ -367,18 +347,11 @@ def collect_graph_metadata(
     start = dt_from.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     end = dt_to.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     errors: List[str] = []
+    page_notes: List[str] = []
 
-    try:
-        chats = list(
-            _graph_pages(
-                "/me/chats?$select=id,topic,chatType,createdDateTime,lastUpdatedDateTime&$top=50",
-                token,
-                notes=notes,
-            )
-        )
-    except RuntimeError as exc:
-        chats = []
-        errors.append(str(exc))
+    # /me/chats does not support $select. Without $expand=lastMessagePreview,
+    # Graph leaves message previews out of the response.
+    chats = _collect_pages("/me/chats?$top=50", token, page_notes, errors)
 
     for chat in chats:
         ts = _parse_graph_ts(chat.get("lastUpdatedDateTime") or chat.get("createdDateTime"))
@@ -395,19 +368,14 @@ def collect_graph_metadata(
         event["teams_kind"] = "chat"
         results.append(event)
 
-    try:
-        meetings = list(
-            _graph_pages(
-                "/me/calendar/calendarView"
-                f"?startDateTime={start}&endDateTime={end}"
-                "&$select=id,subject,start,end,isAllDay,isCancelled&$top=50",
-                token,
-                notes=notes,
-            )
-        )
-    except RuntimeError as exc:
-        meetings = []
-        errors.append(str(exc))
+    meetings = _collect_pages(
+        "/me/calendar/calendarView"
+        f"?startDateTime={start}&endDateTime={end}"
+        "&$select=id,subject,start,end,isAllDay,isCancelled&$top=50",
+        token,
+        page_notes,
+        errors,
+    )
 
     for meeting in meetings:
         if meeting.get("isAllDay") or meeting.get("isCancelled"):
@@ -426,7 +394,7 @@ def collect_graph_metadata(
         event["teams_kind"] = "meeting"
         results.append(event)
     if notes is not None:
-        notes.extend(errors)
+        notes.extend(page_notes + errors)
     elif errors and not results:
         raise RuntimeError("; ".join(errors))
     return results

@@ -89,6 +89,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": ""
     },
+    "Figma": {
+      "enabled": false,
+      "events": 0,
+      "reason": "no Figma Desktop settings and no FIGMA_TOKEN (set FIGMA_TOKEN for this source)"
+    },
     "Gemini (web, specific URLs)": {
       "enabled": true,
       "events": 0,

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, List, Optional
 
+from collectors.figma import figma_source_enabled
 from collectors.github import github_source_enabled
 from collectors.teams import teams_source_enabled
 from collectors.toggl import toggl_source_enabled
@@ -69,8 +70,10 @@ def build_collector_specs(
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
     collect_teams: Optional[Callable] = None,
-    calendar_has_selection: bool = False,
+    collect_figma: Optional[Callable] = None,
     home: Optional[Path] = None,
+    calendar_has_selection: bool = False,
+    figma_local_ready: bool = False,
 ) -> List[CollectorSpec]:
     chrome_enabled = getattr(args, "chrome_source", "on") == "on"
     mail_mode = getattr(args, "mail_source", "auto")
@@ -192,4 +195,14 @@ def build_collector_specs(
         ),
         *([_lovable_account_spec(collect_lovable_account)] if collect_lovable_account is not None else []),
         *([_cloud_agents_spec(collect_cloud_agents)] if collect_cloud_agents is not None else []),
+        *(
+            [_figma_spec(args, collect_figma, figma_local_ready)]
+            if collect_figma is not None
+            else []
+        ),
     ]
+
+
+def _figma_spec(args: Any, collector: Callable, local_ready: bool) -> CollectorSpec:
+    enabled, reason = figma_source_enabled(args, local_ready=local_ready)
+    return CollectorSpec("Figma", collector, "events", enabled=enabled, reason=reason)

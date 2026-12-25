@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from rich import markup
 from rich.table import Table
 
+from collectors.figma import detect_figma_settings, figma_source_enabled, resolve_figma_token
 from collectors.github import (
     DEFAULT_GITHUB_API_BASE,
     resolve_github_api_base,
@@ -230,7 +231,37 @@ def add_jira_doctor_row(table: Table, jira_sync: str) -> None:
         )
 
 
-def add_teams_doctor_row(table: Table, teams_source: str) -> None:
+def add_figma_doctor_row(table: Table, figma_source: str, home=None) -> None:
+    """Append a Figma source status row. Never prints FIGMA_TOKEN."""
+    from pathlib import Path
+
+    args = argparse.Namespace(figma_source=figma_source)
+    local_ready = False
+    if home is not None:
+        settings, _status = detect_figma_settings(Path(home))
+        local_ready = settings is not None
+    enabled, reason = figma_source_enabled(args, local_ready=local_ready)
+    token_present = bool(resolve_figma_token(args))
+    if enabled:
+        bits = []
+        if local_ready:
+            bits.append("Desktop settings readable")
+        bits.append("token present" if token_present else "no token")
+        table.add_row(
+            "Figma Source",
+            OK_ICON,
+            f"[{STYLE_MUTED}]Enabled ({figma_source}) — {'; '.join(bits)}[/{STYLE_MUTED}]",
+        )
+    else:
+        escaped_reason = markup.escape(reason or "")
+        table.add_row(
+            "Figma Source",
+            NA_ICON,
+            f"[{STYLE_MUTED}]Not configured ({figma_source}); {escaped_reason}[/{STYLE_MUTED}]",
+        )
+
+
+def add_teams_doctor_row(table: Table, teams_source: str, home=None) -> None:
     """Append Microsoft Teams Graph/token status. Never prints the token."""
     from pathlib import Path
 
@@ -242,7 +273,7 @@ def add_teams_doctor_row(table: Table, teams_source: str) -> None:
     from core.doctor_table_checks import sqlite_db_probe_ok
 
     args = argparse.Namespace(teams_source=teams_source)
-    home = Path.home()
+    home = Path(home) if home is not None else Path.home()
     enabled, reason = teams_source_enabled(args, home=home)
     history_ok = any(
         sqlite_db_probe_ok(path, table_name="urls") for path in teams_history_candidates(home)
@@ -261,10 +292,10 @@ def add_teams_doctor_row(table: Table, teams_source: str) -> None:
         elif history_ok:
             source_note = "local History readable"
         else:
-            source_note = "local Teams data present"
+            source_note = "History found but query failed"
         table.add_row(
             "Teams Source",
-            OK_ICON,
+            OK_ICON if token_present or history_ok else WARN_ICON,
             f"[{STYLE_MUTED}]Enabled ({teams_source}) — {source_note} "
             f"(docs/runbooks/teams-source.md)[/{STYLE_MUTED}]",
         )
@@ -287,13 +318,16 @@ def add_remote_api_doctor_rows(
     toggl_source: str,
     jira_sync: str,
     offline: bool = False,
+    figma_source: str = "auto",
     teams_source: str = "auto",
+    home=None,
 ) -> None:
-    """Append GitHub, Toggl, Jira, and Teams API integration rows."""
+    """Append GitHub, Toggl, Figma, Teams, and Jira API integration rows."""
     add_gh_cli_doctor_row(table, offline=offline)
     add_github_doctor_row(table, gh_mode, github_user, offline=offline)
     add_toggl_doctor_row(table, toggl_source)
-    add_teams_doctor_row(table, teams_source)
+    add_figma_doctor_row(table, figma_source, home=home)
+    add_teams_doctor_row(table, teams_source, home=home)
     # Sync readiness is about credentials, not the read-source toggle, so it is
     # evaluated in "auto" mode independently of --toggl-source.
     add_toggl_sync_doctor_row(table, "auto")

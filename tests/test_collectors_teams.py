@@ -6,7 +6,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -444,6 +444,81 @@ class TeamsCollectorTests(unittest.TestCase):
         # Cursor is not an AI_SOURCES floor; one point uses the passive minimum,
         # not the span between the surrounding meetings.
         self.assertAlmostEqual(overall["2026-04-01"]["hours"], 5 / 60)
+
+    def _event(self, minute, *, project="project-alpha", source="Cursor", **extra):
+        ts = datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc) + timedelta(minutes=minute)
+        return {"source": source, "timestamp": ts, "detail": f"{project} {minute}", "project": project, **extra}
+
+    def _meeting(self, minute, **kwargs):
+        return self._event(minute, source="Microsoft Teams", teams_kind="meeting", **kwargs)
+
+    def _project_hours(self, events):
+        from core.analytics import estimate_hours_by_day, group_by_day
+        from core.domain import compute_sessions, session_duration_hours
+        from core.project_hours import build_project_reports_from_sessions
+        from core.sources import AI_SOURCES
+
+        def _dur(evts, start, end, min_s, min_p, ai=AI_SOURCES):
+            return session_duration_hours(evts, start, end, min_s, min_p, ai)
+
+        overall = estimate_hours_by_day(
+            group_by_day(events, timezone.utc), 15, 15, 5, compute_sessions, _dur
+        )
+        reports = build_project_reports_from_sessions(
+            overall,
+            session_duration_hours_fn=_dur,
+            min_session_minutes=15,
+            min_session_passive_minutes=5,
+        )
+        return {name: days["2026-04-01"]["hours"] for name, days in reports.items()}
+
+    def test_meeting_does_not_bridge_two_work_sessions(self):
+        work = [self._event(0), self._event(28)]
+        without = self._project_hours(work)
+        self.assertEqual(self._project_hours(work + [self._meeting(14)]), without)
+
+    def test_meeting_does_not_take_hours_from_another_project(self):
+        work = [self._event(0, source="TIMELOG.md"), self._event(10), self._event(20)]
+        without = self._project_hours(work)
+        with_meeting = self._project_hours(work + [self._meeting(12, project="project-beta")])
+        self.assertEqual(with_meeting, without)
+
+    def test_meeting_beside_a_time_block_does_not_add_the_minimum(self):
+        block = self._event(0, source="Calendar")
+        block["span_end"] = block["timestamp"] + timedelta(minutes=2)
+        without = self._project_hours([block])
+        self.assertEqual(self._project_hours([block, self._meeting(4)]), without)
+
+    def test_replayed_meeting_is_still_a_meeting(self):
+        from core.evidence_store import capture_events, replay_into_events
+
+        with tempfile.TemporaryDirectory() as tmp:
+            capture_events([self._meeting(0), self._meeting(10)], base_dir=Path(tmp))
+            events, count = replay_into_events([], self.window_from, self.window_to, base_dir=Path(tmp))
+        self.assertEqual(count, 2)
+        self.assertEqual({event["teams_kind"] for event in events}, {"meeting"})
+        self.assertEqual(self._project_hours(events), {})
+
+    def test_failed_graph_page_keeps_earlier_pages(self):
+        def fake_urlopen(req, timeout=20):
+            if "skiptoken" in req.full_url:
+                raise HTTPError(req.full_url, 503, "unavailable", hdrs=None, fp=BytesIO(b"{}"))
+            if "/me/chats" in req.full_url:
+                # Microsoft Graph documents $top but not $select for this endpoint.
+                self.assertNotIn("$select", req.full_url)
+                return _FakeResponse(
+                    {
+                        "value": [{"id": "c", "topic": "Kept topic", "lastUpdatedDateTime": "2026-04-01T15:00:00Z"}],
+                        "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/chats?$skiptoken=more",
+                    }
+                )
+            return _FakeResponse({"value": []})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("collectors.teams.urlopen", side_effect=fake_urlopen):
+                events = self._collect(Path(tmp), token="example-graph-token")
+        self.assertEqual([event["detail"] for event in events], ["Kept topic"])
+        self.assertIn("HTTP 503", events.note)
 
     def test_later_history_failure_keeps_earlier_events(self):
         with tempfile.TemporaryDirectory() as tmp:

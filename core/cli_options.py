@@ -67,6 +67,7 @@ class TimelogRunOptions:
     chrome_source: str = "on"
     mail_source: str = "auto"
     github_source: str = "auto"
+    figma_source: str = "auto"
     calendar_source: str = "off"
     teams_source: str = "auto"
     teams_access_token: Optional[str] = None

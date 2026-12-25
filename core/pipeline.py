@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
+from collectors.figma import detect_figma_settings
 from collectors.lovable_desktop import (
     lovable_desktop_has_storage_signals,
     lovable_desktop_history_candidates,
@@ -65,6 +66,7 @@ def collect_all_events(
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
     collect_teams: Optional[Callable] = None,
+    collect_figma: Optional[Callable] = None,
     calendar_has_selection: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     all_events: List[Dict[str, Any]] = []
@@ -75,6 +77,7 @@ def collect_all_events(
         home
     )
     mail_root, mail_msg = detect_mail_root_fn(home)
+    figma_settings, _figma_status = detect_figma_settings(home)
     collectors = build_collector_specs_fn(
         args,
         worklog_paths,
@@ -108,8 +111,10 @@ def collect_all_events(
         collect_lovable_account=collect_lovable_account,
         collect_cloud_agents=collect_cloud_agents,
         collect_teams=collect_teams,
-        calendar_has_selection=calendar_has_selection,
+        collect_figma=collect_figma,
         home=home,
+        calendar_has_selection=calendar_has_selection,
+        figma_local_ready=figma_settings is not None,
     )
     total_collectors = len(collectors)
     quiet = getattr(args, "quiet", False)

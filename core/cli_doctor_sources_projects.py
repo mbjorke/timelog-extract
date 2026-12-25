@@ -79,6 +79,13 @@ def doctor(
             help="Toggl source mode: auto, on, or off (doctor visibility only).",
         ),
     ] = "auto",
+    figma_source: Annotated[
+        str,
+        typer.Option(
+            "--figma-source",
+            help="Figma source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
     teams_source: Annotated[
         str,
         typer.Option(
@@ -122,7 +129,7 @@ def doctor(
     else on stdout: anything a helper prints along the way goes to stderr instead.
     """
     if not json_output:
-        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, teams_source=teams_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, teams_source=teams_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
         return
     import contextlib
     import json
@@ -130,7 +137,7 @@ def doctor(
 
     out = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
-        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, teams_source=teams_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, teams_source=teams_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
     out.write(json.dumps(payload, ensure_ascii=False) + "\n")
     out.flush()
 
@@ -162,6 +169,13 @@ def _doctor_checks(
         typer.Option(
             "--toggl-source",
             help="Toggl source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    figma_source: Annotated[
+        str,
+        typer.Option(
+            "--figma-source",
+            help="Figma source mode: auto, on, or off (doctor visibility only).",
         ),
     ] = "auto",
     teams_source: Annotated[
@@ -208,6 +222,7 @@ def _doctor_checks(
         github_source (str): GitHub source mode: "auto", "on", or "off" (controls visibility of GitHub checks in the diagnostic output).
         github_user (Optional[str]): GitHub username(s), comma-separated for multiple, used when evaluating public event checks (visibility only).
         toggl_source (str): Toggl source mode: "auto", "on", or "off" (controls visibility of Toggl checks in the diagnostic output).
+        figma_source (str): Figma source mode: "auto", "on", or "off" (controls visibility of Figma checks in the diagnostic output).
         jira_sync (str): Jira sync mode: "auto", "on", or "off" (controls visibility of Jira worklog sync checks in the diagnostic output).
         nocfo (str): NoCFO check mode: "auto", "on", or "off" (read-only API, mapping, product, and receiver readiness).
         offline (bool): When True, skip live remote API checks such as NoCFO business/product/contact GET lookups.
@@ -225,6 +240,7 @@ def _doctor_checks(
     else:
         console = Console()
     gh_mode = normalize_doctor_tri_state_mode(github_source, "--github-source")
+    figma_mode = normalize_doctor_tri_state_mode(figma_source, "--figma-source")
     teams_mode = normalize_doctor_tri_state_mode(teams_source, "--teams-source")
     jira_mode = normalize_doctor_tri_state_mode(jira_sync, "--jira-sync")
     nocfo_mode = normalize_doctor_tri_state_mode(nocfo, "--nocfo")
@@ -516,7 +532,9 @@ def _doctor_checks(
             toggl_source=toggl_source,
             jira_sync=jira_mode,
             offline=offline,
+            figma_source=figma_mode,
             teams_source=teams_mode,
+            home=home,
         )
         add_nocfo_doctor_rows(
             table,

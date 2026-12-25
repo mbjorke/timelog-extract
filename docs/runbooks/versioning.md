@@ -56,7 +56,8 @@ There is **no single automated `release` command** in this repository — follow
 serve. When it has moved, publish that web view (gittan-hive's *Hive release*
 workflow) **before** tagging the engine: `gittan serve` then replaces an older
 downloaded web view at its next start. In the other order, upgraded users have a
-page without hours until the web view is out.
+page without hours until the web view is out. `GITTAN_HIVE_DOWNLOAD=0` turns the
+replacement off; those users run `gittan hive-install` and restart `gittan serve`.
 
 ### Git tag ≠ GitHub Release
 

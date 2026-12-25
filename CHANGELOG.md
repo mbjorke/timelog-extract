@@ -8,6 +8,10 @@
   computer, holds no accounting keys, and saves nothing without your own answer,
   which is stored with the record. Connect an app with `gittan mcp-setup`. See
   `docs/runbooks/gittan-mcp.md`.
+- Feat: `/__gittan/toggl-entries` reads the person's own Toggl entries
+  (read-only), so the web view can show only the work that is missing in Toggl.
+  Descriptions stay out of the answer, and answers are kept for ten minutes
+  because Toggl allows 30 such requests an hour.
 
 ## 0.7.0 - 2026-12-24
 
@@ -15,7 +19,11 @@
   (`~/.gittan/serve-token`, mode 0600). `gittan serve` opens the web view with
   it, so there is nothing to type. The web view must be 0.2.0 or newer.
 - Feat: `gittan serve` replaces a downloaded web view that is too old for this
-  Gittan by itself, so upgrading only Gittan never leaves a page without hours.
+  Gittan by itself, so upgrading only Gittan does not leave a page without hours.
+  With `GITTAN_HIVE_DOWNLOAD=0` it keeps the old one and says so: run
+  `gittan hive-install`, then restart. If you pinned a source that is too old
+  itself (`GITTAN_HIVE_MANIFEST`, or `hive_manifest` in `~/.gittan/serve.json`),
+  update or remove the pin first, or the same old version is installed again.
 - Feat: with a gittan-hive clone, `gittan serve` rebuilds the web view when the
   clone has moved on.
 - Feat: `gittan doctor` warns when Claude Code deletes chats before Gittan has

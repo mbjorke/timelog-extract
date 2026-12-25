@@ -9,6 +9,8 @@
 - Fix: a long report for a busy GitHub account no longer loses all of its GitHub
   activity. GitHub only gives the newest 300 events; Gittan now keeps those and
   says from which day they begin.
+- Fix: when the AI command for summaries and invoice texts fails, the web view shows
+  the command's own message, such as an expired Claude sign-in, instead of "no output".
 
 ## 0.8.0 - 2026-12-25
 

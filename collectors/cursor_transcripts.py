@@ -178,6 +178,8 @@ def collect_cursor_transcripts(
         )
         _git_text, branch = _composer_git_context(composer)
         anchors = _attribution_anchors(label=label, dir_leaf=leaf, branch=branch, attribution=attribution)
+        # So that a chat without a project can be sorted by hand, all of it at once.
+        anchors["session"] = f"cursor-chat:{chat_id}"
         for sent in sorted(set(times)):
             if not _near(sent, logged.get(attribution.project, [])):
                 results.append(make_event(source, sent, label, attribution.project, anchors=dict(anchors)))

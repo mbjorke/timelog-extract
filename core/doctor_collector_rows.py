@@ -242,7 +242,10 @@ def _add_grok_bot_row(ctx: DoctorCollectorContext) -> None:
     if not enabled:
         _row(ctx, GROK_BOT_SOURCE, ctx.na_icon, str(reason))
         return
-    bots = load_history(data_dir)
+    bots, warning = load_history(data_dir)
+    if warning:
+        _row(ctx, GROK_BOT_SOURCE, ctx.warn_icon, warning)
+        return
     kept = sum(len(bot["messages"]) for bot in bots.values())
     _row(ctx, GROK_BOT_SOURCE, ctx.ok_icon, f"{kept} of your messages to {len(bots)} bots kept; new ones with each report")
 

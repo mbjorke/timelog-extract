@@ -261,7 +261,7 @@ def session_is_presence_signal_only(events: list) -> bool:
     # Optimization (Bolt): Avoid set allocation and exit early on authorship events.
     # Offsets 'estimate_hours_by_day' phase overhead, keeping estimate runtime at 0.038s
     # on the 50k events synth dataset (worktree total: 1.668s vs v0.3.1 total: 2.963s).
-    for event in events:
+    for event in without_loose_chats(events):
         source = str(event.get("source") or "")
         if source and source not in PRESENCE_SIGNAL_SOURCES:
             return False

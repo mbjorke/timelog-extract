@@ -10,6 +10,7 @@ from collectors.cursor import collect_cursor
 from collectors.cursor_transcripts import collect_cursor_transcripts, parse_prompt_time
 from core.domain import classify_project
 from core.events import make_event
+from core.intent_store import apply_intents, unbound_sessions
 
 EET = timezone(timedelta(hours=2))
 DAY = (datetime(2026, 8, 5, tzinfo=EET), datetime(2026, 8, 6, tzinfo=EET))
@@ -86,6 +87,10 @@ class TranscriptTests(TranscriptCase):
     def test_a_chat_without_a_folder_says_so(self):
         self.chat("c1", prompt("10:00 AM"), slug="empty-window")
         self.assertEqual([(e["detail"], e["project"]) for e in self.events()[0]], [("Chat without a folder", "Uncategorized")])
+        [row] = unbound_sessions(self.events()[0], home=self.home)
+        self.assertEqual((row["session"], row["label"]), ("cursor-chat:c1", "Chat without a folder"))
+        choice = {("session", row["session"]): {"project": "Bakery"}}
+        self.assertEqual([e["project"] for e in apply_intents(self.events()[0], intents=choice)[0]], ["Bakery"])
 
     def test_what_no_person_typed_is_left_out(self):
         self.chat("sub", prompt("10:00 AM"), folder="c1/subagents")

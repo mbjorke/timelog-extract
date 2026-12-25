@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from core.domain import compute_sessions, session_duration_hours
 from core.project_hours import allocate_session_hours_by_project, event_attribution_weight
-from core.sources import AI_SOURCES
+from core.sources import AI_SOURCES, session_is_presence_signal_only
 
 
 class ProjectHoursTests(unittest.TestCase):
@@ -336,6 +336,12 @@ class ProjectHoursTests(unittest.TestCase):
         self.assertEqual(spans(work + chats), spans(work))
         visit = [event(0, "WordPress", "bakery")]  # a shorter least time than a chat has
         self.assertEqual(spans(visit + chats[:1]), spans(visit))
+
+    def test_a_chat_without_a_project_never_makes_presence_billable(self):
+        tab = {"source": "Lovable (desktop)", "project": "bakery"}
+        chat = {"source": "Grok Bot", "project": "Uncategorized"}
+        self.assertTrue(session_is_presence_signal_only([tab, chat]))
+        self.assertFalse(session_is_presence_signal_only([{**tab, "project": "Uncategorized"}, chat]))
 
     def test_chats_without_a_project_make_sessions_of_their_own(self):
         base = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)

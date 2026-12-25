@@ -24,6 +24,13 @@ STORE_DISPLAY = "~/.gittan/grok-bot/history.json"
 _BOT_IN_KEY = re.compile(r"\.transcript\.replicas\.([^.]+)$")
 _REPO_LINK = re.compile(r"github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)")
 
+#: First parts of a GitHub address that are not an owner of repositories.
+_GITHUB_PAGES = frozenset(
+    "about account apps codespaces collections customer-stories enterprise explore features issues login "
+    "marketplace new notifications organizations orgs pricing pulls search security sessions settings "
+    "signup site sponsors stars topics trending users".split()
+)
+
 
 def history_path(data_dir: Path) -> Path:
     return Path(data_dir) / "grok-bot" / "history.json"
@@ -33,6 +40,11 @@ def grok_bot_enabled(home: Path, data_dir: Path) -> Tuple[bool, Optional[str]]:
     if (home / APP_STORE).is_dir() or history_path(data_dir).is_file():
         return True, None
     return False, "Not installed"
+
+
+def _is_page(link: str) -> bool:
+    """A page of GitHub itself, such as github.com/settings/tokens."""
+    return link.split("/", 1)[0].lower() in _GITHUB_PAGES
 
 
 def _key_of(path: Path) -> str:
@@ -90,7 +102,7 @@ def read_app(home: Path) -> Dict[str, Dict[str, Any]]:
             if not isinstance(sent, (int, float)) or not message_id:
                 continue
             links = _REPO_LINK.findall(str(entry.get("content") or ""))
-            repos = list(dict.fromkeys(link.rstrip(".").removesuffix(".git") for link in links))
+            repos = list(dict.fromkeys(link.rstrip(".").removesuffix(".git") for link in links if not _is_page(link)))
             messages[str(message_id)] = {"at": int(sent), **({"repos": repos} if repos else {})}
     for bot_id, bot in bots.items():
         if name := " ".join(names.get(bot_id, "").split())[:80]:
@@ -98,35 +110,42 @@ def read_app(home: Path) -> Dict[str, Dict[str, Any]]:
     return bots
 
 
-def load_history(data_dir: Path) -> Dict[str, Dict[str, Any]]:
-    data, _warning = read_private_json(history_path(data_dir), STORE_DISPLAY)
+def load_history(data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], Optional[str]]:
+    """What was kept, and why it could not be read if so."""
+    data, warning = read_private_json(history_path(data_dir), STORE_DISPLAY)
     bots = data.get("bots")
-    return {
+    kept = {
         bot_id: bot
         for bot_id, bot in (bots if isinstance(bots, dict) else {}).items()
         if isinstance(bot, dict) and isinstance(bot.get("messages"), dict)
     }
+    return kept, warning
 
 
-def save_new(home: Path, data_dir: Path) -> Dict[str, Dict[str, Any]]:
-    """Add what the app has now to what was kept before. Answers all of it."""
-    kept = load_history(data_dir)
+def save_new(home: Path, data_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], str]:
+    """Add what the app has now to what was kept before. Answers all of it, and a note.
+
+    A file that could not be read is left as it is: writing over it would lose the
+    messages that the app has dropped since.
+    """
+    kept, warning = load_history(data_dir)
     changed = False
     for bot_id, bot in read_app(home).items():
         old = kept.get(bot_id, {"messages": {}})
         new = {**old, **bot, "messages": {**old["messages"], **bot["messages"]}}
         if new != old and new["messages"]:
             kept[bot_id], changed = new, True
+    if warning:
+        return kept, f"{warning}. Only the messages still in the Grok Bot app are counted."
     if changed:
         write_private_json(history_path(data_dir), {"bots": kept}, STORE_DISPLAY)
-    return kept
+    return kept, ""
 
 
 def _day_project(messages: Iterable[Dict[str, Any]], classify: Callable[[str], str]) -> str:
-    """One bot helps with many projects, so a day has one only when its links lead to just one."""
-    unknown = classify("")
-    projects = {classify(str(repo)) for message in messages for repo in message.get("repos") or []} - {unknown}
-    return projects.pop() if len(projects) == 1 else unknown
+    """One bot helps with many projects, so a day has one only when all its links lead to it."""
+    projects = {classify(str(repo)) for message in messages for repo in message.get("repos") or []}
+    return projects.pop() if len(projects) == 1 else classify("")
 
 
 def collect_grok_bot(
@@ -137,9 +156,11 @@ def collect_grok_bot(
     data_dir: Path,
     classify_project: Callable[..., str],
     make_event: Callable[..., Dict[str, Any]],
-) -> List[Dict[str, Any]]:
+) -> Tuple[List[Dict[str, Any]], str]:
+    """(events, note). The note says why older messages are missing."""
     results: List[Dict[str, Any]] = []
-    for bot_id, bot in save_new(home, data_dir).items():
+    bots, note = save_new(home, data_dir)
+    for bot_id, bot in bots.items():
         name = str(bot.get("name") or "").strip() or "Grok Bot"
         days: Dict[str, List[Tuple[datetime, Dict[str, Any]]]] = {}
         for message in bot["messages"].values():
@@ -155,7 +176,7 @@ def collect_grok_bot(
                 if dt_from <= sent <= dt_to:
                     results.append(make_event(GROK_BOT_SOURCE, sent, name, project, dict(anchors)))
     results.sort(key=lambda event: event["timestamp"])
-    return results
+    return results, note
 
 
 def grok_bot_events(
@@ -167,4 +188,4 @@ def grok_bot_events(
 
     user_home = Path(home or Path.home())
     data_dir = gittan_data_dir(None if user_home == Path.home() else user_home)
-    return collect_grok_bot(list(profiles), dt_from, dt_to, user_home, data_dir, _classify, _make_event)
+    return collect_grok_bot(list(profiles), dt_from, dt_to, user_home, data_dir, _classify, _make_event)[0]

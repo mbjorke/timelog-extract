@@ -58,7 +58,7 @@ class GrokBotTests(unittest.TestCase):
         return self.write(f"transcript.replicas.{bot}", {"entries": rows})
 
     def events(self):
-        return collect_grok_bot(PROFILES, *SPAN, self.home, self.data, _classify, _make_event)
+        return collect_grok_bot(PROFILES, *SPAN, self.home, self.data, _classify, _make_event)[0]
 
     def test_only_what_the_person_wrote_counts(self):
         self.messages(
@@ -83,14 +83,30 @@ class GrokBotTests(unittest.TestCase):
         self.assertNotIn("SECRET", path.read_text(encoding="utf-8"))
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_a_history_that_cannot_be_read_is_never_written_over(self):
+        self.messages((0, {}), (5, {}))
+        self.events()
+        path = history_path(self.data)
+        path.chmod(0o644)
+        before = path.read_bytes()
+        self.messages((60, {}))
+        events, note = collect_grok_bot(PROFILES, *SPAN, self.home, self.data, _classify, _make_event)
+        self.assertEqual((len(events), path.read_bytes()), (1, before))
+        self.assertIn("chmod 600", note)
+        path.chmod(0o600)
+        self.assertEqual(len(self.events()), 3)
+
     def test_a_day_goes_to_a_project_only_when_its_links_agree(self):
         portal = {"content": "see https://github.com/example/portal/pull/4 and https://github.com/settings/tokens."}
         bakery = {"content": "and github.com/example/bakery.git"}
         day = 24 * 60
-        self.messages((0, portal), (5, {}), (day, portal), (day + 5, bakery), (2 * day, {}))
+        other = {"content": "https://github.com/someone/not-set-up"}
+        self.messages(
+            (0, portal), (5, {}), (day, portal), (day + 5, bakery), (2 * day, {}), (3 * day, portal), (3 * day + 5, other)
+        )
         projects = [e["project"] for e in self.events()]
-        self.assertEqual(projects, ["Portal", "Portal", "Uncategorized", "Uncategorized", "Uncategorized"])
-        self.assertEqual(len(unbound_sessions(self.events(), home=self.home)), 2)
+        self.assertEqual(projects, ["Portal"] * 2 + ["Uncategorized"] * 5)
+        self.assertEqual(len(unbound_sessions(self.events(), home=self.home)), 3)
 
     def test_a_file_being_written_and_an_unknown_one_are_passed_over(self):
         self.messages((0, {}))

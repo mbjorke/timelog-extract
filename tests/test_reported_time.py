@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -88,6 +89,68 @@ class StoreRoundTripTests(unittest.TestCase):
             with path.open("a", encoding="utf-8") as fh:
                 fh.write("{not json\n\n")
             self.assertEqual(len(load_records(home)), 1)
+
+
+class RenamedProjectTests(unittest.TestCase):
+    """Hours approved under a project's earlier name still belong to it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.projects([{"name": "alpha-web", "aliases": ["alpha", "alpha-web"]}, {"name": "beta"}])
+
+    def projects(self, projects):
+        (self.data / "timelog_projects.json").write_text(json.dumps({"projects": projects}), encoding="utf-8")
+
+    def save(self, project, hours, *, state="confirmed", ref="s1", **more):
+        rec = ReportedTimeRecord("2026-11-20", project, hours, more.pop("source", "session"), state, [ref] if ref else [], **more)
+        append_record(rec, data_dir=self.data)
+        return rec
+
+    def totals(self):
+        return reported_hours_by_project_day(data_dir=self.data)
+
+    def test_hours_follow_the_project_to_its_new_name(self):
+        old = self.save("alpha", 2.0)
+        self.save("alpha", 1.0, source="manual", ref=None, note="call")
+        self.assertEqual(self.totals(), {("alpha-web", "2026-11-20"): 3.0})
+        self.assertIn(old.id, latest_by_id(load_records(data_dir=self.data)))
+
+    def test_a_day_answered_again_after_the_rename_counts_once(self):
+        self.save("alpha", 2.0)
+        self.save("alpha-web", 2.5, ref="s2")
+        self.assertEqual(self.totals(), {("alpha-web", "2026-11-20"): 2.5})
+        self.save("alpha-web", 2.5, ref="s2", state="dismissed")
+        self.assertEqual(self.totals(), {})
+
+    def test_a_replaced_answer_stays_replaced_after_another_rename(self):
+        self.save("alpha", 2.0)
+        self.save("alpha-web", 2.5, ref="s2")
+        self.projects([{"name": "gamma", "aliases": ["alpha", "alpha-web"]}])
+        self.assertEqual(self.totals(), {("gamma", "2026-11-20"): 2.5})
+
+    def test_another_issue_on_the_same_day_does_not_replace_the_first(self):
+        self.save("alpha", 1.0, issue_key="KAN-1")
+        self.save("alpha-web", 2.0, issue_key="KAN-2")
+        self.assertEqual(self.totals(), {("alpha-web", "2026-11-20"): 3.0})
+        self.save("alpha-web", 1.5, issue_key="KAN-1")
+        self.assertEqual(self.totals(), {("alpha-web", "2026-11-20"): 3.5})
+        self.save("alpha-web", 4.0, ref="s3")  # the whole day, without an issue
+        self.assertNotIn(1.0, [r.hours for r in load_records(data_dir=self.data)])
+
+    def test_a_name_in_use_or_claimed_twice_is_left_alone(self):
+        self.save("alpha", 2.0)
+        self.projects([{"name": "alpha"}, {"name": "alpha-web", "aliases": ["alpha"]}])
+        self.assertEqual(self.totals(), {("alpha", "2026-11-20"): 2.0})
+        self.projects([{"name": "beta", "aliases": ["alpha"]}, {"name": "alpha-web", "aliases": ["alpha"]}])
+        self.assertEqual(self.totals(), {("alpha", "2026-11-20"): 2.0})
+
+    def test_an_unreadable_config_changes_nothing(self):
+        self.save("alpha", 2.0)
+        for text in ("{", "[1]", '{"projects": 3}'):
+            (self.data / "timelog_projects.json").write_text(text, encoding="utf-8")
+            self.assertEqual(self.totals(), {("alpha", "2026-11-20"): 2.0})
 
 
 class AggregationTests(unittest.TestCase):

@@ -15,6 +15,10 @@
   computer, holds no accounting keys, and saves nothing without your own answer,
   which is stored with the record. Connect an app with `gittan mcp-setup`. See
   `docs/runbooks/gittan-mcp.md`.
+- Feat: a plugin for Claude in `claude-plugin/`. It connects `gittan mcp` in Claude
+  Code and Cowork, and teaches Claude the way from "what should I invoice?" to
+  approved hours and an invoice basis. The status line plugin in
+  `claude-code-plugin/` is now called `gittan-statusline`, so both can be installed.
 - Fix: a web address that every customer's work passes through, such as
   `supabase.com/dashboard`, `docs.google.com/document` or `claude.ai/design`, no
   longer beats a customer's own name in the page title. It counts only when nothing

@@ -59,6 +59,9 @@
   `~/.local/share/../bin/gittan`) and no longer says that it takes a minute.
 - Fix: `gittan report --git` missed commits from the first and last day of a period,
   depending on the time of day it was run.
+- Fix: `gittan doctor` shows when Teams last logged something, and is no longer green when
+  that was more than a month ago. The hint about Full Disk Access names Safari, and says
+  that the app that runs Gittan needs it, which can be the Claude app.
 
 ## 0.9.0 - 2026-12-26
 

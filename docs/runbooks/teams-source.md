@@ -35,7 +35,9 @@ On macOS, container folders may need Full Disk Access for the app that runs
   `Calendars.Read`). Do not grant message-read scopes for this source.
 
 `gittan doctor` shows a **Microsoft Teams** local row and a **Teams Source**
-token/mode row. The token value is never printed.
+token/mode row. The token value is never printed. The local row names the last
+visit; after a month without one it is no longer green, since Teams may have
+stopped writing History.
 
 ## Evidence role
 

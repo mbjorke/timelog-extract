@@ -244,6 +244,21 @@ def _query_history(history_path: Path, dt_from: datetime, dt_to: datetime) -> Li
         raise RuntimeError(f"Teams History unreadable: {exc}") from exc
 
 
+def newest_visit(history_paths: Iterable[Path]) -> Optional[datetime]:
+    """When Teams last wrote a visit the collector would read, or ``None``. Unreadable files are skipped."""
+    newest = None
+    for path in history_paths:
+        try:
+            visits = _query_history(
+                path, datetime(2010, 1, 1, tzinfo=timezone.utc), datetime(2100, 1, 1, tzinfo=timezone.utc)
+            )
+        except RuntimeError:
+            continue
+        times = [visit_cu for visit_cu, url, _title in visits if not url or _is_teams_url(url)]
+        newest = max([newest or 0, *times]) or None
+    return chrome_ts(newest, CHROME_EPOCH_DELTA_US) if newest else None
+
+
 def _collect_one_history(
     history_path: Path,
     profiles: List[Dict[str, Any]],

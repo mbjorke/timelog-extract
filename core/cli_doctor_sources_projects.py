@@ -573,8 +573,8 @@ def _doctor_checks(
         )
     if sys.platform == "darwin":
         console.print(
-            f"\n[{STYLE_MUTED}]Note: warnings/errors for Mail/Chrome/Screen Time often mean Full Disk Access is required "
-            f"for your Terminal in System Settings > Privacy & Security.[/{STYLE_MUTED}]\n"
+            f"\n[{STYLE_MUTED}]Note: warnings/errors for Mail/Chrome/Safari/Screen Time often mean Full Disk Access is required "
+            f"for the app that runs gittan (Terminal, your editor or the Claude app) in System Settings > Privacy & Security.[/{STYLE_MUTED}]\n"
         )
     print_next_steps(console, next_steps)
     if sys.platform == "darwin":

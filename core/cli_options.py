@@ -89,6 +89,8 @@ class TimelogRunOptions:
     # Restores stored evidence whose upstream source has rotated. "auto" does it
     # when the config keeps the log; see core/evidence_store.py::maybe_replay.
     shadow_replay: str = "auto"
+    # "on" reads days that are over from Gittan's cache (core/stored_days.py); `gittan serve` uses it.
+    stored_days: str = "off"
     # Spike / experiment: which attribution classifier stamps event["project"].
     # "v1" = match_terms classify_project (default). "work_unit_v2" = signals →
     # WorkUnit → customer_ref (docs/task-prompts/work-unit-v2-task.md item 1).

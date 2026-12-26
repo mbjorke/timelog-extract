@@ -36,6 +36,7 @@ from core.noise_profiles import (
 )
 from core.pipeline import collect_all_events
 from core.runtime_collectors import RuntimeCollectors
+from core.stored_days import StoredDays
 
 
 def _resolve_only_project_filter(args: argparse.Namespace, profiles: List[Dict[str, Any]]) -> None:
@@ -419,6 +420,7 @@ def collect_runtime_events(
         collect_grok_bot=runtime_collectors.collect_grok_bot,
         collect_figma=runtime_collectors.collect_figma,
         calendar_has_selection=bool(runtime_collectors.calendar_roles()),
+        stored_days=StoredDays.for_run(context.args, context.profiles, home, local_tz),
     )
 
 

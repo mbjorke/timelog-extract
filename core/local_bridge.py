@@ -197,7 +197,7 @@ def report_args(body: dict, *, calendar_names: str = "") -> list[str]:
         raise BadRequest("from must be on or before to")
     # The same hours as `gittan report` in the terminal: no --shadow-replay on, which
     # adds stored evidence (cloud-agent commits) that the CLI leaves out by default.
-    args = ["report", "--from", start, "--to", end, "--screen-time", "off", "--format", "json", "--quiet"]
+    args = ["report", "--from", start, "--to", end, "--screen-time", "off", "--format", "json", "--quiet", "--stored-days", "on"]
     if calendar_names:
         args.extend(["--calendar-source", "on", "--calendar-names", calendar_names])
     return args

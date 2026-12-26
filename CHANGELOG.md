@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Faster: `gittan serve` keeps what it read from finished days in a small database in the
+  cache folder, and reads only the last days again. A day is read anew at least once a
+  week, and when project rules change. In the terminal: `gittan report --stored-days on`.
 - Change: files that Gittan can build again, such as the last report for `gittan serve`,
   are kept in the computer's cache folder (`~/Library/Caches/gittan` on a Mac) and no
   longer in `~/.gittan`, which holds only what must not be lost. Existing files move by

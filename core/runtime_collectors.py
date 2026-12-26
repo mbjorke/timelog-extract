@@ -9,6 +9,7 @@ from typing import Any, Optional
 from collectors import (
     calendar as calendar_collector,
     figma as figma_collector,
+    local_commits as local_commits_collector,
     lovable_desktop as lovable_desktop_collector,
 )
 from core.noise_profiles import DEFAULT_LOVABLE_NOISE_PROFILE, DEFAULT_NOISE_PROFILE
@@ -151,6 +152,27 @@ class RuntimeCollectors:
             self.make_event,
             include_all=include_all,
             contains_url=contains_url or None,
+        )
+
+    def collect_safari(self, profiles, dt_from, dt_to, collapse_minutes=0):
+        from collectors.safari import collect_safari, safari_history_override
+
+        include_all = (
+            bool(getattr(self.cli_args, "chrome_raw", False))
+            if self.cli_args is not None
+            else False
+        )
+        return collect_safari(
+            profiles,
+            dt_from,
+            dt_to,
+            collapse_minutes,
+            self.home,
+            self.classify_project,
+            self.make_event,
+            include_all=include_all,
+            history_path=safari_history_override(self.cli_args),
+            contains_url=str(getattr(self.cli_args, "chrome_contains_url", "") or "").strip() or None,
         )
 
     def collect_lovable_desktop(self, profiles, dt_from, dt_to):
@@ -478,6 +500,17 @@ class RuntimeCollectors:
             self.classify_project,
             self.make_event,
             args=self.cli_args,
+        )
+
+    def collect_local_commits(self, profiles, dt_from, dt_to):
+        return local_commits_collector.collect_local_commits(
+            profiles,
+            dt_from,
+            dt_to,
+            self.home,
+            self.local_tz,
+            self.classify_project,
+            self.make_event,
         )
 
     def collect_teams(self, profiles, dt_from, dt_to):

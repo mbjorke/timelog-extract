@@ -112,7 +112,7 @@ export const TODAY_PAYLOAD = {
     "Git commits": {
       "enabled": false,
       "events": 0,
-      "reason": "No profile has git_repo configured"
+      "reason": "Off. Set \"git_commits\": \"on\" in timelog_projects.json to count your own commits"
     },
     "GitHub": {
       "enabled": false,
@@ -143,6 +143,11 @@ export const TODAY_PAYLOAD = {
       "enabled": false,
       "events": 0,
       "reason": "no Microsoft Teams History or Graph token (install Teams, or set TEAMS_ACCESS_TOKEN)"
+    },
+    "Safari": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Safari history is only available on macOS"
     },
     "Screen Time": {
       "days": 0,

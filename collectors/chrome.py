@@ -107,13 +107,35 @@ def _like_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def chrome_history_path(home):
-    return home / "Library" / "Application Support" / "Google" / "Chrome" / "Default" / "History"
+# Where Chrome keeps its profiles on Linux: the usual package, Flatpak, and Chromium,
+# which many distributions ship instead (package and Snap).
+_LINUX_ROOTS = (
+    ".config/google-chrome",
+    ".var/app/com.google.Chrome/config/google-chrome",
+    ".config/chromium",
+    "snap/chromium/common/chromium",
+)
 
 
-def chrome_history_paths(home: Path):
+def _chrome_roots(home: Path) -> list[Path]:
+    mac = home / "Library" / "Application Support" / "Google" / "Chrome"
+    if sys.platform.startswith("linux"):
+        return [*(home / root for root in _LINUX_ROOTS), mac]
+    return [mac]
+
+
+def chrome_history_path(home: Path) -> Path:
+    """The first history there is, or where it would be when there is none."""
+    found = chrome_history_paths(home)
+    return found[0] if found else _chrome_roots(home)[0] / "Default" / "History"
+
+
+def chrome_history_paths(home: Path) -> list[Path]:
     """Return ordered Chrome History DB paths across supported local profiles."""
-    root = home / "Library" / "Application Support" / "Google" / "Chrome"
+    return [history for root in _chrome_roots(home) for history in _profile_histories(root)]
+
+
+def _profile_histories(root: Path) -> list[Path]:
     if not root.exists():
         return []
     candidates = []

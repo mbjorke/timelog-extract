@@ -445,6 +445,11 @@ def load_profiles(config_path, args):
     return [fallback], None, {}
 
 
+def new_projects_config_payload() -> dict:
+    """A config for someone who has none. Their own commits count from the start (collectors/local_commits.py)."""
+    return {"projects": [], "worklog": "TIMELOG.md", "git_commits": "on"}
+
+
 def load_projects_config_payload(config_path: Path) -> dict:
     if config_path.exists():
         data = json.loads(config_path.read_text(encoding="utf-8"))
@@ -453,8 +458,10 @@ def load_projects_config_payload(config_path: Path) -> dict:
         if not isinstance(data, dict):
             raise ValueError("projects config must be an object or list")
         data.setdefault("projects", [])
+        if not data["projects"]:
+            data.setdefault("git_commits", "on")  # nothing set up yet, so as a new config
         return data
-    return {"projects": [], "worklog": "TIMELOG.md"}
+    return new_projects_config_payload()
 
 
 def backup_projects_config_if_exists(config_path: Path) -> Optional[Path]:

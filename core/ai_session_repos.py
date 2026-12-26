@@ -45,14 +45,14 @@ def _git_toplevel(start: Path) -> Path | None:
     return None
 
 
-def ai_session_repo_dirs() -> list[Path]:
+def ai_session_repo_dirs(home: Path | None = None) -> list[Path]:
     """Git repos that recent Claude Code sessions worked in (their ``cwd``).
 
     Wherever a freelancer keeps code, the AI chats already say which folders
     matter, so onboarding can offer those repos even outside the usual roots.
     Reads only the ``cwd`` field of the first lines of each session file.
     """
-    projects_dir = Path.home() / ".claude" / "projects"
+    projects_dir = (home or Path.home()) / ".claude" / "projects"
     if not projects_dir.is_dir():
         return []
     cutoff = time.time() - _AI_SESSION_MAX_AGE_DAYS * 86400

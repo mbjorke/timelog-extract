@@ -13,7 +13,7 @@ So: sources are **not** filters on a single precomputed dataset; they are **inde
 
 ## Source toggles (consent / availability)
 
-Examples include `--chrome-source`, `--mail-source`, `--github-source` (see CLI help for exact names and defaults).
+Examples include `--chrome-source`, `--safari-source`, `--mail-source`, `--github-source` (see CLI help for exact names and defaults). Safari history is macOS-only (`~/Library/Safari/History.db`) and needs Full Disk Access, same as other Library databases.
 
 `core/collector_registry.build_collector_specs` marks collectors as enabled or disabled with an optional **reason** (e.g. consent off, database not found, no GitHub username). Disabled collectors are not invoked; enabled ones run and append events.
 

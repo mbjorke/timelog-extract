@@ -50,6 +50,7 @@ def map_workspace(
             "map_prompt": False,
             "screen_time": "off",
             "chrome_source": "off",
+            "safari_source": "off",
             "mail_source": "off",
             "calendar_source": "off",
             "teams_source": "off",

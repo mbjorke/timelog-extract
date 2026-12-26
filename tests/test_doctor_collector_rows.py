@@ -48,7 +48,8 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             self.assertLess(labels.index("Apple Mail"), labels.index("Microsoft Teams"))
             self.assertLess(labels.index("Microsoft Teams"), labels.index("Screen Time"))
             self.assertLess(labels.index("Apple Mail"), labels.index("Screen Time"))
-            self.assertLess(labels.index("Chrome"), labels.index("Screen Time"))
+            self.assertLess(labels.index("Chrome"), labels.index("Safari"))
+            self.assertLess(labels.index("Safari"), labels.index("Screen Time"))
 
     def test_missing_optional_sources_read_not_installed(self):
         with tempfile.TemporaryDirectory() as tmp:

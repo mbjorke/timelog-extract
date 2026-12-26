@@ -153,6 +153,7 @@ class DiscoverSyncSourcesTests(unittest.TestCase):
                     {
                         "worklog": str(worklog),
                         "calendar_names": "Work",
+                        "git_commits": "on",
                         "projects": [{"name": "project-alpha", "git_repo": str(repo_dir)}],
                     }
                 ),

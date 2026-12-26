@@ -66,6 +66,8 @@ class TimelogRunOptions:
     include_agent_billable: bool = False
     include_presence_billable: bool = False
     chrome_source: str = "on"
+    safari_source: str = "auto"
+    safari_history: Optional[str] = None
     mail_source: str = "auto"
     github_source: str = "auto"
     figma_source: str = "auto"

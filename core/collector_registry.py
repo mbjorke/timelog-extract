@@ -10,7 +10,12 @@ from collectors.figma import figma_source_enabled
 from collectors.github import github_source_enabled
 from collectors.teams import teams_source_enabled
 from collectors.toggl import toggl_source_enabled
-from core.sources import CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import (
+    CLOUD_AGENTS_SOURCE,
+    GIT_COMMITS_SOURCE,
+    GROK_BOT_SOURCE,
+    LOVABLE_ACCOUNT_SOURCE,
+)
 
 
 @dataclass
@@ -52,6 +57,8 @@ def build_collector_specs(
     worklog_paths: Path | list[Path],
     *,
     chrome_history_exists: bool,
+    safari_enabled: bool = False,
+    safari_reason: Optional[str] = None,
     lovable_desktop_history_exists: bool,
     mail_root: Optional[Path],
     mail_msg: str,
@@ -61,6 +68,7 @@ def build_collector_specs(
     collect_claude_ai_urls: Callable,
     collect_gemini_web_urls: Callable,
     collect_chrome: Callable,
+    collect_safari: Optional[Callable] = None,
     collect_lovable_desktop: Callable,
     collect_gemini_cli: Callable,
     collect_copilot_cli: Callable,
@@ -83,6 +91,7 @@ def build_collector_specs(
     collect_teams: Optional[Callable] = None,
     collect_grok_bot: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
+    collect_local_commits: Optional[Callable] = None,
     home: Optional[Path] = None,
     calendar_has_selection: bool = False,
     figma_local_ready: bool = False,
@@ -128,6 +137,24 @@ def build_collector_specs(
             reason="Consent/source setting disabled"
             if not chrome_enabled
             else (None if chrome_history_exists else "Chrome history database not found"),
+        ),
+        *(
+            [
+                CollectorSpec(
+                    "Safari",
+                    lambda profiles, start, end: collect_safari(
+                        profiles,
+                        start,
+                        end,
+                        collapse_minutes=getattr(args, "chrome_collapse_minutes", 12),
+                    ),
+                    "visits",
+                    enabled=safari_enabled,
+                    reason=safari_reason,
+                )
+            ]
+            if collect_safari is not None
+            else []
         ),
         CollectorSpec(
             "Lovable (desktop)",
@@ -213,7 +240,15 @@ def build_collector_specs(
             if collect_figma is not None
             else []
         ),
+        *([_local_commits_spec(args, collect_local_commits)] if collect_local_commits is not None else []),
     ]
+
+
+def _local_commits_spec(args: Any, collector: Callable) -> CollectorSpec:
+    from collectors.local_commits import OFF_REASON, local_commits_enabled
+
+    enabled = local_commits_enabled(getattr(args, "projects_config", None))
+    return CollectorSpec(GIT_COMMITS_SOURCE, collector, "commits", enabled=enabled, reason=None if enabled else OFF_REASON)
 
 
 def _figma_spec(args: Any, collector: Callable, local_ready: bool) -> CollectorSpec:

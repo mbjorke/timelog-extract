@@ -5,6 +5,9 @@
 - Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
   months back. Before, only Cursor's own logs were read, and those are gone within
   days. The text of a prompt is never used.
+- Fix: Cursor moved its list of chats, so their names, branches and older chats were
+  missing. Gittan reads the new place, and counts chats from before the transcripts had
+  times by when you sent each message. Messages Cursor wrote itself are left out.
 - Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
   the newest 200 per bot, so each report saves their times (never what they say) in
   `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a

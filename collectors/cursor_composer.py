@@ -19,6 +19,9 @@ _UNCATEGORIZED = "Uncategorized"
 SOURCE_NAME = "Cursor"
 
 _COMPOSER_HEADERS_KEY = "composer.composerHeaders"
+#: Set on chats from the table: each message has its own time, so nothing is guessed
+#: from when the chat was made and last changed (``cursor_messages``).
+MESSAGES_STORED = "gittanMessagesStored"
 # Stay below default session gap (15 min in core.domain.compute_sessions).
 _COMPOSER_HEARTBEAT_MINUTES = 14
 # Touches closer than this merge into one continuous burst; wider gaps between
@@ -367,7 +370,8 @@ def classify_composer_conversation(
 ) -> ComposerAttribution:
     """Classify a conversation from title first, workspace only as fallback.
 
-    Title and workspace+git are scored as independent passes. When the title
+    Title and workspace are scored as independent passes; git context is asked
+    only when the folder itself matches nothing. When the title
     matches a real project, that project wins even if the focused window's
     path matches another profile — so continuing a thread elsewhere does not
     silently move hours across customers (#544).
@@ -376,18 +380,17 @@ def classify_composer_conversation(
     title_text = str(title or "").strip()
     workspace = _composer_workspace_path(composer) or str(workspace_path or "").strip()
     git_text, _branch = _composer_git_context(composer)
-    workspace_haystack = " ".join(part for part in (workspace, git_text) if part)
 
     title_project = (
         classify_project(title_text, profiles) if title_text else fallback
     )
-    workspace_project = (
-        classify_project(workspace_haystack, profiles) if workspace_haystack else fallback
-    )
     if not title_project:
         title_project = fallback
-    if not workspace_project:
-        workspace_project = fallback
+    # The folder goes before repos and branches: a branch can be named after another project.
+    workspace_project = fallback
+    for haystack in (workspace, " ".join(part for part in (workspace, git_text) if part)):
+        if haystack and workspace_project == fallback:
+            workspace_project = classify_project(haystack, profiles) or fallback
 
     if title_project != fallback:
         competing = (
@@ -421,11 +424,44 @@ def _attribution_anchors(
     return _anchors(label=label, dir=dir_leaf, branch=branch, **extra)
 
 
+def _composers_from_table(conn: sqlite3.Connection) -> list[dict]:
+    """Chats from the table that replaced the key in ItemTable, in the same shape.
+
+    It also has drafts and chats nobody wrote in, which have no name. They are left
+    out, or opening a window would count as work.
+    """
+    try:
+        rows = conn.execute("SELECT value, isSubagent FROM composerHeaders").fetchall()
+    except sqlite3.Error:
+        return []  # an older Cursor
+    composers = []
+    for value, started_by_agent in rows:
+        try:
+            composer = json.loads(value)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(composer, dict) or composer.get("isDraft") or not str(composer.get("name") or "").strip():
+            continue
+        if started_by_agent:
+            composer.setdefault("subagentInfo", {})
+        composer[MESSAGES_STORED] = True
+        composers.append(composer)
+    return composers
+
+
+def is_subagent(composer: dict) -> bool:
+    """A chat that another agent started and wrote in."""
+    return composer.get("subagentInfo") is not None
+
+
 def _read_composer_headers(db_path: Path) -> list[dict]:
     if not db_path.is_file():
         return []
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        if composers := _composers_from_table(conn):
+            conn.close()
+            return composers
         row = conn.execute(
             "SELECT value FROM ItemTable WHERE key = ?",
             (_COMPOSER_HEADERS_KEY,),
@@ -462,7 +498,7 @@ def collect_cursor_composer_sessions(
         if not isinstance(composer, dict):
             continue
         composer_id = str(composer.get("composerId") or "").strip()
-        if not composer_id or composer_id in skip:
+        if not composer_id or composer_id in skip or is_subagent(composer) or composer.get(MESSAGES_STORED):
             continue
         span = _composer_activity_span_ms(composer, dt_from, dt_to)
         if span is None:

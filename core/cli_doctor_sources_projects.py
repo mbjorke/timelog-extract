@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Optional
@@ -24,6 +25,7 @@ from core.config import (
 from core.doctor_cli_path import add_cli_path_rows
 from core.doctor_collector_rows import add_collector_doctor_rows
 from core.doctor_device_row import add_device_coverage_row
+from core.doctor_git_commits_row import add_git_commits_row
 from core.doctor_git_row import add_git_row
 from core.doctor_nocfo_row import add_nocfo_doctor_rows
 from core.doctor_projects_config_rows import add_projects_config_lint_rows
@@ -456,30 +458,7 @@ def _doctor_checks(
             coverage_detail = f"{coverage.detail} Suggested cues: {', '.join(coverage.suggested_terms)}"
         add_git_row(table, warn_icon=WARN_ICON, style_muted=STYLE_MUTED)
         table.add_row("Git match_terms coverage", coverage_icon, f"[{STYLE_MUTED}]{coverage_detail}[/{STYLE_MUTED}]")
-
-        from collectors.git_commits import configured_git_repo_paths
-
-        git_repos = configured_git_repo_paths(_profiles)
-        if not git_repos:
-            table.add_row(
-                "Git commits",
-                NA_ICON,
-                f"[{STYLE_MUTED}]No profile has git_repo configured (--git column)[/{STYLE_MUTED}]",
-            )
-        else:
-            missing_repos = [p for p in git_repos if not p.exists()]
-            if missing_repos:
-                table.add_row(
-                    "Git commits",
-                    FAIL_ICON,
-                    f"[{STYLE_MUTED}]git_repo path not found ({missing_repos[0].name})[/{STYLE_MUTED}]",
-                )
-            else:
-                table.add_row(
-                    "Git commits",
-                    OK_ICON,
-                    f"[{STYLE_MUTED}]{len(git_repos)} repo(s); pass --git on report for Git-only hours[/{STYLE_MUTED}]",
-                )
+        add_git_commits_row(table, projects_cfg, _profiles, home)
 
         from core.sqlite_backup import sqlite_db_check_detail
         from core.timely_memory import detect_timely_memory_db, timely_memory_db_candidates
@@ -592,14 +571,16 @@ def _doctor_checks(
         console.print(
             f"  [{STYLE_MUTED}]Fix: {CODEC_REINSTALL_HINT}[/{STYLE_MUTED}]"
         )
-    console.print(
-        f"\n[{STYLE_MUTED}]Note: warnings/errors for Mail/Chrome/Screen Time often mean Full Disk Access is required "
-        f"for your Terminal in System Settings > Privacy & Security.[/{STYLE_MUTED}]\n"
-    )
+    if sys.platform == "darwin":
+        console.print(
+            f"\n[{STYLE_MUTED}]Note: warnings/errors for Mail/Chrome/Screen Time often mean Full Disk Access is required "
+            f"for your Terminal in System Settings > Privacy & Security.[/{STYLE_MUTED}]\n"
+        )
     print_next_steps(console, next_steps)
-    console.print(
-        f"[{STYLE_MUTED}]Hint: For large Screen Time deltas, run "
-        f"`gittan evidence-check --from YYYY-MM-DD --to YYYY-MM-DD` for the exact day range.[/{STYLE_MUTED}]"
-    )
+    if sys.platform == "darwin":
+        console.print(
+            f"[{STYLE_MUTED}]Hint: For large Screen Time deltas, run "
+            f"`gittan evidence-check --from YYYY-MM-DD --to YYYY-MM-DD` for the exact day range.[/{STYLE_MUTED}]"
+        )
 
 

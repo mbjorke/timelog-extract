@@ -395,15 +395,18 @@ def run_timelog_report(
     timelog_totals, lifetime_window = observed_lifetime_hours()
 
     git_totals: Dict[str, float] = {}
-    collector_status[GIT_COMMITS_SOURCE] = git_commits_collector_status(
-        profiles,
-        local_tz=LOCAL_TZ,
-        dt_from=dt_from,
-        dt_to=dt_to,
-        git_enabled=bool(getattr(args, "git_source", False)),
-        make_event_fn=_make_event,
-        source_name=GIT_COMMITS_SOURCE,
-    )
+    # The --git comparison column has a row of its own only when it is asked for and
+    # commits are not already counted as work (collectors/local_commits.py).
+    if getattr(args, "git_source", False) and not collector_status.get(GIT_COMMITS_SOURCE, {}).get("enabled"):
+        collector_status[GIT_COMMITS_SOURCE] = git_commits_collector_status(
+            profiles,
+            local_tz=LOCAL_TZ,
+            dt_from=dt_from,
+            dt_to=dt_to,
+            git_enabled=True,
+            make_event_fn=_make_event,
+            source_name=GIT_COMMITS_SOURCE,
+        )
     if getattr(args, "git_source", False):
         git_totals = compute_git_project_totals(
             profiles=profiles,

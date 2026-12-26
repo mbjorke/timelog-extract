@@ -9,6 +9,7 @@ from typing import Any, Optional
 from collectors import (
     calendar as calendar_collector,
     figma as figma_collector,
+    local_commits as local_commits_collector,
     lovable_desktop as lovable_desktop_collector,
 )
 from core.noise_profiles import DEFAULT_LOVABLE_NOISE_PROFILE, DEFAULT_NOISE_PROFILE
@@ -499,6 +500,17 @@ class RuntimeCollectors:
             self.classify_project,
             self.make_event,
             args=self.cli_args,
+        )
+
+    def collect_local_commits(self, profiles, dt_from, dt_to):
+        return local_commits_collector.collect_local_commits(
+            profiles,
+            dt_from,
+            dt_to,
+            self.home,
+            self.local_tz,
+            self.classify_project,
+            self.make_event,
         )
 
     def collect_teams(self, profiles, dt_from, dt_to):

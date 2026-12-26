@@ -33,6 +33,11 @@ def _table() -> Table:
 
 
 class FixHintTests(unittest.TestCase):
+    def setUp(self):
+        mac = patch("core.doctor_json.sys.platform", "darwin")  # Full Disk Access is a Mac setting
+        mac.start()
+        self.addCleanup(mac.stop)
+
     def test_permission_problems_point_to_full_disk_access(self):
         for detail in ("Full Disk Access required", "No read permission: /x", "Operation not permitted"):
             self.assertEqual(fix_for("Chrome", "fail", detail)["key"], "full_disk_access")
@@ -67,6 +72,11 @@ class FixHintTests(unittest.TestCase):
 
 
 class TableChecksTests(unittest.TestCase):
+    def setUp(self):
+        mac = patch("core.doctor_json.sys.platform", "darwin")  # Full Disk Access is a Mac setting
+        mac.start()
+        self.addCleanup(mac.stop)
+
     def test_rows_become_plain_checks(self):
         checks = table_checks(_table())
         self.assertEqual([c["status"] for c in checks], ["fail", "ok", "warn", "na"])

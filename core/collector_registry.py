@@ -10,7 +10,12 @@ from collectors.figma import figma_source_enabled
 from collectors.github import github_source_enabled
 from collectors.teams import teams_source_enabled
 from collectors.toggl import toggl_source_enabled
-from core.sources import CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import (
+    CLOUD_AGENTS_SOURCE,
+    GIT_COMMITS_SOURCE,
+    GROK_BOT_SOURCE,
+    LOVABLE_ACCOUNT_SOURCE,
+)
 
 
 @dataclass
@@ -86,6 +91,7 @@ def build_collector_specs(
     collect_teams: Optional[Callable] = None,
     collect_grok_bot: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
+    collect_local_commits: Optional[Callable] = None,
     home: Optional[Path] = None,
     calendar_has_selection: bool = False,
     figma_local_ready: bool = False,
@@ -234,7 +240,15 @@ def build_collector_specs(
             if collect_figma is not None
             else []
         ),
+        *([_local_commits_spec(args, collect_local_commits)] if collect_local_commits is not None else []),
     ]
+
+
+def _local_commits_spec(args: Any, collector: Callable) -> CollectorSpec:
+    from collectors.local_commits import OFF_REASON, local_commits_enabled
+
+    enabled = local_commits_enabled(getattr(args, "projects_config", None))
+    return CollectorSpec(GIT_COMMITS_SOURCE, collector, "commits", enabled=enabled, reason=None if enabled else OFF_REASON)
 
 
 def _figma_spec(args: Any, collector: Callable, local_ready: bool) -> CollectorSpec:

@@ -57,6 +57,24 @@ def default_collector(profiles, dt_from, dt_to) -> List[Dict[str, Any]]:
     return NotedEvents(events + bot_events + stored_cloud_agent_events(profiles, dt_from, dt_to), note)
 
 
+def _with_own_commits(projects_config: Path) -> Collector:
+    """The usual sources, plus the person's own commits when those count as work."""
+    from collectors.local_commits import collect_local_commits, local_commits_enabled
+
+    if not local_commits_enabled(projects_config):
+        return default_collector
+
+    def collect(profiles, dt_from, dt_to) -> List[Dict[str, Any]]:
+        from core.report_service import LOCAL_TZ, _classify_project, _make_event
+
+        commits = collect_local_commits(
+            profiles, dt_from, dt_to, Path.home(), LOCAL_TZ, _classify_project, _make_event
+        )
+        return default_collector(profiles, dt_from, dt_to) + commits
+
+    return collect
+
+
 def _window(body: dict) -> Tuple[datetime, datetime]:
     from core.analytics import get_date_range
 
@@ -108,6 +126,8 @@ def intent_show(
 
     dt_from, dt_to = _window(body)
     profiles = _load_profiles(projects_config)
+    if collector is default_collector:
+        collector = _with_own_commits(projects_config)
     events = collector(profiles, dt_from, dt_to)
     rows = unbound_sessions(events, path=_intent_file(data_dir))
     return {

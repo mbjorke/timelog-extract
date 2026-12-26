@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from rich.table import Table
 
+from collectors.chrome import chrome_history_path
 from collectors.conductor import _find_conductor_db
 from collectors.lovable_cache import lovable_cache_status, lovable_desktop_has_cache_signals
 from collectors.lovable_desktop import (
@@ -20,6 +22,7 @@ from core.doctor_claude_retention_row import add_claude_retention_row
 from core.doctor_copilot_cli_row import add_copilot_cli_doctor_row
 from core.doctor_table_checks import (
     DoctorCheckStyle,
+    access_required,
     doctor_check_db,
     doctor_probe_sqlite,
     sqlite_db_probe_ok,
@@ -350,7 +353,7 @@ def _add_calendar_row(ctx: DoctorCollectorContext) -> None:
     if _cal_db is not None:
         _row(ctx, "Calendar", ctx.ok_icon, "Readable (opt-in: --calendar-source on)")
     elif cal_status == "Full Disk Access required":
-        _row(ctx, "Calendar", ctx.fail_icon, "Full Disk Access required")
+        _row(ctx, "Calendar", ctx.fail_icon, access_required())
     else:
         _row(ctx, "Calendar", ctx.na_icon, cal_status)
 
@@ -364,7 +367,7 @@ def _add_apple_mail_row(ctx: DoctorCollectorContext) -> None:
         list(mail_path.glob("V[0-9]*"))
         _row(ctx, "Apple Mail", ctx.ok_icon, "Readable")
     except PermissionError:
-        _row(ctx, "Apple Mail", ctx.fail_icon, "Full Disk Access required")
+        _row(ctx, "Apple Mail", ctx.fail_icon, access_required())
 
 
 def add_collector_doctor_rows(
@@ -391,7 +394,10 @@ def add_collector_doctor_rows(
         style_muted=style_muted,
     )
 
-    chrome_path = home / "Library" / "Application Support" / "Google" / "Chrome" / "Default" / "History"
+    try:
+        chrome_path = chrome_history_path(home)
+    except PermissionError:  # the folder itself is closed to us; the probe below says so
+        chrome_path = home / "Library" / "Application Support" / "Google" / "Chrome" / "Default" / "History"
     chrome_ok = sqlite_db_probe_ok(chrome_path, table_name="urls")
 
     # --- AI / IDE (SOURCE_ORDER) ---
@@ -480,4 +486,7 @@ def add_collector_doctor_rows(
     st_path = home / "Library" / "Application Support" / "Knowledge" / "knowledgeC.db"
     if not st_path.exists():
         st_path = home / "Library" / "Application Support" / "KnowledgeC" / "knowledgeC.db"
-    doctor_check_db(table, st_path, "Screen Time", "ZOBJECT", check_style)
+    if sys.platform == "darwin" or st_path.exists():
+        doctor_check_db(table, st_path, "Screen Time", "ZOBJECT", check_style)
+    else:
+        _row(ctx, "Screen Time", ctx.na_icon, "Only on a Mac")

@@ -319,8 +319,8 @@ def _same_dir_key(path: Path) -> tuple[int, int] | Path:
         return path
 
 
-def _workspace_scan_roots() -> list[Path]:
-    home = Path.home()
+def _workspace_scan_roots(home: Path | None = None) -> list[Path]:
+    home = home or Path.home()
     wanted = {name.lower() for name in _WORKSPACE_ROOT_NAMES}
     order = {name.lower(): i for i, name in enumerate(_WORKSPACE_ROOT_NAMES)}
     try:
@@ -347,16 +347,16 @@ def _workspace_scan_roots() -> list[Path]:
     return roots
 
 
-def local_repo_scan_specs() -> list[tuple[Path, int]]:
+def local_repo_scan_specs(home: Path | None = None) -> list[tuple[Path, int]]:
     """(root, max_depth) pairs for discovering local git clones."""
-    specs = [(root, 4) for root in _workspace_scan_roots()]
+    specs = [(root, 4) for root in _workspace_scan_roots(home)]
     # Common layout: ~/project-name (outside ~/Workspace). Depth 1 only so we do
     # not walk ~/Library, ~/Documents, etc.
-    specs.append((Path.home(), 1))
+    specs.append((home or Path.home(), 1))
     return specs
 
 
-def iter_workspace_git_repos() -> list[Path]:
+def iter_workspace_git_repos(home: Path | None = None) -> list[Path]:
     """Local git repo roots under workspace roots, top-level ~/ clones and folders AI sessions used."""
     repos: list[Path] = []
     seen: set = set()
@@ -369,12 +369,12 @@ def iter_workspace_git_repos() -> list[Path]:
         seen.add(key)
         repos.append(resolved)
 
-    for root, max_depth in local_repo_scan_specs():
+    for root, max_depth in local_repo_scan_specs(home):
         for repo in discover_local_git_repos(root, max_depth=max_depth, limit=None):
             add(repo)
     from core.ai_session_repos import ai_session_repo_dirs
 
-    for repo in ai_session_repo_dirs():
+    for repo in ai_session_repo_dirs(home):
         add(repo)
     return repos
 

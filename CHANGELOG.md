@@ -27,6 +27,11 @@
   keep a copy without git.
 - Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
   placeholder that opens the install dialog. Git commits are then simply not read.
+- Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
+  local classic and new-Teams History titles and timestamps, and optional Graph
+  chat topics and meeting subjects when `TEAMS_ACCESS_TOKEN` is set. Message
+  bodies are never collected. `gittan doctor` reports install, History, and
+  token state. See `docs/runbooks/teams-source.md`.
 
 ## 0.9.0 - 2026-12-26
 

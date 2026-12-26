@@ -8,6 +8,7 @@ FIGMA_SOURCE = "Figma"
 FIGMA_SOURCE_ID = "figma"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
+TEAMS_SOURCE = "Microsoft Teams"
 GIT_COMMITS_SOURCE = "Git commits"
 LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
 CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
@@ -35,6 +36,7 @@ SOURCE_ORDER = [
     "Zed",
     WORKLOG_SOURCE,
     "Apple Mail",
+    TEAMS_SOURCE,
     "Chrome",
     "WordPress",
     LOVABLE_ACCOUNT_SOURCE,
@@ -123,6 +125,7 @@ SOURCE_ROLES = {
     # Design-tool authorship: local lastModified / API versions, not Chrome visits.
     FIGMA_SOURCE: DIRECT_WORK_EVIDENCE,
     "Apple Mail": PASSIVE_CONTEXT,
+    TEAMS_SOURCE: PASSIVE_CONTEXT,
     CALENDAR_SOURCE: SCHEDULED_CONTEXT,
     "Screen Time": COVERAGE_COMPARATOR,
     # Opt-in presence buffer (read-only, timestamps only); see
@@ -138,6 +141,8 @@ SOURCE_ROLES = {
 SOURCE_ALIASES = {
     "Windsurf": "Devin Desktop",
     "git-commit": "Git commits",
+    "Teams": TEAMS_SOURCE,
+    "teams": TEAMS_SOURCE,
 }
 
 
@@ -174,7 +179,8 @@ def is_loose_chat(event: dict) -> bool:
 
 
 def has_project(event: dict) -> bool:
-    return event.get("project") not in (None, "", "Uncategorized")
+    """Says whom the time was for. A scheduled Teams meeting does not: it is only context."""
+    return event.get("teams_kind") != "meeting" and event.get("project") not in (None, "", "Uncategorized")
 
 
 def without_loose_chats(session_events: list) -> list:
@@ -207,6 +213,7 @@ ATTENDED_SOURCES = {
     "Chrome",
     "WordPress",
     "Apple Mail",
+    TEAMS_SOURCE,
     "Claude.ai (web)",
     "Gemini (web)",
     "Claude Desktop",

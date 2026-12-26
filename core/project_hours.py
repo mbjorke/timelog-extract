@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any, Callable, Dict
 
-from core.domain import compute_sessions
+from core.domain import compute_sessions, is_teams_meeting
 from core.events import event_anchors
 from core.sources import AI_SOURCES, session_is_presence_signal_only, without_loose_chats
 
@@ -18,7 +18,8 @@ from core.sources import AI_SOURCES, session_is_presence_signal_only, without_lo
 # Status: heuristic — not invoice-calibrated. Change only with a named fixture /
 # operator day that shows the failure mode (see event_attribution_weight docstring).
 _HIGH_SIGNAL_MIN_WEIGHT = 5.0
-_BROWSER_TAB_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+# Teams visits are page views too: going back to one chat ten times is one hint, not ten.
+_BROWSER_TAB_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)", "Microsoft Teams"})
 
 
 def event_attribution_weight(event: dict) -> float:
@@ -52,9 +53,11 @@ def event_attribution_weight(event: dict) -> float:
     4       Lovable (desktop)      Strong but not Tier A (idle Electron pings)
     3       WordPress, AI tools    Span-capable browser / agent context
     2       Lovable (web), other   Weaker browser signal than WP / desktop
-    0       Chrome                 Project hint only; never owns duration
+    0       Chrome, Teams meeting  Project hint only; never owns duration
     ======  =====================  ===========================================
     """
+    if is_teams_meeting(event):
+        return 0.0
     if str(event_anchors(event).get("label") or "").strip():
         return 10.0
     source = str(event.get("source") or "")

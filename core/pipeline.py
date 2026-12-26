@@ -65,6 +65,7 @@ def collect_all_events(
     collect_cloud_sessions: Optional[Callable] = None,
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
+    collect_teams: Optional[Callable] = None,
     collect_grok_bot: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
     calendar_has_selection: bool = False,
@@ -110,8 +111,10 @@ def collect_all_events(
         collect_cloud_sessions=collect_cloud_sessions,
         collect_lovable_account=collect_lovable_account,
         collect_cloud_agents=collect_cloud_agents,
+        collect_teams=collect_teams,
         collect_grok_bot=collect_grok_bot,
         collect_figma=collect_figma,
+        home=home,
         calendar_has_selection=calendar_has_selection,
         figma_local_ready=figma_settings is not None,
     )

@@ -25,7 +25,7 @@ DOCTOR_JSON_VERSION = "1"
 _STATUS_BY_ICON = {OK_ICON: "ok", WARN_ICON: "warn", FAIL_ICON: "fail", NA_ICON: "na"}
 
 FULL_DISK_ACCESS = (
-    "Give the app that runs gittan (Terminal, iTerm or your editor) Full Disk Access in "
+    "Give the app that runs gittan (Terminal, your editor or the Claude app) Full Disk Access in "
     "System Settings > Privacy & Security > Full Disk Access, then restart `gittan serve`."
 )
 

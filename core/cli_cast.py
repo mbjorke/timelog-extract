@@ -159,8 +159,8 @@ def _record_doctor(w: CastWriter) -> None:
     w.caption("Gittan Health Check", center=True)
     w.health_table(_collect_doctor_rows())
     w.note(
-        "warnings/errors for Mail/Chrome/Screen Time often mean Full Disk Access is "
-        "required for your Terminal in System Settings > Privacy & Security."
+        "warnings/errors for Mail/Chrome/Safari/Screen Time often mean Full Disk Access is "
+        "required for the app that runs gittan (Terminal, your editor or the Claude app) in System Settings > Privacy & Security."
     )
     w.next_steps([
         "Run `gittan report --today --source-summary` for a first local report.",

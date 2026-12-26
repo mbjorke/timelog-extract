@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from rich.table import Table
@@ -320,14 +321,32 @@ def _add_safari_row(ctx: DoctorCollectorContext) -> None:
     doctor_check_db(ctx.table, path, "Safari", "history_visits", ctx.check_style)
 
 
+#: A month without a visit is worth saying: holidays are shorter, a broken log is not.
+_TEAMS_QUIET_AFTER = timedelta(days=30)
+
+
 def _add_teams_row(ctx: DoctorCollectorContext) -> None:
-    from collectors.teams import detect_teams_install, teams_history_candidates
+    from collectors.teams import detect_teams_install, newest_visit, teams_history_candidates
 
     installed, reason = detect_teams_install(ctx.home)
     history = teams_history_candidates(ctx.home)
     readable = [path for path in history if sqlite_db_probe_ok(path, table_name="urls")]
     if readable:
-        _row(ctx, "Microsoft Teams", ctx.ok_icon, "History readable")
+        # Teams can stop writing History while the file stays readable, so a green
+        # row alone would hide that nothing has been logged for months.
+        last = newest_visit(readable)
+        if last is None:
+            _row(ctx, "Microsoft Teams", ctx.na_icon, "History readable, but it holds no Teams visits")
+        elif datetime.now(timezone.utc) - last > _TEAMS_QUIET_AFTER:
+            _row(
+                ctx,
+                "Microsoft Teams",
+                ctx.na_icon,
+                f"Last visit in History: {last.astimezone():%Y-%m-%d}. "
+                "If you have used Teams since, Gittan does not see it",
+            )
+        else:
+            _row(ctx, "Microsoft Teams", ctx.ok_icon, f"History readable, last visit {last.astimezone():%Y-%m-%d}")
         return
     if history:
         _row(ctx, "Microsoft Teams", ctx.warn_icon, "History found but query failed")

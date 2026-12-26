@@ -2,9 +2,7 @@
 
 Gittan works without git, so the row is only there when git would help: someone
 keeps code projects and git is missing. What git adds is the project's address on
-GitHub, which tells Gittan which project the work in a folder belongs to. Local
-commits are only a comparison column (``gittan report --git``), so the row never
-promises more hours.
+GitHub, which tells Gittan which project the work in a folder belongs to.
 """
 
 from __future__ import annotations

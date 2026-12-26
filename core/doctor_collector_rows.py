@@ -24,7 +24,7 @@ from core.doctor_table_checks import (
     doctor_probe_sqlite,
     sqlite_db_probe_ok,
 )
-from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE, LOVABLE_ACCOUNT_SOURCE
 from outputs.terminal_theme import FAIL_ICON, NA_ICON, OK_ICON, WARN_ICON
 
 
@@ -120,7 +120,11 @@ def _add_claude_desktop_code_row(ctx: DoctorCollectorContext, codec_blocked: lis
 
 def _add_cursor_agent_row(ctx: DoctorCollectorContext) -> None:
     from collectors.cursor_agent_turns import cursor_structured_logs_dir
+    from collectors.cursor_transcripts import transcript_files
 
+    if chats := len(list(transcript_files(ctx.home))):
+        _row(ctx, "Cursor (agent)", ctx.ok_icon, f"{chats} chats in Cursor and Grok Build on this computer")
+        return
     logs_dir = cursor_structured_logs_dir(ctx.home)
     if not logs_dir.exists():
         _row(ctx, "Cursor (agent)", ctx.na_icon, "Not installed")
@@ -229,6 +233,23 @@ def _add_lovable_account_row(ctx: DoctorCollectorContext) -> None:
     _row(ctx, LOVABLE_ACCOUNT_SOURCE, ctx.ok_icon, detail)
 
 
+def _add_grok_bot_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.grok_bot import grok_bot_enabled, load_history
+    from core.config import gittan_data_dir
+
+    data_dir = gittan_data_dir(None if ctx.home == Path.home() else ctx.home)
+    enabled, reason = grok_bot_enabled(ctx.home, data_dir)
+    if not enabled:
+        _row(ctx, GROK_BOT_SOURCE, ctx.na_icon, str(reason))
+        return
+    bots, warning = load_history(data_dir)
+    if warning:
+        _row(ctx, GROK_BOT_SOURCE, ctx.warn_icon, warning)
+        return
+    kept = sum(len(bot["messages"]) for bot in bots.values())
+    _row(ctx, GROK_BOT_SOURCE, ctx.ok_icon, f"{kept} of your messages to {len(bots)} bots kept; new ones with each report")
+
+
 def _add_cloud_agents_row(ctx: DoctorCollectorContext) -> None:
     from core.cloud_agents import api_key, history_summary
     from core.config import gittan_data_dir
@@ -294,6 +315,32 @@ def _add_safari_row(ctx: DoctorCollectorContext) -> None:
         doctor_check_db(ctx.table, safari_history_path(ctx.home), "Safari", "history_visits", ctx.check_style)
         return
     doctor_check_db(ctx.table, path, "Safari", "history_visits", ctx.check_style)
+
+
+def _add_teams_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.teams import detect_teams_install, teams_history_candidates
+
+    installed, reason = detect_teams_install(ctx.home)
+    history = teams_history_candidates(ctx.home)
+    readable = [path for path in history if sqlite_db_probe_ok(path, table_name="urls")]
+    if readable:
+        _row(ctx, "Microsoft Teams", ctx.ok_icon, "History readable")
+        return
+    if history:
+        _row(ctx, "Microsoft Teams", ctx.warn_icon, "History found but query failed")
+        return
+    if reason == "Full Disk Access required":
+        _row(ctx, "Microsoft Teams", ctx.fail_icon, "Full Disk Access required")
+        return
+    if installed:
+        _row(
+            ctx,
+            "Microsoft Teams",
+            ctx.warn_icon,
+            "Installed; no readable History yet (docs/runbooks/teams-source.md)",
+        )
+        return
+    _row(ctx, "Microsoft Teams", ctx.na_icon, "Not installed")
 
 
 def _add_calendar_row(ctx: DoctorCollectorContext) -> None:
@@ -414,9 +461,11 @@ def add_collector_doctor_rows(
     _add_cloud_sessions_row(ctx)
     _add_lovable_account_row(ctx)
     _add_cloud_agents_row(ctx)
+    _add_grok_bot_row(ctx)
 
     # --- Passive context ---
     _add_apple_mail_row(ctx)
+    _add_teams_row(ctx)
     doctor_check_db(table, chrome_path, "Chrome", "urls", check_style)
     _add_safari_row(ctx)
     _row_web_url_source(ctx, "WordPress", chrome_ok)

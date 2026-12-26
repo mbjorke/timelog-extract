@@ -176,6 +176,7 @@ def build_run_context(
         args.mail_source = "off"
         args.chrome_source = "off"
         args.safari_source = "off"
+        args.teams_source = "off"
         args.screen_time = "off"
         if args.worklog is None:
             with tempfile.NamedTemporaryFile(
@@ -311,7 +312,7 @@ def build_run_context(
         if attribution_mode == "commit-first":
             print("Attribution mode: commit-first (GitHub-focused comparison preset)")
             print(
-                "Preset sources: github=on, chrome=off, safari=off, mail=off, screen_time=off, source_strategy=balanced"
+                "Preset sources: github=on, chrome=off, safari=off, mail=off, teams=off, screen_time=off, source_strategy=balanced"
             )
         profile_hints = {
             "lenient": "keep almost all collector diagnostics/events",
@@ -420,6 +421,8 @@ def collect_runtime_events(
         collect_cloud_sessions=runtime_collectors.collect_cloud_sessions,
         collect_lovable_account=runtime_collectors.collect_lovable_account,
         collect_cloud_agents=runtime_collectors.collect_cloud_agents,
+        collect_teams=runtime_collectors.collect_teams,
+        collect_grok_bot=runtime_collectors.collect_grok_bot,
         collect_figma=runtime_collectors.collect_figma,
         calendar_has_selection=bool(runtime_collectors.calendar_roles()),
     )

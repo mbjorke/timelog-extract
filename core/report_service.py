@@ -36,6 +36,8 @@ from core.work_unit_classifier import resolve_attribution_classify_fn
 from core.report_aggregate import AggregationResult, aggregate_report
 from core.presence_estimated import PresenceEstimatedResult, compute_presence_estimated
 from core.presence_edge_gaps import EdgeGapReport, measure_session_edge_gaps
+from core.activity_gaps import ActivityGapReport, find_activity_gaps, session_intervals
+from core.activitywatch import collect_activitywatch_status
 from core.presence_bracketing import (
     BracketingResult,
     apply_presence_bracketing,
@@ -105,6 +107,7 @@ class ReportPayload:
     )
     presence_edge_gaps: EdgeGapReport = field(default_factory=EdgeGapReport)
     presence_bracketing: BracketingResult = field(default_factory=BracketingResult)
+    activity_gaps: ActivityGapReport = field(default_factory=ActivityGapReport)
 
 def _event_key(event: Dict[str, Any]) -> Any:
     return core_event_key(event, UNCATEGORIZED)
@@ -458,6 +461,35 @@ def run_timelog_report(
                 project_reports=project_reports,
             )
 
+    # Opt-in: list time at the computer that no session covers. Compared with every
+    # collected event, so a project filter does not turn other work into gaps.
+    activity_gaps = ActivityGapReport()
+    activity = collect_activitywatch_status(
+        args=args,
+        dt_from=dt_from,
+        dt_to=dt_to,
+        collector_status=collector_status,
+        home=HOME,
+        local_tz=LOCAL_TZ,
+    )
+    if activity is not None and activity.spans:
+        every_session = estimate_hours_by_day(
+            _group_by_day(agg.all_events),
+            gap_minutes=args.gap_minutes,
+            min_session_minutes=args.min_session,
+            min_session_passive_minutes=args.min_session_passive,
+        )
+        activity_gaps = find_activity_gaps(
+            activity,
+            session_intervals(
+                every_session,
+                lambda events, start, end: _session_duration_hours(
+                    events, start, end, args.min_session, args.min_session_passive
+                ),
+            ),
+            local_tz=LOCAL_TZ,
+        )
+
     presence_estimated = compute_presence_estimated(
         agg.overall_days,
         agg.project_reports,
@@ -486,6 +518,7 @@ def run_timelog_report(
         presence_estimated=presence_estimated,
         presence_edge_gaps=presence_edge_gaps,
         presence_bracketing=bracketing,
+        activity_gaps=activity_gaps,
     )
 
 

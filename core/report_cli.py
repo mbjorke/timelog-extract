@@ -27,6 +27,7 @@ from core.report_service import (
 )
 from core.truth_payload import build_truth_payload
 from outputs import html_timeline as html_timeline_output
+from outputs.activity_gaps import print_activity_gaps
 from outputs.terminal import console as report_console
 
 
@@ -41,6 +42,7 @@ def _build_truth_payload_dict(report: ReportPayload) -> Dict[str, Any]:
         presence_estimated=report.presence_estimated,
         presence_edge_gaps=report.presence_edge_gaps,
         presence_bracketing=report.presence_bracketing,
+        activity_gaps=report.activity_gaps,
         dt_from=report.dt_from,
         dt_to=report.dt_to,
         worklog_path=str(report.worklog_path),
@@ -199,6 +201,7 @@ def run_timelog_cli(args: argparse.Namespace) -> None:
                     f"[{STYLE_MUTED}]Next: run `gittan doctor` to verify source access, then "
                     f"`gittan report --today --source-summary` to inspect collected evidence.[/{STYLE_MUTED}]"
                 )
+        print_activity_gaps(report_console, report)
         _print_silent_source_warnings(silent_findings)
         if report.args.invoice_pdf:
             try:
@@ -252,6 +255,7 @@ def run_timelog_cli(args: argparse.Namespace) -> None:
         billable_raw_by_project=billable_by_project,
         reported_billing=reported_billing,
     )
+    print_activity_gaps(report_console, report)
     _print_silent_source_warnings(silent_findings)
     run_post_report_followups(report_console, report)
     if getattr(report.args, "weekly", False):

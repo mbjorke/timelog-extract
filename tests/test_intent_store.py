@@ -317,7 +317,9 @@ class UnknownProjectIsRejectedTests(unittest.TestCase):
 
         from core.cli import app
 
-        with patch("pathlib.Path.home", return_value=self.home):
+        # Empty means unset: a developer's own GITTAN_HOME must never be written to.
+        env = {"GITTAN_HOME": str(getattr(self, "gittan_home", ""))}
+        with patch("pathlib.Path.home", return_value=self.home), patch.dict("os.environ", env):
             return CliRunner().invoke(
                 app, ["intent", "--projects-config", str(self.config), *args]
             )
@@ -326,6 +328,15 @@ class UnknownProjectIsRejectedTests(unittest.TestCase):
         result = self._run("--set", "s1=Custmer X")
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertEqual(read_intents(home=self.home), [], "a refused binding must not append")
+
+    def test_a_binding_is_kept_where_reports_read_it(self):
+        self.gittan_home = self.home / "elsewhere"
+        self.gittan_home.mkdir()
+        self.assertEqual(self._run("--set", "s1=project-alpha").exit_code, 0)
+        self.assertEqual(read_intents(home=self.home), [])
+        with patch.dict("os.environ", {"GITTAN_HOME": str(self.gittan_home)}):
+            self.assertIn(("session", "s1"), resolve_intents())
+        self.assertIn("s1", self._run("--list").output)
 
     def test_the_error_names_the_projects_that_do_exist(self):
         result = self._run("--set", "s1=Ghost Project")
@@ -409,7 +420,9 @@ class InteractiveIntentCliTests(unittest.TestCase):
 
         from core.cli import app
 
-        with patch("pathlib.Path.home", return_value=self.home):
+        # Empty means unset: a developer's own GITTAN_HOME must never be written to.
+        env = {"GITTAN_HOME": str(getattr(self, "gittan_home", ""))}
+        with patch("pathlib.Path.home", return_value=self.home), patch.dict("os.environ", env):
             return CliRunner().invoke(
                 app, ["intent", "--projects-config", str(self.config), *args]
             )

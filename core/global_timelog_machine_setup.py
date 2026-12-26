@@ -15,6 +15,7 @@ from rich.table import Table
 
 from core.config import gittan_data_dir
 from core.git_project_bootstrap import discover_local_git_repos
+from core.git_tool import git_available, git_command
 from core.global_timelog_hook_script import HOOK_BODY
 from outputs.cli_heroes import print_command_hero
 from outputs.terminal_theme import STYLE_BORDER, STYLE_LABEL, STYLE_MUTED
@@ -45,10 +46,12 @@ def gittan_filename_file() -> Path:
 def _run_git_config(args: list[str], *, dry_run: bool) -> None:
     if dry_run:
         return
-    subprocess.run(["git", "config", "--global", *args], check=True, capture_output=True, text=True)
+    subprocess.run([git_command(), "config", "--global", *args], check=True, capture_output=True, text=True)
 
 
 def _read_global_git_config(key: str) -> str:
+    if not git_available():
+        return ""
     completed = subprocess.run(
         ["git", "config", "--global", "--get", key],
         check=False,

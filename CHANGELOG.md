@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists
+  the time no session covers, with app and window title, for work in apps that leave
+  no log. Off by default, and it never changes hours or what is billable.
+  `gittan doctor` warns when ActivityWatch has stopped recording. See
+  `docs/sources/activitywatch-integration.md`.
+- Change: files that Gittan can build again, such as the last report for `gittan serve`,
+  are kept in the computer's cache folder (`~/Library/Caches/gittan` on a Mac) and no
+  longer in `~/.gittan`, which holds only what must not be lost. Existing files move by
+  themselves. With `$GITTAN_HOME` set they stay in that folder.
+- Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
+  months back. Before, only Cursor's own logs were read, and those are gone within
+  days. The text of a prompt is never used.
+- Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
+  the newest 200 per bot, so each report saves their times (never what they say) in
+  `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
+  day without a link to a repository waits for you to sort it.
+- Fix: `gittan intent` keeps your choices where reports read them, also when
+  `GITTAN_HOME` points somewhere else.
+- Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
+  neither take time from a customer nor add to it. Away from other work they make
+  sessions of their own, which wait for you to sort them.
+- Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
+  keep a copy without git.
+- Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
+  placeholder that opens the install dialog. Git commits are then simply not read.
+- Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
+  local classic and new-Teams History titles and timestamps, and optional Graph
+  chat topics and meeting subjects when `TEAMS_ACCESS_TOKEN` is set. Message
+  bodies are never collected. `gittan doctor` reports install, History, and
+  token state. See `docs/runbooks/teams-source.md`.
 - Feat: Safari history is a source (`safari` / `Safari`). Gittan reads
   `~/Library/Safari/History.db` on macOS as passive browser context, the same
   class as Chrome. `--safari-source auto/on/off` (default `auto`) and

@@ -417,6 +417,7 @@ def collect_runtime_events(
         collect_lovable_account=runtime_collectors.collect_lovable_account,
         collect_cloud_agents=runtime_collectors.collect_cloud_agents,
         collect_figma=runtime_collectors.collect_figma,
+        collect_local_commits=runtime_collectors.collect_local_commits,
         calendar_has_selection=bool(runtime_collectors.calendar_roles()),
     )
 

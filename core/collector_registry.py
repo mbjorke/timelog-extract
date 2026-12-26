@@ -9,7 +9,7 @@ from typing import Any, Callable, List, Optional
 from collectors.figma import figma_source_enabled
 from collectors.github import github_source_enabled
 from collectors.toggl import toggl_source_enabled
-from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import CLOUD_AGENTS_SOURCE, GIT_COMMITS_SOURCE, LOVABLE_ACCOUNT_SOURCE
 
 
 @dataclass
@@ -69,6 +69,7 @@ def build_collector_specs(
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
+    collect_local_commits: Optional[Callable] = None,
     calendar_has_selection: bool = False,
     figma_local_ready: bool = False,
 ) -> List[CollectorSpec]:
@@ -183,7 +184,15 @@ def build_collector_specs(
             if collect_figma is not None
             else []
         ),
+        *([_local_commits_spec(args, collect_local_commits)] if collect_local_commits is not None else []),
     ]
+
+
+def _local_commits_spec(args: Any, collector: Callable) -> CollectorSpec:
+    from collectors.local_commits import OFF_REASON, local_commits_enabled
+
+    enabled = local_commits_enabled(getattr(args, "projects_config", None))
+    return CollectorSpec(GIT_COMMITS_SOURCE, collector, "commits", enabled=enabled, reason=None if enabled else OFF_REASON)
 
 
 def _figma_spec(args: Any, collector: Callable, local_ready: bool) -> CollectorSpec:

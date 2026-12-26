@@ -50,6 +50,7 @@ No source should silently promote classified time into approved invoice time.
 | Lovable account | `direct_work_evidence` | yes | yes | usually yes over passive sources | One event per prompt sent, from the person's own account. Projects owned by someone else need an explicit yes: the source does not say who prompted. |
 | Cursor/Grok cloud agents | `direct_work_evidence` | yes | yes | usually yes over passive sources | One event per run started, from the person's own account. The time an agent works alone is not counted. A scheduled automation looks the same as a prompt. |
 | GitHub | `delivery_evidence` | yes, cautiously | yes | no by itself | Strong project anchor, weak duration signal unless correlated with other activity. |
+| Git commits on this computer | `delivery_evidence` | yes, cautiously | yes | no by itself | The person's own commits, matched on `user.email`. Each gives only the passive minimum. On in every new config; off in a config without `"git_commits": "on"`. |
 | Chrome / Lovable desktop history | `passive_context` | yes, cautiously | yes | no | Good for context and project hints; noisy for duration. |
 | Apple Mail | `passive_context` | yes, cautiously | yes | no | Communication context; permission-sensitive. |
 | Calendar | `scheduled_context` | no by default | yes, as support | no | Meeting context can support classification but should not inflate work alone. |

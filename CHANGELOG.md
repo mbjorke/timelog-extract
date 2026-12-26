@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Feat: your own commits in the git repositories on this computer count as work, so a
+  new user's first week is not empty. No setup: Gittan looks in the usual code folders
+  and only counts commits by the repository's own `user.email`. A commit gives a few
+  minutes, not the hours behind it. An existing `timelog_projects.json` keeps this off
+  until you add `"git_commits": "on"`, so old weeks do not change.
+- Fix: `gittan doctor` no longer talks about Full Disk Access outside a Mac, and does
+  not warn there about Screen Time, which only exists on a Mac.
+- Fix: the installer shows a plain path (`~/.local/bin/gittan`, not
+  `~/.local/share/../bin/gittan`) and no longer says that it takes a minute.
+- Fix: `gittan report --git` missed commits from the first and last day of a period,
+  depending on the time of day it was run.
 - Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
   keep a copy without git.
 - Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`

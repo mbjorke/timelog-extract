@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +44,11 @@ def doctor_check_file(table: Table, path: Path, label: str, style: DoctorCheckSt
 
 def _is_lock_error(exc: BaseException) -> bool:
     return "database is locked" in str(exc).lower()
+
+
+def access_required() -> str:
+    """What to say when the system refused a read. Full Disk Access only exists on a Mac."""
+    return "Full Disk Access required" if sys.platform == "darwin" else "No read permission"
 
 
 def _sqlite_copy_query(path: Path, *, table_name: str | None) -> None:
@@ -104,7 +110,7 @@ def _doctor_sqlite_probe_row(
         table.add_row(
             label,
             style.fail_icon,
-            f"[{style.style_muted}]Full Disk Access required[/{style.style_muted}]",
+            f"[{style.style_muted}]{access_required()}[/{style.style_muted}]",
         )
         return False
     except OSError as e:

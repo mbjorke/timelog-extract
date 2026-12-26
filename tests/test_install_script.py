@@ -16,7 +16,7 @@ TOOLS = ["bash", "sh", "awk", "grep", "head", "mktemp", "rm", "dirname", "basena
 FAKE_UV = """#!/bin/sh
 echo "uv $*" >> "$HOME/calls"
 case "$1 $2 $3" in
-  "tool dir --bin") echo "$HOME/.local/bin" ;;
+  "tool dir --bin") mkdir -p "$HOME/.local/share"; echo "$HOME/.local/share/../bin" ;;
   "tool dir "*) echo "$HOME/tools" ;;
   "tool install "*) mkdir -p "$HOME/.local/bin"; printf '#!/bin/sh\\necho gittan 9.9\\n' > "$HOME/.local/bin/gittan"; chmod +x "$HOME/.local/bin/gittan" ;;
 esac
@@ -57,6 +57,7 @@ class InstallScriptTest(unittest.TestCase):
         # The new command is not on this shell's PATH yet, so the full path is given.
         # It is quoted, so it can be copied as it is.
         line = next(x for x in done.stdout.splitlines() if "Start Gittan now:" in x)
+        self.assertNotIn("..", line)
         command = shlex.split(line.split("now:", 1)[1])
         self.assertEqual(command, [f"{self.home}/.local/bin/gittan", "serve"])
 

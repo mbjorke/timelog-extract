@@ -11,6 +11,7 @@ Everything stays on this machine: the payload is printed to stdout, and
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional
 
@@ -31,6 +32,7 @@ FULL_DISK_ACCESS = (
 # (key, English text) per fix. The web view looks up ``key`` for its own wording.
 FIXES: dict[str, str] = {
     "full_disk_access": FULL_DISK_ACCESS,
+    "read_permission": "Your user may not read this file. Check who owns it and its permissions, then try again.",
     "close_app": "The app holds its database open. Close it for a moment and check again.",
     "run_setup": "Run `gittan setup` once to create your project config.",
     "worklog_missing": "Create the worklog file, or set `worklog` paths in timelog_projects.json.",
@@ -97,6 +99,8 @@ def fix_for(name: str, status: str, detail: str) -> Optional[dict[str, str]]:
         key = "full_disk_access"
     if key is None:
         return None
+    if key == "full_disk_access" and sys.platform != "darwin":
+        key = "read_permission"  # Full Disk Access is a Mac setting
     return {"key": key, "text": FIXES[key]}
 
 

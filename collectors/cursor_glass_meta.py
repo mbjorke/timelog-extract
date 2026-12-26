@@ -15,6 +15,7 @@ from pathlib import Path
 
 from collectors.ai_logs import _GENERIC_BRANCHES
 from collectors.cursor_composer import cursor_state_db_path
+from core.git_tool import git_command
 from core.worklog_enrich import is_pr_number_session_label, is_shell_title_session_label
 
 _GLASS_TABS_KEY_PREFIX = "cursor/glass.tabs.v2/"
@@ -39,7 +40,7 @@ def git_branch_leaf_at_path(repo_path: str) -> str | None:
         return None
     try:
         result = subprocess.run(
-            ["git", "-C", str(path), "branch", "--show-current"],
+            [git_command(), "-C", str(path), "branch", "--show-current"],
             capture_output=True,
             text=True,
             timeout=5,

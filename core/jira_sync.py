@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, List, Optional
 
 from collectors.jira import JiraCredentials, post_jira_worklog
+from core.git_tool import git_available
 
 if TYPE_CHECKING:
     from core.report_service import ReportPayload
@@ -69,6 +70,8 @@ def extract_issue_key(text: str) -> Optional[str]:
 
 
 def _git_lines(repo_path: Path, *args: str) -> List[str]:
+    if not git_available():
+        return []
     completed = subprocess.run(
         ["git", *args],
         cwd=str(repo_path),

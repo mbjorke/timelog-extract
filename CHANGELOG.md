@@ -14,6 +14,10 @@
 - Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
   neither take time from a customer nor add to it. Away from other work they make
   sessions of their own, which wait for you to sort them.
+- Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
+  keep a copy without git.
+- Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
+  placeholder that opens the install dialog. Git commits are then simply not read.
 
 ## 0.9.0 - 2026-12-26
 

@@ -15,7 +15,8 @@ recorded or requested draft IDs (strictly read-only).
 project, in the same log as ``gittan intent`` (``core/bridge_intent.py``).
 ``/__gittan/block-edits`` keeps corrected clock times and invoice text for one
 block (``core/bridge_block_edits.py``). ``/__gittan/invoiced`` keeps which hours were
-invoiced and makes the work report PDF (``core/bridge_invoiced.py``).
+invoiced and makes the work report PDF (``core/bridge_invoiced.py``). ``/__gittan/backup``
+hands over a zip of the data folder without keys (``core/data_backup.py``).
 ``/__gittan/project-totals`` sums confirmed and detected-max hours per project
 from files on disk (``core/project_totals.py``). ``/__gittan/summarize`` runs
 the person's own configured AI command (``core/summarize.py``).
@@ -35,6 +36,7 @@ with no shell. A value starting with ``-`` is refused.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
@@ -486,6 +488,20 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
             data_dir=config.data_dir,
             lock=config.lock,
         )
+    if route == "backup":
+        from core.data_backup import backup_filename, make_backup
+
+        data_dir = _data_dir(config)
+        if data_dir is None or not data_dir.is_dir():
+            return 200, {"ok": False, "data": None, "output": "There is no Gittan data folder to copy yet."}
+        try:
+            with config.lock:
+                content, count = make_backup(data_dir, Path(config.projects_config))
+        except OSError as exc:
+            return 200, {"ok": False, "data": None, "output": f"Could not read everything, so no copy was made: {exc}"}
+        return 200, {"ok": True, "output": "", "data": {
+            "filename": backup_filename(), "files": count, "base64": base64.b64encode(content).decode("ascii"),
+        }}
     if route == "invoice-lines":
         from core.bridge_invoice_lines import handle_invoice_lines
 

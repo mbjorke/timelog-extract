@@ -15,6 +15,7 @@ from core.git_project_bootstrap import (
     iter_workspace_git_repos,
     parse_github_origin,
 )
+from core.git_tool import git_command
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ def format_tilde_path(path: Path) -> str:
 def _git_last_commit_epoch(repo: Path) -> int:
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), "log", "-1", "--format=%ct"],
+            [git_command(), "-C", str(repo), "log", "-1", "--format=%ct"],
             capture_output=True,
             text=True,
             timeout=2,
@@ -99,7 +100,7 @@ def _git_last_commit_epoch(repo: Path) -> int:
 def _git_remote_origin(repo: Path) -> str:
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), "remote", "get-url", "origin"],
+            [git_command(), "-C", str(repo), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
             timeout=2,

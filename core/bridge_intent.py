@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.bridge_reported import BadRequest, parse_day, parse_text
+from core.local_time import LOCAL_TZ
 
 MAX_BINDINGS = 50
 INTENT_FILE = "intent-capture.jsonl"
@@ -80,7 +81,7 @@ def _window(body: dict) -> Tuple[datetime, datetime]:
 
     start = parse_day(body["from"], "from") if body.get("from") is not None else None
     end = parse_day(body["to"], "to") if body.get("to") is not None else None
-    local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    local_tz = LOCAL_TZ
     # No start: the 7 days ending at `to` (or today), the span the week view opens on.
     if start is None:
         anchor = date.fromisoformat(end) if end else datetime.now(local_tz).date()

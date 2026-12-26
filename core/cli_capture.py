@@ -31,7 +31,6 @@ def capture(
     Merging is idempotent: the same session captured twice — or captured here
     and imported from an export — lands as one record, never two.
     """
-    from datetime import datetime, timezone
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -39,6 +38,7 @@ def capture(
 
     from core.analytics import get_date_range
     from core.config import load_profiles, resolve_projects_config_path
+    from core.local_time import LOCAL_TZ
     from core.session_capture import capture_device_evidence
     from outputs.terminal_theme import (
         CLR_VALUE_ORANGE,
@@ -47,7 +47,7 @@ def capture(
         STYLE_MUTED,
     )
 
-    local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    local_tz = LOCAL_TZ
     console = Console()
 
     read_home = Path(home).expanduser() if home else Path.home()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from core.local_time import on_own_offset
 from core.sources import session_is_presence_signal_only
 
 
@@ -40,7 +41,7 @@ def group_by_day(events, local_tz, exclude_keywords=None):
             detail_lower = event.get("detail", "").lower()
             if any(kw in detail_lower for kw in excl):
                 continue
-        local_ts = event["timestamp"].astimezone(local_tz)
+        local_ts = on_own_offset(event["timestamp"], local_tz)
 
         # Performance optimization: cache local day ISO string formatting.
         # Avoids repeated expensive .date().isoformat() calls on datetime.

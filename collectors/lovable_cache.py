@@ -26,7 +26,7 @@ from collectors.lovable_desktop import (
 )
 from collectors.lovable_merge import _merge_storage_events, is_plausible_lovable_project_uuid
 from core.chromium_cache import CODEC_REINSTALL_HINT, codec_available, read_cache_entry
-from core.config import gittan_data_dir, private_cache_root
+from core.config import cache_root, gittan_data_dir, private_cache_root
 from core.integration_keys import StoreError, write_private_json
 
 _PROJECTS_SEARCH_MARKER = "projects/search"
@@ -112,10 +112,13 @@ def _cache_files(cache_dir: Path) -> list[tuple[str, os.stat_result]]:
     return files
 
 
-def _title_index_path(home: Path) -> Path:
+def _index_data_dir(home: Path) -> Path:
     # The person's own home follows $GITTAN_HOME; any other home keeps its own index.
-    data_dir = gittan_data_dir() if Path(home) == Path.home() else gittan_data_dir(home)
-    return data_dir / "cache" / "lovable-titles.json"
+    return gittan_data_dir() if Path(home) == Path.home() else gittan_data_dir(home)
+
+
+def _title_index_path(home: Path) -> Path:
+    return cache_root(_index_data_dir(home)) / "lovable-titles.json"
 
 
 def _read_title_index(path: Path, cache_dir: Path) -> tuple[dict[str, tuple[str, float]], float]:
@@ -162,7 +165,7 @@ def load_lovable_project_titles(home: Path, *, raw_cache: dict | None = None) ->
     """UUID → display_name from cached ``projects/search`` responses.
 
     Opening every cache file takes tens of seconds on a well-used Mac, so the
-    titles are remembered in Gittan's data directory and only files changed
+    titles are remembered in Gittan's cache folder and only files changed
     since the last scan are read. The newest response wins, and a title stays
     known after Lovable has dropped its cache file.
 
@@ -186,7 +189,7 @@ def load_lovable_project_titles(home: Path, *, raw_cache: dict | None = None) ->
     # Without brotli the responses could not be read: scan again once it is there.
     if changed and codec_available()["brotli"]:
         try:
-            private_cache_root(index_path.parent.parent)
+            private_cache_root(_index_data_dir(home))
             write_private_json(
                 index_path,
                 {

@@ -7,6 +7,10 @@
   no log. Off by default, and it never changes hours or what is billable.
   `gittan doctor` warns when ActivityWatch has stopped recording. See
   `docs/sources/activitywatch-integration.md`.
+- Change: files that Gittan can build again, such as the last report for `gittan serve`,
+  are kept in the computer's cache folder (`~/Library/Caches/gittan` on a Mac) and no
+  longer in `~/.gittan`, which holds only what must not be lost. Existing files move by
+  themselves. With `$GITTAN_HOME` set they stay in that folder.
 - Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
   months back. Before, only Cursor's own logs were read, and those are gone within
   days. The text of a prompt is never used.

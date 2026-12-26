@@ -41,6 +41,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Optional
 
+from core.git_tool import git_command
+
 REPO_NAMES = ("gittan-hive", "briox-buddy")
 CODE_FOLDERS = (
     "Workspace/Project", "Workspace/Projects", "Workspace", "Projects", "projects", "Project",
@@ -100,7 +102,7 @@ def find_hive_source(gittan_home: Path, home: Optional[Path] = None, env: Option
 def clone_head(source: Path) -> Optional[str]:
     """The commit the clone has checked out, or None (no git, not a repository)."""
     try:
-        out = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"],
+        out = subprocess.run([git_command(), "-C", str(source), "rev-parse", "HEAD"],
                              capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None

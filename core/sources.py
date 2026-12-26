@@ -11,6 +11,7 @@ CALENDAR_SOURCE = "Calendar"
 GIT_COMMITS_SOURCE = "Git commits"
 LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
 CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
+GROK_BOT_SOURCE = "Grok Bot"
 
 SOURCE_ORDER = [
     "Claude Code CLI",
@@ -22,6 +23,7 @@ SOURCE_ORDER = [
     "Cursor",
     "Cursor (agent)",
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Antigravity",
     "Devin Desktop",
@@ -57,6 +59,7 @@ AI_SOURCES = {
     "Lovable (desktop)",
     LOVABLE_ACCOUNT_SOURCE,
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Codex IDE",
     "Conductor",
@@ -92,6 +95,7 @@ SOURCE_ROLES = {
     LOVABLE_ACCOUNT_SOURCE: DIRECT_WORK_EVIDENCE,
     # One event per run the person started; see collectors/cloud_agents.py.
     CLOUD_AGENTS_SOURCE: DIRECT_WORK_EVIDENCE,
+    GROK_BOT_SOURCE: DIRECT_WORK_EVIDENCE,
     "Claude.ai (web)": PASSIVE_CONTEXT,
     "Gemini (web)": PASSIVE_CONTEXT,
     "Gemini CLI": DIRECT_WORK_EVIDENCE,
@@ -153,7 +157,29 @@ PASSIVE_DURATION_SOURCES = frozenset(
 # change later (Lovable names a change when it is done, an agent is renamed or pushes
 # a branch) and work can be left out (a project switched off, an automatic run).
 # Copies from the saved log would count such work twice or bring it back.
-OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE})
+OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE})
+
+# Chats that are not tied to a folder or a customer. Without a project they say that
+# the person was at work, not for whom, so they never take time that other evidence
+# around them already places (core/domain.py::compute_sessions).
+OPEN_CHAT_SOURCES = frozenset({GROK_BOT_SOURCE, "Cursor (agent)"})
+
+
+def is_loose_chat(event: dict) -> bool:
+    """A chat message that nothing ties to a project."""
+    return event.get("source") in OPEN_CHAT_SOURCES and not has_project(event)
+
+
+def has_project(event: dict) -> bool:
+    return event.get("project") not in (None, "", "Uncategorized")
+
+
+def without_loose_chats(session_events: list) -> list:
+    """The events that decide a session's time: loose chats only when nothing has a project."""
+    if any(map(is_loose_chat, session_events)) and any(map(has_project, session_events)):
+        return [event for event in session_events if not is_loose_chat(event)]
+    return session_events
+
 
 # Attendance categories per GH-284.
 # Attended: user is present (IDE focus, browser, manual logs, meetings).
@@ -174,6 +200,7 @@ ATTENDED_SOURCES = {
     LOVABLE_ACCOUNT_SOURCE,
     # Each event is the start of a run, not the time the agent then worked alone.
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     "Chrome",
     "WordPress",
     "Apple Mail",
@@ -240,7 +267,7 @@ def session_is_presence_signal_only(events: list) -> bool:
     # Optimization (Bolt): Avoid set allocation and exit early on authorship events.
     # Offsets 'estimate_hours_by_day' phase overhead, keeping estimate runtime at 0.038s
     # on the 50k events synth dataset (worktree total: 1.668s vs v0.3.1 total: 2.963s).
-    for event in events:
+    for event in without_loose_chats(events):
         source = str(event.get("source") or "")
         if source and source not in PRESENCE_SIGNAL_SOURCES:
             return False

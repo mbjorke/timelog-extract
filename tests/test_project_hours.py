@@ -3,9 +3,9 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from core.domain import session_duration_hours
+from core.domain import compute_sessions, session_duration_hours
 from core.project_hours import allocate_session_hours_by_project, event_attribution_weight
-from core.sources import AI_SOURCES
+from core.sources import AI_SOURCES, session_is_presence_signal_only
 
 
 class ProjectHoursTests(unittest.TestCase):
@@ -297,6 +297,72 @@ class ProjectHoursTests(unittest.TestCase):
             split_wide.get("acme-news", 0.0),
             places=2,
         )
+
+    def test_chats_without_a_project_never_change_a_customers_hours(self):
+        base = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+
+        def event(minute, source, project, label=""):
+            anchors = {"anchors": {"label": label}} if label else {}
+            return {"source": source, "project": project, "detail": "x", "local_ts": base + timedelta(minutes=minute), **anchors}
+
+        def hours_of(events):
+            total = {}
+            for start, end, chunk in compute_sessions(events):
+                hours = session_duration_hours(chunk, start, end, 15, 5, AI_SOURCES)
+                split = allocate_session_hours_by_project(chunk, hours, session_duration_hours_fn=session_duration_hours)
+                self.assertAlmostEqual(sum(split.values()), hours)
+                for project, share in split.items():
+                    total[project] = total.get(project, 0.0) + share
+            return total
+
+        work = [event(m, "Cursor/Grok (cloud)", "portal", "Fix login") for m in (0, 10, 60, 70)]
+        work += [event(m, "GitHub", "bakery") for m in (20, 24)]
+        chats = [event(m, "Grok Bot", "Uncategorized", "Helper") for m in range(5, 120, 7)]
+        alone, beside = hours_of(work), hours_of(work + chats)
+        loose = beside.pop("Uncategorized")
+        self.assertEqual(set(alone), set(beside))
+        for project, hours in alone.items():
+            self.assertAlmostEqual(beside[project], hours)
+        self.assertGreater(loose, 0.5)
+
+        sorted_by_hand = [{**chat, "project": "bakery"} for chat in chats]
+        self.assertGreater(hours_of(work + sorted_by_hand)["bakery"], alone["bakery"])
+
+        # The web view gives a customer the whole session, so that must not grow either.
+        def spans(events):
+            return [(s, e, session_duration_hours(c, s, e, 15, 5, AI_SOURCES)) for s, e, c in compute_sessions(events)
+                    if any(event["project"] != "Uncategorized" for event in c)]
+
+        self.assertEqual(spans(work + chats), spans(work))
+        visit = [event(0, "WordPress", "bakery")]  # a shorter least time than a chat has
+        self.assertEqual(spans(visit + chats[:1]), spans(visit))
+
+    def test_a_chat_without_a_project_never_makes_presence_billable(self):
+        tab = {"source": "Lovable (desktop)", "project": "bakery"}
+        chat = {"source": "Grok Bot", "project": "Uncategorized"}
+        self.assertTrue(session_is_presence_signal_only([tab, chat]))
+        self.assertFalse(session_is_presence_signal_only([{**tab, "project": "Uncategorized"}, chat]))
+
+    def test_chats_without_a_project_make_sessions_of_their_own(self):
+        base = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+
+        def event(minute, source, project="Uncategorized"):
+            return {"source": source, "project": project, "local_ts": base + timedelta(minutes=minute), "n": minute}
+
+        def minutes(*events):
+            return [[e["n"] for e in chunk] for _start, _end, chunk in compute_sessions(list(events))]
+
+        chats = [event(m, "Grok Bot") for m in (0, 10, 20, 45, 55, 65)]
+        tabs = [event(m, "Chrome") for m in (5, 100)]
+        self.assertEqual(minutes(*chats, *tabs), [[0, 5, 10, 20], [45, 55, 65], [100]])
+        # Explicit blocks stay apart, as they do without chats.
+        blocks = [
+            {**event(200, "Calendar", "portal"), "span_end": base + timedelta(minutes=260)},
+            {**event(265, "Calendar"), "span_end": base + timedelta(minutes=320)},
+        ]
+        self.assertEqual(minutes(*blocks, chats[0]), [[0], [200], [265]])
+        # Close to other work they are listed in it; none of them bridges it.
+        self.assertEqual(minutes(*chats, *tabs, event(32, "GitHub", "portal")), [[0, 5, 10], [20, 32, 45], [55, 65], [100]])
 
 
 if __name__ == "__main__":

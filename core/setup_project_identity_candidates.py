@@ -16,6 +16,7 @@ from core.git_project_bootstrap import (
     discover_local_git_repos,
     parse_github_origin,
 )
+from core.git_tool import git_command
 from outputs.terminal_theme import STYLE_BORDER, STYLE_LABEL, STYLE_MUTED
 
 
@@ -209,7 +210,7 @@ def _activity_dot(epoch_ts: int) -> str:
 def _git_remote_origin(repo: Path) -> str:
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), "remote", "get-url", "origin"],
+            [git_command(), "-C", str(repo), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
             timeout=2,
@@ -225,7 +226,7 @@ def _git_remote_origin(repo: Path) -> str:
 def _git_last_commit_epoch(repo: Path) -> int:
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), "log", "-1", "--format=%ct"],
+            [git_command(), "-C", str(repo), "log", "-1", "--format=%ct"],
             capture_output=True,
             text=True,
             timeout=2,

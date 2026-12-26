@@ -41,6 +41,19 @@
   `~/Library/Safari/History.db` on macOS as passive browser context, the same
   class as Chrome. `--safari-source auto/on/off` (default `auto`) and
   `gittan doctor` report a missing database or Full Disk Access.
+- Feat: your own commits in the git repositories on this computer count as work, so a
+  new user's first week is not empty. No setup: Gittan looks in the usual code folders
+  and only counts commits by the repository's own `user.email`. A commit gives a few
+  minutes, not the hours behind it. An existing `timelog_projects.json` keeps this off
+  until you add `"git_commits": "on"`, so old weeks do not change.
+- Feat: Chrome history is read on Linux too, also from Flatpak, and from Chromium
+  (package or Snap). Before, Gittan only looked where Chrome keeps it on a Mac.
+- Fix: `gittan doctor` no longer talks about Full Disk Access outside a Mac, and does
+  not warn there about Screen Time, which only exists on a Mac.
+- Fix: the installer shows a plain path (`~/.local/bin/gittan`, not
+  `~/.local/share/../bin/gittan`) and no longer says that it takes a minute.
+- Fix: `gittan report --git` missed commits from the first and last day of a period,
+  depending on the time of day it was run.
 
 ## 0.9.0 - 2026-12-26
 

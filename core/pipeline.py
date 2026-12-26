@@ -70,6 +70,7 @@ def collect_all_events(
     collect_teams: Optional[Callable] = None,
     collect_grok_bot: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
+    collect_local_commits: Optional[Callable] = None,
     calendar_has_selection: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     all_events: List[Dict[str, Any]] = []
@@ -123,6 +124,7 @@ def collect_all_events(
         collect_teams=collect_teams,
         collect_grok_bot=collect_grok_bot,
         collect_figma=collect_figma,
+        collect_local_commits=collect_local_commits,
         home=home,
         calendar_has_selection=calendar_has_selection,
         figma_local_ready=figma_settings is not None,

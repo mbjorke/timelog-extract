@@ -424,6 +424,7 @@ def collect_runtime_events(
         collect_teams=runtime_collectors.collect_teams,
         collect_grok_bot=runtime_collectors.collect_grok_bot,
         collect_figma=runtime_collectors.collect_figma,
+        collect_local_commits=runtime_collectors.collect_local_commits,
         calendar_has_selection=bool(runtime_collectors.calendar_roles()),
     )
 

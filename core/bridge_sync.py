@@ -121,15 +121,11 @@ def _worklog_exists(
     return False
 
 
-def _has_git_repo(payload: dict[str, Any]) -> bool:
-    for profile in payload.get("projects") or []:
-        if not isinstance(profile, dict):
-            continue
-        raw = profile.get("git_repo")
-        if isinstance(raw, str) and raw.strip():
-            if _readable(Path(raw.strip()).expanduser()):
-                return True
-    return False
+def _counts_commits(payload: dict[str, Any], projects_config: Path, home: Path) -> bool:
+    from collectors.local_commits import commit_repos, local_commits_enabled
+
+    profiles = [p for p in payload.get("projects") or [] if isinstance(p, dict)]
+    return local_commits_enabled(projects_config) and bool(commit_repos(profiles, home))
 
 
 def _cursor_readable(user_home: Path) -> bool:
@@ -329,7 +325,7 @@ def discover_sync_sources(
     if _worklog_exists(payload, projects_config, workspace_root=workspace_root):
         add("timelog", "TIMELOG.md", "local", True, "Readable")
 
-    if _has_git_repo(payload):
-        add("git", "Git commits", "local", True, "Configured repos readable")
+    if _counts_commits(payload, projects_config, user_home):
+        add("git", "Git commits", "local", True, "Readable")
 
     return sources

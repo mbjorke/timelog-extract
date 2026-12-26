@@ -274,6 +274,7 @@ class SafariDoctorTests(unittest.TestCase):
         safari = next(row for row in captured if row[0] == "Safari")
         self.assertEqual(safari[1], "FAIL")
         self.assertIn("Full Disk Access required", _plain(safari[2]))
-        fix = fix_for("Safari", "fail", "Full Disk Access required")
+        with patch("core.doctor_json.sys.platform", "darwin"):  # Full Disk Access is a Mac setting
+            fix = fix_for("Safari", "fail", "Full Disk Access required")
         self.assertEqual(fix["key"], "full_disk_access")
         self.assertIn("Full Disk Access", fix["text"])

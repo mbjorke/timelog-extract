@@ -12,7 +12,7 @@ import typer
 
 from core.cli_app import app
 from core.cli_options import split_comma_separated_list
-from core.config import default_projects_config_option
+from core.config import default_projects_config_option, new_projects_config_payload
 from core.projects_lint import lint_projects_config
 from outputs.terminal_theme import (
     CLR_GREEN,
@@ -75,7 +75,7 @@ def projects(
             console.print(f"{FAIL_ICON} [{CLR_VALUE_ORANGE}]Error reading config: {e}[/{CLR_VALUE_ORANGE}]")
             raise typer.Exit(code=1) from e
     else:
-        data = {"projects": [], "worklog": "TIMELOG.md"}
+        data = new_projects_config_payload()
 
     def save():
         try:

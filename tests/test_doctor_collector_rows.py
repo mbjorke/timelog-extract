@@ -45,8 +45,11 @@ class DoctorCollectorRowsTests(unittest.TestCase):
 
             self.assertLess(labels.index("Claude Code CLI"), labels.index("Apple Mail"))
             self.assertLess(labels.index("Zed"), labels.index("Apple Mail"))
+            self.assertLess(labels.index("Apple Mail"), labels.index("Microsoft Teams"))
+            self.assertLess(labels.index("Microsoft Teams"), labels.index("Screen Time"))
             self.assertLess(labels.index("Apple Mail"), labels.index("Screen Time"))
-            self.assertLess(labels.index("Chrome"), labels.index("Screen Time"))
+            self.assertLess(labels.index("Chrome"), labels.index("Safari"))
+            self.assertLess(labels.index("Safari"), labels.index("Screen Time"))
 
     def test_missing_optional_sources_read_not_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -60,6 +63,19 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             self.assertEqual(rows["Gemini CLI"], "Not installed")
             self.assertEqual(rows["Claude Desktop"], "Not installed")
             self.assertEqual(rows["Figma"], "Not installed")
+            self.assertEqual(rows["Microsoft Teams"], "Not installed")
+
+    def test_broken_teams_history_is_not_reported_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            history = home / "Library" / "Application Support" / "Microsoft" / "Teams" / "History"
+            history.parent.mkdir(parents=True)
+            history.write_bytes(b"not a sqlite database")
+            rows = {
+                label: _plain(detail)
+                for label, _, detail in _capture_rows(home)
+            }
+            self.assertEqual(rows["Microsoft Teams"], "History found but query failed")
 
     def test_web_url_sources_require_chrome_history(self):
         with tempfile.TemporaryDirectory() as tmp:

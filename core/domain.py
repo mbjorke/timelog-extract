@@ -437,10 +437,18 @@ def compute_sessions(entries, gap_minutes=15):
     the user left between two entered blocks is not inferred work. A gap next
     to ordinary point evidence is bridged as before.
 
+    Teams meetings are scheduled context. They never start, extend, or bridge
+    a session: sessions are built from the other events, then each meeting
+    joins the first session within the gap, or stands alone as a point.
+
     Chats without a project never make the session of a project longer, or a
     customer would get their time. Those close to such a session are listed in it;
     the others make sessions of their own.
     """
+    meetings = [entry for entry in entries if is_teams_meeting(entry)]
+    if meetings:
+        work = [entry for entry in entries if not is_teams_meeting(entry)]
+        return _attach_meetings(compute_sessions(work, gap_minutes), meetings, gap_minutes)
     if not entries:
         return []
     sorted_entries = sorted(entries, key=lambda x: x["local_ts"])
@@ -506,6 +514,28 @@ def _group_sessions(sorted_entries, gap_minutes):
     return sessions
 
 
+def is_teams_meeting(event) -> bool:
+    return str(event.get("teams_kind") or "") == "meeting"
+
+
+def _attach_meetings(sessions, meetings, gap_minutes):
+    """Add meetings to nearby sessions without changing any session's bounds."""
+    gap = timedelta(minutes=gap_minutes)
+    out = [(start, end, list(events)) for start, end, events in sessions]
+    standalone = []
+    for meeting in meetings:
+        ts = meeting["local_ts"]
+        for start, end, events in out:
+            if start <= ts <= end or start - gap < ts < end + gap:
+                events.append(meeting)
+                break
+        else:
+            standalone.append((ts, ts, [meeting]))
+    for _start, _end, events in out:
+        events.sort(key=lambda event: event["local_ts"])
+    return sorted(out + standalone, key=lambda session: session[0])
+
+
 def session_duration_hours(
     session_events,
     start_ts,
@@ -515,6 +545,12 @@ def session_duration_hours(
     ai_sources,
 ):
     from core.sources import PASSIVE_CONTEXT, get_source_role
+
+    # Scheduled meetings are context: they add no time and never affect the floor.
+    if session_events:
+        session_events = [event for event in session_events if not is_teams_meeting(event)]
+        if not session_events:
+            return 0.0
 
     min_h = min_session_minutes / 60
     min_passive_h = min_session_passive_minutes / 60

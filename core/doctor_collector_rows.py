@@ -299,6 +299,50 @@ def _add_lovable_row(ctx: DoctorCollectorContext, codec_blocked: list[str]) -> N
         _row(ctx, "Lovable (desktop)", ctx.na_icon, "Not installed")
 
 
+def _add_safari_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.safari import detect_safari_history, safari_history_path
+
+    path, status = detect_safari_history(ctx.home)
+    if status == "Safari history is only available on macOS":
+        _row(ctx, "Safari", ctx.na_icon, status)
+        return
+    if status == "Full Disk Access required":
+        _row(ctx, "Safari", ctx.fail_icon, "Full Disk Access required")
+        return
+    if path is None:
+        # Missing DB: same probe wording as Chrome so doctor --json can tell
+        # "not found" from a permission failure.
+        doctor_check_db(ctx.table, safari_history_path(ctx.home), "Safari", "history_visits", ctx.check_style)
+        return
+    doctor_check_db(ctx.table, path, "Safari", "history_visits", ctx.check_style)
+
+
+def _add_teams_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.teams import detect_teams_install, teams_history_candidates
+
+    installed, reason = detect_teams_install(ctx.home)
+    history = teams_history_candidates(ctx.home)
+    readable = [path for path in history if sqlite_db_probe_ok(path, table_name="urls")]
+    if readable:
+        _row(ctx, "Microsoft Teams", ctx.ok_icon, "History readable")
+        return
+    if history:
+        _row(ctx, "Microsoft Teams", ctx.warn_icon, "History found but query failed")
+        return
+    if reason == "Full Disk Access required":
+        _row(ctx, "Microsoft Teams", ctx.fail_icon, "Full Disk Access required")
+        return
+    if installed:
+        _row(
+            ctx,
+            "Microsoft Teams",
+            ctx.warn_icon,
+            "Installed; no readable History yet (docs/runbooks/teams-source.md)",
+        )
+        return
+    _row(ctx, "Microsoft Teams", ctx.na_icon, "Not installed")
+
+
 def _add_calendar_row(ctx: DoctorCollectorContext) -> None:
     from collectors.calendar import detect_calendar_db
 
@@ -421,7 +465,9 @@ def add_collector_doctor_rows(
 
     # --- Passive context ---
     _add_apple_mail_row(ctx)
+    _add_teams_row(ctx)
     doctor_check_db(table, chrome_path, "Chrome", "urls", check_style)
+    _add_safari_row(ctx)
     _row_web_url_source(ctx, "WordPress", chrome_ok)
     _row_web_url_source(ctx, "Lovable (web)", chrome_ok)
     _add_lovable_row(ctx, codec_blocked)

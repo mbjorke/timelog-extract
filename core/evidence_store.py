@@ -489,6 +489,8 @@ def replay_into_events(
                 "replayed": True,
             }
         )
+        if rec.get("teams_kind"):
+            restored[-1]["teams_kind"] = rec["teams_kind"]
         # Older records do not say whether the page was mail or a calendar, so assume it was.
         if canon_source in WEB_PAGE_SOURCES and rec.get("private_title") is not False:
             restored[-1]["private_title"] = True
@@ -530,7 +532,13 @@ def _belongs_in_every_report(event: Dict[str, Any], collector_status: Dict[str, 
     source = event["source"]
     if source == GIT_COMMITS_SOURCE:
         return False
-    status = collector_status.get("Chrome" if source in WEB_PAGE_SOURCES else source) or {}
+    if source == "Safari":
+        status_key = "Safari"
+    elif source in WEB_PAGE_SOURCES:
+        status_key = "Chrome"
+    else:
+        status_key = source
+    status = collector_status.get(status_key) or {}
     return bool(status.get("enabled", True) or status.get("failed"))
 
 

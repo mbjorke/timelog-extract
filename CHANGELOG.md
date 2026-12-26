@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists
+  the time no session covers, with app and window title, for work in apps that leave
+  no log. Off by default, and it never changes hours or what is billable.
+  `gittan doctor` warns when ActivityWatch has stopped recording. See
+  `docs/sources/activitywatch-integration.md`.
 - Change: files that Gittan can build again, such as the last report for `gittan serve`,
   are kept in the computer's cache folder (`~/Library/Caches/gittan` on a Mac) and no
   longer in `~/.gittan`, which holds only what must not be lost. Existing files move by
@@ -20,10 +25,19 @@
   sessions of their own, which wait for you to sort them.
 - Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
   keep a copy without git.
-- Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
-  placeholder that opens the install dialog. Git commits are then simply not read.
 - Feat: `gittan doctor` says so when you have code projects but no git, and the web
   view can open Apple's install dialog for it. Without code projects it stays quiet.
+- Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
+  placeholder that opens the install dialog. Git commits are then simply not read.
+- Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
+  local classic and new-Teams History titles and timestamps, and optional Graph
+  chat topics and meeting subjects when `TEAMS_ACCESS_TOKEN` is set. Message
+  bodies are never collected. `gittan doctor` reports install, History, and
+  token state. See `docs/runbooks/teams-source.md`.
+- Feat: Safari history is a source (`safari` / `Safari`). Gittan reads
+  `~/Library/Safari/History.db` on macOS as passive browser context, the same
+  class as Chrome. `--safari-source auto/on/off` (default `auto`) and
+  `gittan doctor` report a missing database or Full Disk Access.
 
 ## 0.9.0 - 2026-12-26
 

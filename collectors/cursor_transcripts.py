@@ -50,6 +50,8 @@ _MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct N
 _NOT_TYPED = ("<task-notification", "<task_notification", "<system_notification", "<system-notification")
 #: The slug of a chat that was started without a folder.
 _NO_FOLDER = "empty-window"
+#: A stored message closer than this to a timed prompt in the same chat is that prompt.
+_SAME_PROMPT = timedelta(minutes=2)
 #: A prompt closer than this to one the logs gave for the same project adds nothing.
 _SAME_WORK = timedelta(minutes=5)
 
@@ -188,9 +190,13 @@ def collect_cursor_transcripts(
     in_table = [c for chat, c in composers.items() if c.get(MESSAGES_STORED) and chat not in by_agents]
     stored, not_typed = stored_prompt_times(cursor_state_db_path(home), in_table, dt_from, dt_to)
     chats = read_prompt_times(home, dt_from, dt_to, local_tz, created, by_agents, not_typed)
-    for chat_id, times in stored.items():
-        # Older transcripts have no times, and some chats have no transcript.
-        chats.setdefault(chat_id, (_NO_FOLDER, times))
+    if stored:
+        # Older prompts have no time in the transcript, also in chats that went on later.
+        slugs = {path.stem: slug for slug, path in transcript_files(home) if slug != _NO_FOLDER}
+        for chat_id, sent_at in stored.items():
+            slug, timed = chats.get(chat_id, (slugs.get(chat_id, _NO_FOLDER), []))
+            timed = sorted(timed)
+            chats[chat_id] = (slug, timed + [sent for sent in sent_at if not _near(sent, timed, _SAME_PROMPT)])
     if not chats:
         return [], set()
     folders = [*load_cursor_workspaces(home).values(), *map(_composer_workspace_path, composers.values())]
@@ -227,6 +233,6 @@ def collect_cursor_transcripts(
     return results, given
 
 
-def _near(sent: datetime, logged: List[datetime]) -> bool:
-    at = bisect_left(logged, sent - _SAME_WORK)
-    return at < len(logged) and logged[at] <= sent + _SAME_WORK
+def _near(sent: datetime, others: List[datetime], within: timedelta = _SAME_WORK) -> bool:
+    at = bisect_left(others, sent - within)
+    return at < len(others) and others[at] <= sent + within

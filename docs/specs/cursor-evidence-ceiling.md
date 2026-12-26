@@ -51,7 +51,8 @@ them) and subagents are left out. `cursorDiskKV` holds each message:
   `isSimulatedMsg` (Cursor wrote it)
 
 `collectors/cursor_messages.py` gives one event per message a person sent, for
-chats whose transcript has no times. Messages a fork copied and minutes with more
+prompts whose transcript has no time, also in a chat that went on after transcripts
+got them (closer than two minutes is the same prompt). Messages a fork copied and minutes with more
 than five messages (chats rewritten in bulk) are left out. The bursts below are
 not used for these chats.
 

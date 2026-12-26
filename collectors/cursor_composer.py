@@ -370,7 +370,8 @@ def classify_composer_conversation(
 ) -> ComposerAttribution:
     """Classify a conversation from title first, workspace only as fallback.
 
-    Title and workspace+git are scored as independent passes. When the title
+    Title and workspace are scored as independent passes; git context is asked
+    only when the folder itself matches nothing. When the title
     matches a real project, that project wins even if the focused window's
     path matches another profile — so continuing a thread elsewhere does not
     silently move hours across customers (#544).
@@ -379,18 +380,17 @@ def classify_composer_conversation(
     title_text = str(title or "").strip()
     workspace = _composer_workspace_path(composer) or str(workspace_path or "").strip()
     git_text, _branch = _composer_git_context(composer)
-    workspace_haystack = " ".join(part for part in (workspace, git_text) if part)
 
     title_project = (
         classify_project(title_text, profiles) if title_text else fallback
     )
-    workspace_project = (
-        classify_project(workspace_haystack, profiles) if workspace_haystack else fallback
-    )
     if not title_project:
         title_project = fallback
-    if not workspace_project:
-        workspace_project = fallback
+    # The folder goes before repos and branches: a branch can be named after another project.
+    workspace_project = fallback
+    for haystack in (workspace, " ".join(part for part in (workspace, git_text) if part)):
+        if haystack and workspace_project == fallback:
+            workspace_project = classify_project(haystack, profiles) or fallback
 
     if title_project != fallback:
         competing = (

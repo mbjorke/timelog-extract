@@ -134,6 +134,38 @@ class ComposerTableTests(unittest.TestCase):
         self.transcript("typed", "<user_query>hello</user_query>")
         self.assertEqual(self.events(), [("Offer page", 7)])
 
+    def test_a_chat_that_went_on_after_transcripts_got_times_keeps_its_older_prompts(self):
+        self.chat("typed", name="Offer page")
+        self.messages("typed", (0, "first"), (20, "second"), (60, "third"))
+        timed = "<timestamp>Monday, Dec 7, 2026, 10:01 AM (UTC)</timestamp>\n<user_query>third</user_query>"
+        self.transcript("typed", "<user_query>first</user_query>", "<user_query>second</user_query>", timed)
+        self.assertEqual(self.events(), [("Offer page", 0), ("Offer page", 20), ("Offer page", 61)])
+
+    def projects(self):
+        def classify(text, _profiles):
+            return next((p for word, p in (("shop", "Shop"), ("portal", "Portal")) if word in str(text)), "Uncategorized")
+
+        return [e["project"] for e in collect_cursor([], *DAY, self.home, timezone.utc, classify, _make_event)]
+
+    def test_the_folder_goes_before_repos_and_branches(self):
+        repos = [{"repoPath": "/work/portal", "branches": [{"branchName": "like-the-shop"}]}]
+        self.chat("typed", name="Offer page", trackedGitRepos=repos)
+        self.messages("typed", (0, "a"))
+        self.assertEqual(self.projects(), ["Portal"])
+
+    def test_the_transcripts_folder_is_used_when_the_table_has_none(self):
+        repos = [{"repoPath": "/work/portal"}, {"repoPath": "/work/shop"}]
+        self.chat("typed", name="Offer page", trackedGitRepos=repos, workspaceIdentifier={})
+        self.messages("typed", (0, "a"))
+        self.transcript("typed", "<user_query>a</user_query>")
+        self.assertEqual(self.projects(), ["Portal"])
+
+    def test_repos_still_tell_the_project_when_the_folder_does_not(self):
+        uri = {"fsPath": "/work/misc"}
+        self.chat("typed", name="Offer page", trackedGitRepos=[{"repoPath": "/work/shop"}], workspaceIdentifier={"uri": uri})
+        self.messages("typed", (0, "a"))
+        self.assertEqual(self.projects(), ["Shop"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,13 +1,16 @@
 """The person's own clock across a clock change (``core.local_time.LOCAL_TZ``)."""
 
 import os
+import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 from core.analytics import get_date_range, group_by_day
 from core.domain import compute_sessions
+from core.evidence_store import capture_events, replay_into_events
 from core.local_time import LOCAL_TZ
 
 SUMMER, WINTER = timedelta(hours=3), timedelta(hours=2)
@@ -47,6 +50,37 @@ class LocalZoneTests(unittest.TestCase):
             (entries,) = group_by_day(events, LOCAL_TZ).values()
             ((start, end, _events),) = compute_sessions(entries, gap_minutes=15)
             self.assertEqual(end - start, timedelta(minutes=10))
+
+    def test_a_line_an_older_version_saved_an_hour_late_is_not_counted_again(self):
+        def line(hour, text="offer page"):
+            at = datetime(2026, 7, 6, hour, 0, tzinfo=timezone.utc)
+            return {"source": "TIMELOG.md", "timestamp": at, "detail": text, "project": "Alpha"}
+
+        def hours(live):
+            window = datetime(2026, 7, 6, tzinfo=timezone.utc), datetime(2026, 7, 7, tzinfo=timezone.utc)
+            events, _restored = replay_into_events(live, *window, base_dir=base)
+            return sorted((e["timestamp"].hour, e["detail"]) for e in events)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "evidence"
+            saved = [line(8), line(9), line(12, "gone from its source")]
+            capture_events(saved, base_dir=base, captured_at="2026-12-20T10:00:00+00:00")
+            # Really at 7 and 8. The last one is all there is, so it stays.
+            right = [line(7), line(8)]
+            self.assertEqual(hours(right), [(7, "offer page"), (8, "offer page"), (12, "gone from its source")])
+            capture_events([line(7)], base_dir=base, captured_at="2026-12-27T10:00:00+00:00")
+            self.assertIn((7, "offer page"), hours([]))
+            self.assertNotIn((8, "offer page"), hours([]))
+
+    def test_a_record_saved_in_the_same_half_of_the_year_is_kept(self):
+        def at(hour):
+            return {"source": "TIMELOG.md", "timestamp": datetime(2026, 7, 6, hour, tzinfo=timezone.utc), "detail": "x", "project": "A"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "evidence"
+            capture_events([at(8)], base_dir=base, captured_at="2026-07-07T10:00:00+00:00")
+            window = at(0)["timestamp"], at(23)["timestamp"]
+            self.assertEqual(replay_into_events([at(7)], *window, base_dir=base)[1], 1)
 
 
 if __name__ == "__main__":

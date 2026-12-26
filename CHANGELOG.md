@@ -29,7 +29,8 @@
   neither take time from a customer nor add to it. Away from other work they make
   sessions of their own, which wait for you to sort them.
 - Fix: reports made in winter showed summer work an hour early, and work just after
-  midnight on the day before. Each day now has the clock it had then.
+  midnight on the day before. Each day now has the clock it had then. Lines from
+  `TIMELOG.md` land beside the work they describe, so some older months get fewer hours.
 - Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
   keep a copy without git.
 - Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`

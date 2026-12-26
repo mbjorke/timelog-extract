@@ -108,6 +108,28 @@ class PresenceBracketingTests(unittest.TestCase):
         # Authorship body stays billable; only the capped edges are presence.
         self.assertAlmostEqual(day["presence_hours"], 20.0 / 60.0, places=3)
 
+    def test_chats_without_a_project_never_change_the_others(self):
+        def at(hour, minute):
+            return datetime(2026, 7, 9, hour, minute, tzinfo=timezone.utc)
+
+        work = (at(10, 0), at(11, 0), [{"source": "WordPress", "project": "acme"}])
+        chat = {"source": "Grok Bot", "project": "Uncategorized"}
+        before, after = (at(9, 40), at(9, 40), [chat]), (at(11, 20), at(11, 20), [chat])
+
+        def bracketed(*sessions):
+            result = apply_presence_bracketing(
+                {"2026-07-09": {"sessions": list(sessions), "hours": 1.0}},
+                [(at(9, 30), at(11, 30))],
+                session_duration_hours_fn=_duration,
+                min_session_minutes=15,
+                min_session_passive_minutes=5,
+            )
+            return [(s[0], s[1]) for s in result.overall_days["2026-07-09"]["sessions"]]
+
+        [alone] = bracketed(work)
+        self.assertLess(alone[0], work[0])
+        self.assertEqual(bracketed(before, work, after), [before[:2], alone, after[:2]])
+
     def test_does_not_invent_sessions_from_presence_alone(self):
         overall = {"2026-07-09": {"sessions": [], "hours": 0.0}}
         presence = [

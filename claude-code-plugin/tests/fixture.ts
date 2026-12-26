@@ -124,6 +124,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": ""
     },
+    "Grok Bot": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Not installed"
+    },
     "Lovable (account)": {
       "enabled": false,
       "events": 0,

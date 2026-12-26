@@ -2,9 +2,37 @@
 
 ## Unreleased
 
+- Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
+  months back. Before, only Cursor's own logs were read, and those are gone within
+  days. The text of a prompt is never used.
+- Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
+  the newest 200 per bot, so each report saves their times (never what they say) in
+  `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
+  day without a link to a repository waits for you to sort it.
+- Fix: `gittan intent` keeps your choices where reports read them, also when
+  `GITTAN_HOME` points somewhere else.
+- Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
+  neither take time from a customer nor add to it. Away from other work they make
+  sessions of their own, which wait for you to sort them.
+
+## 0.9.0 - 2026-12-26
+
+- Feat: Figma is a source. Gittan reads Figma Desktop `settings.json` for file
+  titles and timestamps, and optional `FIGMA_TOKEN` for version history. Design
+  document contents, comments, and desktop login tokens are never read. See
+  `docs/sources/figma.md`.
+- Feat: Gittan remembers which hours were invoiced, with text, price and where they
+  went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
+  are left out of the next NoCFO draft and of `gittan_invoice_basis`.
+- Fix: a NoCFO draft for one week and then one for the whole month no longer puts
+  that week on two invoices.
+- Feat: `/__gittan/invoiced` makes a work report as PDF for hours you invoice in
+  another system, and takes it back if you change your mind.
 - Fix: hours approved before a project was renamed count again. When the earlier name
   is among the project's `aliases`, they are in the invoice basis and drafts under the
   name it has now, and Gittan no longer asks about those days a second time.
+- Upgrading: `gittan serve` fetches web view 0.4.0 by itself when an older one is
+  installed.
 - Feat: `gittan lovable connect` signs in to your own Lovable account in the
   browser (read-only, on any Lovable plan) and counts the work in your Lovable
   projects, also what you did on the phone or another computer. Each prompt you
@@ -21,18 +49,6 @@
   stored. Agents a program started, such as reviewers of every pull request, are
   kept apart from your hours and listed per project in the web view. See
   `docs/runbooks/cloud-agents.md`.
-- Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
-  months back. Before, only Cursor's own logs were read, and those are gone within
-  days. The text of a prompt is never used.
-- Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
-  the newest 200 per bot, so each report saves their times (never what they say) in
-  `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
-  day without a link to a repository waits for you to sort it.
-- Fix: `gittan intent` keeps your choices where reports read them, also when
-  `GITTAN_HOME` points somewhere else.
-- Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
-  neither take time from a customer nor add to it. Away from other work they make
-  sessions of their own, which wait for you to sort them.
 - Fix: comparing with Toggl for a period more than three months back no longer
   says that Toggl is not answering. Toggl refuses such days, and
   `/__gittan/toggl-entries` now says so with `too_old` and the first day it has.

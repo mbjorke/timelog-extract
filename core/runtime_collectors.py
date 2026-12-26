@@ -6,7 +6,11 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from collectors import calendar as calendar_collector, lovable_desktop as lovable_desktop_collector
+from collectors import (
+    calendar as calendar_collector,
+    figma as figma_collector,
+    lovable_desktop as lovable_desktop_collector,
+)
 from core.noise_profiles import DEFAULT_LOVABLE_NOISE_PROFILE, DEFAULT_NOISE_PROFILE
 
 
@@ -463,4 +467,15 @@ class RuntimeCollectors:
             self.classify_project,
             self.make_event,
             calendar_roles=self.calendar_roles(),
+        )
+
+    def collect_figma(self, profiles, dt_from, dt_to):
+        return figma_collector.collect_figma(
+            profiles,
+            dt_from,
+            dt_to,
+            self.home,
+            self.classify_project,
+            self.make_event,
+            args=self.cli_args,
         )

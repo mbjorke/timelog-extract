@@ -14,7 +14,8 @@ recorded or requested draft IDs (strictly read-only).
 ``/__gittan/intent`` lists unattributed chat sessions and binds one to a
 project, in the same log as ``gittan intent`` (``core/bridge_intent.py``).
 ``/__gittan/block-edits`` keeps corrected clock times and invoice text for one
-block (``core/bridge_block_edits.py``).
+block (``core/bridge_block_edits.py``). ``/__gittan/invoiced`` keeps which hours were
+invoiced and makes the work report PDF (``core/bridge_invoiced.py``).
 ``/__gittan/project-totals`` sums confirmed and detected-max hours per project
 from files on disk (``core/project_totals.py``). ``/__gittan/summarize`` runs
 the person's own configured AI command (``core/summarize.py``).
@@ -60,7 +61,7 @@ from core.bridge_reported import BadRequest, reported_set, reported_show
 from core.bridge_sync import discover_sync_sources, resolve_calendar_names
 from core.bridge_unmapped import clear_cache as clear_unmapped_cache, handle_unmapped
 from core.config import gittan_data_dir, load_projects_config_payload
-from core.customer_files import load_customers
+from core.customer_files import billing_layer
 
 ROUTE_PREFIX = "/__gittan/"
 # Read-only routes answered on GET (see handle_get).
@@ -201,28 +202,14 @@ def report_args(body: dict, *, calendar_names: str = "") -> list[str]:
 
 
 def build_billing(projects_config: Path, data_dir: Optional[Path] = None) -> dict:
-    customers, problems = load_customers(data_dir)
-    project_to_customer: dict[str, str] = {}
     try:
-        payload = load_projects_config_payload(projects_config)
+        payload, problem = load_projects_config_payload(projects_config), None
     except (OSError, ValueError) as exc:
-        payload = {"projects": []}
-        problems.append(f"{projects_config.name}: {exc}")
-    for profile in payload.get("projects", []):
-        if not isinstance(profile, dict):
-            continue
-        customer = str(profile.get("customer") or "").strip()
-        if not customer:
-            continue
-        for key in (profile.get("name"), profile.get("project_id"), profile.get("canonical_project")):
-            if key:
-                project_to_customer[str(key)] = customer
-    return {
-        "schema_version": "1",
-        "customers": [c.as_dict() for c in customers],
-        "projectToCustomer": project_to_customer,
-        "problems": problems,
-    }
+        payload, problem = {"projects": []}, f"{projects_config.name}: {exc}"
+    layer = billing_layer(payload, data_dir)
+    if problem:
+        layer["problems"].append(problem)
+    return layer
 
 
 # --- policy --------------------------------------------------------------------
@@ -486,6 +473,16 @@ def handle(route: str, body: dict, config: BridgeConfig) -> tuple[int, dict]:
         return handle_block_edits(
             body,
             billing=lambda: build_billing(config.projects_config, config.data_dir),
+            data_dir=config.data_dir,
+            lock=config.lock,
+        )
+    if route == "invoiced":
+        from core.bridge_invoiced import handle_invoiced
+
+        return handle_invoiced(
+            body,
+            billing=lambda: build_billing(config.projects_config, config.data_dir),
+            projects=lambda: load_projects_config_payload(config.projects_config).get("projects") or [],
             data_dir=config.data_dir,
             lock=config.lock,
         )

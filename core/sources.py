@@ -38,6 +38,7 @@ SOURCE_ORDER = [
     "Apple Mail",
     TEAMS_SOURCE,
     "Chrome",
+    "Safari",
     "WordPress",
     LOVABLE_ACCOUNT_SOURCE,
     "Lovable (web)",
@@ -49,8 +50,9 @@ SOURCE_ORDER = [
     CALENDAR_SOURCE,
 ]
 
-#: Sources read from Chrome's history: their detail is a page title, and `--chrome-source` switches them.
-WEB_PAGE_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+#: Browser page sources: detail is a page title. Chrome-derived rows follow `--chrome-source`;
+#: Safari follows `--safari-source`.
+WEB_PAGE_SOURCES = frozenset({"Chrome", "Safari", "WordPress", "Lovable (web)"})
 
 AI_SOURCES = {
     "Claude Code CLI",
@@ -119,6 +121,7 @@ SOURCE_ROLES = {
     # WordPress / Lovable (web) are derived from Chrome; still passive_context,
     # but project_hours may give them span-capable weight.
     "Chrome": PASSIVE_CONTEXT,
+    "Safari": PASSIVE_CONTEXT,
     "WordPress": PASSIVE_CONTEXT,
     "Lovable (web)": PASSIVE_CONTEXT,
     "Lovable (desktop)": PASSIVE_CONTEXT,
@@ -141,6 +144,7 @@ SOURCE_ROLES = {
 SOURCE_ALIASES = {
     "Windsurf": "Devin Desktop",
     "git-commit": "Git commits",
+    "safari": "Safari",
     "Teams": TEAMS_SOURCE,
     "teams": TEAMS_SOURCE,
 }
@@ -211,6 +215,7 @@ ATTENDED_SOURCES = {
     CLOUD_AGENTS_SOURCE,
     GROK_BOT_SOURCE,
     "Chrome",
+    "Safari",
     "WordPress",
     "Apple Mail",
     TEAMS_SOURCE,

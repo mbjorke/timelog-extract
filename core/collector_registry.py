@@ -52,6 +52,8 @@ def build_collector_specs(
     worklog_paths: Path | list[Path],
     *,
     chrome_history_exists: bool,
+    safari_enabled: bool = False,
+    safari_reason: Optional[str] = None,
     lovable_desktop_history_exists: bool,
     mail_root: Optional[Path],
     mail_msg: str,
@@ -61,6 +63,7 @@ def build_collector_specs(
     collect_claude_ai_urls: Callable,
     collect_gemini_web_urls: Callable,
     collect_chrome: Callable,
+    collect_safari: Optional[Callable] = None,
     collect_lovable_desktop: Callable,
     collect_gemini_cli: Callable,
     collect_copilot_cli: Callable,
@@ -128,6 +131,24 @@ def build_collector_specs(
             reason="Consent/source setting disabled"
             if not chrome_enabled
             else (None if chrome_history_exists else "Chrome history database not found"),
+        ),
+        *(
+            [
+                CollectorSpec(
+                    "Safari",
+                    lambda profiles, start, end: collect_safari(
+                        profiles,
+                        start,
+                        end,
+                        collapse_minutes=getattr(args, "chrome_collapse_minutes", 12),
+                    ),
+                    "visits",
+                    enabled=safari_enabled,
+                    reason=safari_reason,
+                )
+            ]
+            if collect_safari is not None
+            else []
         ),
         CollectorSpec(
             "Lovable (desktop)",

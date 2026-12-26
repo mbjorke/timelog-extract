@@ -19,7 +19,7 @@ from core.sources import AI_SOURCES, session_is_presence_signal_only, without_lo
 # operator day that shows the failure mode (see event_attribution_weight docstring).
 _HIGH_SIGNAL_MIN_WEIGHT = 5.0
 # Teams visits are page views too: going back to one chat ten times is one hint, not ten.
-_BROWSER_TAB_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)", "Microsoft Teams"})
+_BROWSER_TAB_SOURCES = frozenset({"Chrome", "Safari", "WordPress", "Lovable (web)", "Microsoft Teams"})
 
 
 def event_attribution_weight(event: dict) -> float:
@@ -53,7 +53,8 @@ def event_attribution_weight(event: dict) -> float:
     4       Lovable (desktop)      Strong but not Tier A (idle Electron pings)
     3       WordPress, AI tools    Span-capable browser / agent context
     2       Lovable (web), other   Weaker browser signal than WP / desktop
-    0       Chrome, Teams meeting  Project hint only; never owns duration
+    0       Chrome, Safari,        Project hint only; never owns duration
+            Teams meeting
     ======  =====================  ===========================================
     """
     if is_teams_meeting(event):
@@ -73,7 +74,7 @@ def event_attribution_weight(event: dict) -> float:
         return 2.0
     if source in AI_SOURCES:
         return 3.0
-    if source == "Chrome":
+    if source in {"Chrome", "Safari"}:
         return 0.0
     return 2.0
 

@@ -532,7 +532,13 @@ def _belongs_in_every_report(event: Dict[str, Any], collector_status: Dict[str, 
     source = event["source"]
     if source == GIT_COMMITS_SOURCE:
         return False
-    status = collector_status.get("Chrome" if source in WEB_PAGE_SOURCES else source) or {}
+    if source == "Safari":
+        status_key = "Safari"
+    elif source in WEB_PAGE_SOURCES:
+        status_key = "Chrome"
+    else:
+        status_key = source
+    status = collector_status.get(status_key) or {}
     return bool(status.get("enabled", True) or status.get("failed"))
 
 

@@ -12,6 +12,7 @@ idiom repeated in five places is one that belonged written down once.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
@@ -29,6 +30,10 @@ class SystemTimezone(tzinfo):
     Python compares and subtracts two times with the same ``tzinfo`` by their clock
     faces. Use :func:`on_own_offset` for times whose distance matters.
     """
+
+    def __repr__(self) -> str:
+        """The same in every run and all year: stored days are kept under it (``core.stored_days``)."""
+        return f"SystemTimezone({'/'.join(time.tzname)})"
 
     def _local(self, dt: datetime) -> datetime:
         try:

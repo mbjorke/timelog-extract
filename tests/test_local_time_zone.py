@@ -30,6 +30,9 @@ class LocalZoneTests(unittest.TestCase):
             there = datetime(2026, month, 5, 9, 0, tzinfo=timezone.utc).astimezone(LOCAL_TZ)
             self.assertEqual((there.utcoffset(), there.tzname(), there.hour), (offset, name, 9 + offset.seconds // 3600))
 
+    def test_its_name_is_the_same_in_every_run(self):
+        self.assertEqual(str(LOCAL_TZ), "SystemTimezone(EET/EEST)")
+
     def test_every_moment_around_the_changes_comes_back_the_same(self):
         for change in (datetime(2026, 3, 29, 1, tzinfo=timezone.utc), datetime(2026, 10, 25, 1, tzinfo=timezone.utc)):
             for quarter in range(-16, 16):

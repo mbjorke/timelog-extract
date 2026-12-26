@@ -8,6 +8,7 @@ FIGMA_SOURCE = "Figma"
 FIGMA_SOURCE_ID = "figma"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
+TEAMS_SOURCE = "Microsoft Teams"
 GIT_COMMITS_SOURCE = "Git commits"
 LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
 CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
@@ -35,7 +36,9 @@ SOURCE_ORDER = [
     "Zed",
     WORKLOG_SOURCE,
     "Apple Mail",
+    TEAMS_SOURCE,
     "Chrome",
+    "Safari",
     "WordPress",
     LOVABLE_ACCOUNT_SOURCE,
     "Lovable (web)",
@@ -47,8 +50,9 @@ SOURCE_ORDER = [
     CALENDAR_SOURCE,
 ]
 
-#: Sources read from Chrome's history: their detail is a page title, and `--chrome-source` switches them.
-WEB_PAGE_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+#: Browser page sources: detail is a page title. Chrome-derived rows follow `--chrome-source`;
+#: Safari follows `--safari-source`.
+WEB_PAGE_SOURCES = frozenset({"Chrome", "Safari", "WordPress", "Lovable (web)"})
 
 AI_SOURCES = {
     "Claude Code CLI",
@@ -117,17 +121,22 @@ SOURCE_ROLES = {
     # WordPress / Lovable (web) are derived from Chrome; still passive_context,
     # but project_hours may give them span-capable weight.
     "Chrome": PASSIVE_CONTEXT,
+    "Safari": PASSIVE_CONTEXT,
     "WordPress": PASSIVE_CONTEXT,
     "Lovable (web)": PASSIVE_CONTEXT,
     "Lovable (desktop)": PASSIVE_CONTEXT,
     # Design-tool authorship: local lastModified / API versions, not Chrome visits.
     FIGMA_SOURCE: DIRECT_WORK_EVIDENCE,
     "Apple Mail": PASSIVE_CONTEXT,
+    TEAMS_SOURCE: PASSIVE_CONTEXT,
     CALENDAR_SOURCE: SCHEDULED_CONTEXT,
     "Screen Time": COVERAGE_COMPARATOR,
     # Opt-in presence buffer (read-only, timestamps only); see
     # core/timely_memory.py. Comparator context, never billable input.
     "Timely Memory": COVERAGE_COMPARATOR,
+    # Opt-in app, title and idle data; see core/activitywatch.py. Shown beside the
+    # report, never part of it.
+    "ActivityWatch": COVERAGE_COMPARATOR,
 }
 
 # Legacy display names that must keep the same role / attendance semantics as
@@ -135,6 +144,9 @@ SOURCE_ROLES = {
 SOURCE_ALIASES = {
     "Windsurf": "Devin Desktop",
     "git-commit": "Git commits",
+    "safari": "Safari",
+    "Teams": TEAMS_SOURCE,
+    "teams": TEAMS_SOURCE,
 }
 
 
@@ -171,7 +183,8 @@ def is_loose_chat(event: dict) -> bool:
 
 
 def has_project(event: dict) -> bool:
-    return event.get("project") not in (None, "", "Uncategorized")
+    """Says whom the time was for. A scheduled Teams meeting does not: it is only context."""
+    return event.get("teams_kind") != "meeting" and event.get("project") not in (None, "", "Uncategorized")
 
 
 def without_loose_chats(session_events: list) -> list:
@@ -202,8 +215,10 @@ ATTENDED_SOURCES = {
     CLOUD_AGENTS_SOURCE,
     GROK_BOT_SOURCE,
     "Chrome",
+    "Safari",
     "WordPress",
     "Apple Mail",
+    TEAMS_SOURCE,
     "Claude.ai (web)",
     "Gemini (web)",
     "Claude Desktop",

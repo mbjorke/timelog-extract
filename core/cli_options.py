@@ -46,6 +46,7 @@ class TimelogRunOptions:
     source_strategy: str = "auto"
     screen_time: str = "auto"
     timely_memory_source: str = "off"
+    activitywatch_source: str = "off"
     # GH-332 Slice 2: extend evidenced sessions into adjacent Timely Memory
     # presence (capped). Requires timely_memory_source=on. Off by default.
     presence_bracket: str = "off"
@@ -65,10 +66,14 @@ class TimelogRunOptions:
     include_agent_billable: bool = False
     include_presence_billable: bool = False
     chrome_source: str = "on"
+    safari_source: str = "auto"
+    safari_history: Optional[str] = None
     mail_source: str = "auto"
     github_source: str = "auto"
     figma_source: str = "auto"
     calendar_source: str = "off"
+    teams_source: str = "auto"
+    teams_access_token: Optional[str] = None
     git_source: bool = False
     calendar_names: Optional[str] = None
     github_user: Optional[str] = None

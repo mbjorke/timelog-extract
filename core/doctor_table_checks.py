@@ -13,7 +13,7 @@ from rich.table import Table
 from core.sqlite_backup import sqlite_db_check_detail, temp_sqlite_copy
 
 # Doctor probes only fixed Chrome/Screen Time tables; identifiers are not parameterized in SQLite.
-_DOCTOR_SQL_TABLES = frozenset({"urls", "ZOBJECT"})
+_DOCTOR_SQL_TABLES = frozenset({"urls", "ZOBJECT", "history_visits"})
 
 
 @dataclass(frozen=True)

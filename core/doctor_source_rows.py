@@ -261,6 +261,55 @@ def add_figma_doctor_row(table: Table, figma_source: str, home=None) -> None:
         )
 
 
+def add_teams_doctor_row(table: Table, teams_source: str, home=None) -> None:
+    """Append Microsoft Teams Graph/token status. Never prints the token."""
+    from pathlib import Path
+
+    from collectors.teams import (
+        resolve_teams_access_token,
+        teams_history_candidates,
+        teams_source_enabled,
+    )
+    from core.doctor_table_checks import sqlite_db_probe_ok
+
+    args = argparse.Namespace(teams_source=teams_source)
+    home = Path(home) if home is not None else Path.home()
+    enabled, reason = teams_source_enabled(args, home=home)
+    history_ok = any(
+        sqlite_db_probe_ok(path, table_name="urls") for path in teams_history_candidates(home)
+    )
+    token_present = bool(resolve_teams_access_token(args))
+    if teams_source == "off":
+        table.add_row(
+            "Teams Source",
+            NA_ICON,
+            f"[{STYLE_MUTED}]Disabled (off); enable with --teams-source auto[/{STYLE_MUTED}]",
+        )
+        return
+    if enabled:
+        if token_present:
+            source_note = "Graph token present"
+        elif history_ok:
+            source_note = "local History readable"
+        else:
+            source_note = "History found but query failed"
+        table.add_row(
+            "Teams Source",
+            OK_ICON if token_present or history_ok else WARN_ICON,
+            f"[{STYLE_MUTED}]Enabled ({teams_source}) — {source_note} "
+            f"(docs/runbooks/teams-source.md)[/{STYLE_MUTED}]",
+        )
+        return
+    escaped_reason = markup.escape(reason or "no Graph token")
+    table.add_row(
+        "Teams Source",
+        NA_ICON,
+        f"[{STYLE_MUTED}]Not configured ({teams_source}); {escaped_reason}; "
+        f"set TEAMS_ACCESS_TOKEN or use local Teams History "
+        f"(docs/runbooks/teams-source.md)[/{STYLE_MUTED}]",
+    )
+
+
 def add_remote_api_doctor_rows(
     table: Table,
     *,
@@ -270,13 +319,15 @@ def add_remote_api_doctor_rows(
     jira_sync: str,
     offline: bool = False,
     figma_source: str = "auto",
+    teams_source: str = "auto",
     home=None,
 ) -> None:
-    """Append GitHub, Toggl, Figma, and Jira API integration rows."""
+    """Append GitHub, Toggl, Figma, Teams, and Jira API integration rows."""
     add_gh_cli_doctor_row(table, offline=offline)
     add_github_doctor_row(table, gh_mode, github_user, offline=offline)
     add_toggl_doctor_row(table, toggl_source)
     add_figma_doctor_row(table, figma_source, home=home)
+    add_teams_doctor_row(table, teams_source, home=home)
     # Sync readiness is about credentials, not the read-source toggle, so it is
     # evaluated in "auto" mode independently of --toggl-source.
     add_toggl_sync_doctor_row(table, "auto")

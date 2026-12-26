@@ -39,6 +39,7 @@ def collect_all_events(
     home: Path,
     chrome_history_path_fn: Callable,
     detect_mail_root_fn: Callable,
+    safari_source_enabled_fn: Optional[Callable] = None,
     build_collector_specs_fn: Callable,
     collect_claude_code: Callable,
     collect_claude_desktop: Callable,
@@ -46,6 +47,7 @@ def collect_all_events(
     collect_claude_ai_urls: Callable,
     collect_gemini_web_urls: Callable,
     collect_chrome: Callable,
+    collect_safari: Optional[Callable] = None,
     collect_lovable_desktop: Callable,
     collect_gemini_cli: Callable,
     collect_copilot_cli: Callable,
@@ -65,6 +67,7 @@ def collect_all_events(
     collect_cloud_sessions: Optional[Callable] = None,
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
+    collect_teams: Optional[Callable] = None,
     collect_grok_bot: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
     collect_local_commits: Optional[Callable] = None,
@@ -73,6 +76,10 @@ def collect_all_events(
     all_events: List[Dict[str, Any]] = []
     collector_status: Dict[str, Dict[str, Any]] = {}
     chrome_history_exists = bool(chrome_history_path_fn(home))
+    safari_enabled = False
+    safari_reason: Optional[str] = None
+    if safari_source_enabled_fn is not None:
+        safari_enabled, safari_reason, _safari_path = safari_source_enabled_fn(args, home)
     lovable_desktop_history_exists = bool(lovable_desktop_history_candidates(home))
     lovable_desktop_usable = lovable_desktop_history_exists or lovable_desktop_has_storage_signals(
         home
@@ -83,6 +90,8 @@ def collect_all_events(
         args,
         worklog_paths,
         chrome_history_exists=chrome_history_exists,
+        safari_enabled=safari_enabled,
+        safari_reason=safari_reason,
         lovable_desktop_history_exists=lovable_desktop_usable,
         mail_root=mail_root,
         mail_msg=mail_msg,
@@ -92,6 +101,7 @@ def collect_all_events(
         collect_claude_ai_urls=collect_claude_ai_urls,
         collect_gemini_web_urls=collect_gemini_web_urls,
         collect_chrome=collect_chrome,
+        collect_safari=collect_safari,
         collect_lovable_desktop=collect_lovable_desktop,
         collect_gemini_cli=collect_gemini_cli,
         collect_copilot_cli=collect_copilot_cli,
@@ -111,9 +121,11 @@ def collect_all_events(
         collect_cloud_sessions=collect_cloud_sessions,
         collect_lovable_account=collect_lovable_account,
         collect_cloud_agents=collect_cloud_agents,
+        collect_teams=collect_teams,
         collect_grok_bot=collect_grok_bot,
         collect_figma=collect_figma,
         collect_local_commits=collect_local_commits,
+        home=home,
         calendar_has_selection=calendar_has_selection,
         figma_local_ready=figma_settings is not None,
     )

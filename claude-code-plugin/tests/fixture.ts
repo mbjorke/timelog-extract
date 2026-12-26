@@ -14,6 +14,11 @@ export const STATUSLINES: Record<string, string> = {
 
 export const TODAY_PAYLOAD = {
   "collector_status": {
+    "ActivityWatch": {
+      "days": 0,
+      "enabled": false,
+      "reason": "Consent/source setting disabled (opt-in: --activitywatch-source on)"
+    },
     "Antigravity": {
       "enabled": true,
       "events": 0,
@@ -133,6 +138,16 @@ export const TODAY_PAYLOAD = {
       "enabled": true,
       "events": 0,
       "reason": "Lovable Desktop history database not found"
+    },
+    "Microsoft Teams": {
+      "enabled": false,
+      "events": 0,
+      "reason": "no Microsoft Teams History or Graph token (install Teams, or set TEAMS_ACCESS_TOKEN)"
+    },
+    "Safari": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Safari history is only available on macOS"
     },
     "Screen Time": {
       "days": 0,

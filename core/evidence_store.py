@@ -489,6 +489,8 @@ def replay_into_events(
                 "replayed": True,
             }
         )
+        if rec.get("teams_kind"):
+            restored[-1]["teams_kind"] = rec["teams_kind"]
         # Older records do not say whether the page was mail or a calendar, so assume it was.
         if canon_source in WEB_PAGE_SOURCES and rec.get("private_title") is not False:
             restored[-1]["private_title"] = True

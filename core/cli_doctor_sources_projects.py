@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
+from rich.markup import escape
 
 from core.chromium_cache import CODEC_REINSTALL_HINT
 from core.cli_app import app
@@ -86,6 +87,13 @@ def doctor(
             help="Figma source mode: auto, on, or off (doctor visibility only).",
         ),
     ] = "auto",
+    teams_source: Annotated[
+        str,
+        typer.Option(
+            "--teams-source",
+            help="Microsoft Teams source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
     jira_sync: Annotated[
         str,
         typer.Option(
@@ -122,7 +130,7 @@ def doctor(
     else on stdout: anything a helper prints along the way goes to stderr instead.
     """
     if not json_output:
-        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, teams_source=teams_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
         return
     import contextlib
     import json
@@ -130,7 +138,7 @@ def doctor(
 
     out = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
-        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, teams_source=teams_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
     out.write(json.dumps(payload, ensure_ascii=False) + "\n")
     out.flush()
 
@@ -169,6 +177,13 @@ def _doctor_checks(
         typer.Option(
             "--figma-source",
             help="Figma source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    teams_source: Annotated[
+        str,
+        typer.Option(
+            "--teams-source",
+            help="Microsoft Teams source mode: auto, on, or off (doctor visibility only).",
         ),
     ] = "auto",
     jira_sync: Annotated[
@@ -227,6 +242,7 @@ def _doctor_checks(
         console = Console()
     gh_mode = normalize_doctor_tri_state_mode(github_source, "--github-source")
     figma_mode = normalize_doctor_tri_state_mode(figma_source, "--figma-source")
+    teams_mode = normalize_doctor_tri_state_mode(teams_source, "--teams-source")
     jira_mode = normalize_doctor_tri_state_mode(jira_sync, "--jira-sync")
     nocfo_mode = normalize_doctor_tri_state_mode(nocfo, "--nocfo")
     if not json_output:
@@ -481,6 +497,15 @@ def _doctor_checks(
                 f"[{STYLE_MUTED}]No local Memory buffer found (source stays off; opt-in only)[/{STYLE_MUTED}]",
             )
 
+        from core.doctor_activitywatch_row import activitywatch_doctor_row
+
+        aw_status, aw_detail = activitywatch_doctor_row(home)
+        table.add_row(
+            "ActivityWatch (presence)",
+            {"ok": OK_ICON, "warn": WARN_ICON}.get(aw_status, NA_ICON),
+            f"[{STYLE_MUTED}]{escape(aw_detail)}[/{STYLE_MUTED}]",
+        )
+
         add_collector_doctor_rows(
             table,
             home,
@@ -518,6 +543,7 @@ def _doctor_checks(
             jira_sync=jira_mode,
             offline=offline,
             figma_source=figma_mode,
+            teams_source=teams_mode,
             home=home,
         )
         add_nocfo_doctor_rows(

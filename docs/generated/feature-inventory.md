@@ -10,7 +10,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | --- | --- |
 | Commands | 51 |
 | Command groups | 4 |
-| Collectors | 24 |
+| Collectors | 25 |
 | Per-project config fields | 18 |
 
 ## Commands
@@ -97,6 +97,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | GitHub | events | (no spec) |
 | GitHub Copilot CLI | events | (no spec) |
 | Lovable (desktop) | visits | (no spec) |
+| Microsoft Teams | events | [teams-source-task](../task-prompts/teams-source-task.md) · built |
 | TIMELOG.md | timestamps | (no spec) |
 | Toggl | events | (no spec) |
 | VS Code | events | (no spec) |

@@ -479,3 +479,16 @@ class RuntimeCollectors:
             self.make_event,
             args=self.cli_args,
         )
+
+    def collect_teams(self, profiles, dt_from, dt_to):
+        from collectors.teams import collect_teams, resolve_teams_access_token
+
+        return collect_teams(
+            profiles,
+            dt_from,
+            dt_to,
+            self.home,
+            self.classify_project,
+            self.make_event,
+            token=resolve_teams_access_token(self.cli_args),
+        )

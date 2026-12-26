@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict
 
 from core.domain import compute_sessions
 from core.events import event_anchors
-from core.sources import AI_SOURCES, session_is_presence_signal_only
+from core.sources import AI_SOURCES, session_is_presence_signal_only, without_loose_chats
 
 # Floor for Tier A (high-signal) sub-span claims in allocate_session_hours_by_project.
 # Weights at/above this own wall-clock from their own events first; below this they
@@ -303,9 +303,12 @@ def allocate_session_hours_by_project(
     Explicit time blocks (events with ``span_end``, e.g. a time-report calendar)
     are allocated first: each block's project keeps the time it covers, and
     only the rest of the session is split among the other events.
+    Chats without a project share only when there is nothing else.
     """
     if hours <= 0 or not session_events:
         return {}
+
+    session_events = without_loose_chats(session_events)
 
     if any("span_end" in e for e in session_events):
         return _allocate_with_explicit_blocks(

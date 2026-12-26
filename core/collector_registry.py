@@ -9,7 +9,12 @@ from typing import Any, Callable, List, Optional
 from collectors.figma import figma_source_enabled
 from collectors.github import github_source_enabled
 from collectors.toggl import toggl_source_enabled
-from core.sources import CLOUD_AGENTS_SOURCE, GIT_COMMITS_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import (
+    CLOUD_AGENTS_SOURCE,
+    GIT_COMMITS_SOURCE,
+    GROK_BOT_SOURCE,
+    LOVABLE_ACCOUNT_SOURCE,
+)
 
 
 @dataclass
@@ -33,6 +38,17 @@ def _cloud_agents_spec(collector: Callable) -> CollectorSpec:
 
     enabled, reason = cloud_agents_enabled()
     return CollectorSpec(CLOUD_AGENTS_SOURCE, collector, "prompts", enabled=enabled, reason=reason)
+
+
+def _grok_bot_spec(collector: Callable) -> CollectorSpec:
+    from collectors.grok_bot import grok_bot_enabled
+    from core.config import GittanHomeError, gittan_data_dir
+
+    try:
+        enabled, reason = grok_bot_enabled(Path.home(), gittan_data_dir())
+    except GittanHomeError as exc:
+        enabled, reason = False, str(exc)
+    return CollectorSpec(GROK_BOT_SOURCE, collector, "messages", enabled=enabled, reason=reason)
 
 
 def build_collector_specs(
@@ -68,6 +84,7 @@ def build_collector_specs(
     collect_cloud_sessions: Optional[Callable] = None,
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
+    collect_grok_bot: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
     collect_local_commits: Optional[Callable] = None,
     calendar_has_selection: bool = False,
@@ -179,6 +196,7 @@ def build_collector_specs(
         ),
         *([_lovable_account_spec(collect_lovable_account)] if collect_lovable_account is not None else []),
         *([_cloud_agents_spec(collect_cloud_agents)] if collect_cloud_agents is not None else []),
+        *([_grok_bot_spec(collect_grok_bot)] if collect_grok_bot is not None else []),
         *(
             [_figma_spec(args, collect_figma, figma_local_ready)]
             if collect_figma is not None

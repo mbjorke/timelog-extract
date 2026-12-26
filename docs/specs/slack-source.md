@@ -150,11 +150,11 @@ Feature: Slack source collector
 
 ## Traceability
 
-- story_id: GH-slack-source
+- story_id: GH-685
 - spec_status: draft
 - implementation_status: built
 - created_at: 2026-12-25
-- last_updated_at: 2026-12-25
+- last_updated_at: 2026-12-26
 - implementation.pr: https://github.com/mbjorke/timelog-extract/pull/668
 - implementation.branch: cursor/slack-source-collector-2198
 - implementation.commits: ["b1bbf4f"]
@@ -163,3 +163,4 @@ Feature: Slack source collector
 - covers: Slack
 - changelog:
   - 2026-12-25: Initial Slack source contract (passive_context, API token, privacy).
+  - 2026-12-26: Linked the tracking issue GH-685.

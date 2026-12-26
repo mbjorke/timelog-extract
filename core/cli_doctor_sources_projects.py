@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
+from rich.markup import escape
 
 from core.chromium_cache import CODEC_REINSTALL_HINT
 from core.cli_app import app
@@ -480,6 +481,15 @@ def _doctor_checks(
                 NA_ICON,
                 f"[{STYLE_MUTED}]No local Memory buffer found (source stays off; opt-in only)[/{STYLE_MUTED}]",
             )
+
+        from core.doctor_activitywatch_row import activitywatch_doctor_row
+
+        aw_status, aw_detail = activitywatch_doctor_row(home)
+        table.add_row(
+            "ActivityWatch (presence)",
+            {"ok": OK_ICON, "warn": WARN_ICON}.get(aw_status, NA_ICON),
+            f"[{STYLE_MUTED}]{escape(aw_detail)}[/{STYLE_MUTED}]",
+        )
 
         add_collector_doctor_rows(
             table,

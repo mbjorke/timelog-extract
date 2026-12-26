@@ -14,6 +14,11 @@ export const STATUSLINES: Record<string, string> = {
 
 export const TODAY_PAYLOAD = {
   "collector_status": {
+    "ActivityWatch": {
+      "days": 0,
+      "enabled": false,
+      "reason": "Consent/source setting disabled (opt-in: --activitywatch-source on)"
+    },
     "Antigravity": {
       "enabled": true,
       "events": 0,

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists
+  the time no session covers, with app and window title, for work in apps that leave
+  no log. Off by default, and it never changes hours or what is billable.
+  `gittan doctor` warns when ActivityWatch has stopped recording. See
+  `docs/sources/activitywatch-integration.md`.
 - Change: files that Gittan can build again, such as the last report for `gittan serve`,
   are kept in the computer's cache folder (`~/Library/Caches/gittan` on a Mac) and no
   longer in `~/.gittan`, which holds only what must not be lost. Existing files move by

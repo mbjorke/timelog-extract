@@ -57,6 +57,7 @@ def report(
     source_strategy: Annotated[str, typer.Option(help="auto/worklog-first/balanced")] = "auto",
     screen_time: Annotated[str, typer.Option(help="auto/on/off")] = "auto",
     timely_memory_source: Annotated[str, typer.Option(help="on/off (opt-in; local Timely Memory buffer, read-only, timestamps only)")] = "off",
+    activitywatch_source: Annotated[str, typer.Option(help="on/off (opt-in; lists time at the computer that no session covers, from ActivityWatch on this computer; never changes hours)")] = "off",
     presence_bracket: Annotated[
         str,
         typer.Option(
@@ -184,6 +185,7 @@ def report(
             "source_strategy": source_strategy,
             "screen_time": screen_time,
             "timely_memory_source": timely_memory_source,
+            "activitywatch_source": activitywatch_source,
             "presence_bracket": presence_bracket,
             "presence_bracket_cap_minutes": presence_bracket_cap_minutes,
             "include_uncategorized": include_uncategorized,

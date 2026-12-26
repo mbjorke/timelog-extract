@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.bridge_reported import BadRequest, parse_day, parse_text
+from core.local_time import LOCAL_TZ
 
 MAX_BINDINGS = 50
 INTENT_FILE = "intent-capture.jsonl"
@@ -46,12 +47,33 @@ def known_projects(projects_config: Path) -> List[str]:
 
 def default_collector(profiles, dt_from, dt_to) -> List[Dict[str, Any]]:
     from collectors.cloud_agents import stored_cloud_agent_events
+    from collectors.grok_bot import grok_bot_events
     from collectors.lovable_account import stored_lovable_events
+    from core.runtime_collectors import NotedEvents
     from core.session_capture import collect_device_events, device_name
 
     events = collect_device_events(profiles, dt_from, dt_to, home=Path.home(), device=device_name(None))
     events += stored_lovable_events(profiles, dt_from, dt_to)
-    return events + stored_cloud_agent_events(profiles, dt_from, dt_to)
+    bot_events, note = grok_bot_events(profiles, dt_from, dt_to)
+    return NotedEvents(events + bot_events + stored_cloud_agent_events(profiles, dt_from, dt_to), note)
+
+
+def _with_own_commits(projects_config: Path) -> Collector:
+    """The usual sources, plus the person's own commits when those count as work."""
+    from collectors.local_commits import collect_local_commits, local_commits_enabled
+
+    if not local_commits_enabled(projects_config):
+        return default_collector
+
+    def collect(profiles, dt_from, dt_to) -> List[Dict[str, Any]]:
+        from core.report_service import LOCAL_TZ, _classify_project, _make_event
+
+        commits = collect_local_commits(
+            profiles, dt_from, dt_to, Path.home(), LOCAL_TZ, _classify_project, _make_event
+        )
+        return default_collector(profiles, dt_from, dt_to) + commits
+
+    return collect
 
 
 def _window(body: dict) -> Tuple[datetime, datetime]:
@@ -59,7 +81,7 @@ def _window(body: dict) -> Tuple[datetime, datetime]:
 
     start = parse_day(body["from"], "from") if body.get("from") is not None else None
     end = parse_day(body["to"], "to") if body.get("to") is not None else None
-    local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    local_tz = LOCAL_TZ
     # No start: the 7 days ending at `to` (or today), the span the week view opens on.
     if start is None:
         anchor = date.fromisoformat(end) if end else datetime.now(local_tz).date()
@@ -105,6 +127,8 @@ def intent_show(
 
     dt_from, dt_to = _window(body)
     profiles = _load_profiles(projects_config)
+    if collector is default_collector:
+        collector = _with_own_commits(projects_config)
     events = collector(profiles, dt_from, dt_to)
     rows = unbound_sessions(events, path=_intent_file(data_dir))
     return {
@@ -114,6 +138,8 @@ def intent_show(
             "to": dt_to.date().isoformat(),
             "projects": [str(p.get("name")) for p in profiles if p.get("name")],
             "sessions": [_row(r) for r in rows],
+            # Why sessions can be missing, when a source could not be read or saved.
+            **({"note": note} if (note := getattr(events, "note", "")) else {}),
         },
         "output": "",
     }

@@ -4,13 +4,17 @@ CURSOR_CHECKPOINTS_SOURCE = "Cursor checkpoints"
 WORKLOG_SOURCE = "TIMELOG.md"
 GITHUB_SOURCE = "GitHub"
 TOGGL_SOURCE = "Toggl"
+FIGMA_SOURCE = "Figma"
+FIGMA_SOURCE_ID = "figma"
 SLACK_SOURCE = "Slack"
 SLACK_SOURCE_KEY = "slack"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
+TEAMS_SOURCE = "Microsoft Teams"
 GIT_COMMITS_SOURCE = "Git commits"
 LOVABLE_ACCOUNT_SOURCE = "Lovable (account)"
 CLOUD_AGENTS_SOURCE = "Cursor/Grok (cloud)"
+GROK_BOT_SOURCE = "Grok Bot"
 
 SOURCE_ORDER = [
     "Claude Code CLI",
@@ -22,6 +26,7 @@ SOURCE_ORDER = [
     "Cursor",
     "Cursor (agent)",
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Antigravity",
     "Devin Desktop",
@@ -33,7 +38,9 @@ SOURCE_ORDER = [
     "Zed",
     WORKLOG_SOURCE,
     "Apple Mail",
+    TEAMS_SOURCE,
     "Chrome",
+    "Safari",
     "WordPress",
     LOVABLE_ACCOUNT_SOURCE,
     "Lovable (web)",
@@ -41,12 +48,14 @@ SOURCE_ORDER = [
     GITHUB_SOURCE,
     GIT_COMMITS_SOURCE,
     TOGGL_SOURCE,
+    FIGMA_SOURCE,
     SLACK_SOURCE,
     CALENDAR_SOURCE,
 ]
 
-#: Sources read from Chrome's history: their detail is a page title, and `--chrome-source` switches them.
-WEB_PAGE_SOURCES = frozenset({"Chrome", "WordPress", "Lovable (web)"})
+#: Browser page sources: detail is a page title. Chrome-derived rows follow `--chrome-source`;
+#: Safari follows `--safari-source`.
+WEB_PAGE_SOURCES = frozenset({"Chrome", "Safari", "WordPress", "Lovable (web)"})
 
 AI_SOURCES = {
     "Claude Code CLI",
@@ -57,6 +66,7 @@ AI_SOURCES = {
     "Lovable (desktop)",
     LOVABLE_ACCOUNT_SOURCE,
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     CURSOR_CHECKPOINTS_SOURCE,
     "Codex IDE",
     "Conductor",
@@ -92,6 +102,7 @@ SOURCE_ROLES = {
     LOVABLE_ACCOUNT_SOURCE: DIRECT_WORK_EVIDENCE,
     # One event per run the person started; see collectors/cloud_agents.py.
     CLOUD_AGENTS_SOURCE: DIRECT_WORK_EVIDENCE,
+    GROK_BOT_SOURCE: DIRECT_WORK_EVIDENCE,
     "Claude.ai (web)": PASSIVE_CONTEXT,
     "Gemini (web)": PASSIVE_CONTEXT,
     "Gemini CLI": DIRECT_WORK_EVIDENCE,
@@ -113,10 +124,14 @@ SOURCE_ROLES = {
     # WordPress / Lovable (web) are derived from Chrome; still passive_context,
     # but project_hours may give them span-capable weight.
     "Chrome": PASSIVE_CONTEXT,
+    "Safari": PASSIVE_CONTEXT,
     "WordPress": PASSIVE_CONTEXT,
     "Lovable (web)": PASSIVE_CONTEXT,
     "Lovable (desktop)": PASSIVE_CONTEXT,
+    # Design-tool authorship: local lastModified / API versions, not Chrome visits.
+    FIGMA_SOURCE: DIRECT_WORK_EVIDENCE,
     "Apple Mail": PASSIVE_CONTEXT,
+    TEAMS_SOURCE: PASSIVE_CONTEXT,
     # Communication context, same class as Apple Mail: timestamps + channel
     # labels only; message bodies are never stored.
     SLACK_SOURCE: PASSIVE_CONTEXT,
@@ -125,6 +140,9 @@ SOURCE_ROLES = {
     # Opt-in presence buffer (read-only, timestamps only); see
     # core/timely_memory.py. Comparator context, never billable input.
     "Timely Memory": COVERAGE_COMPARATOR,
+    # Opt-in app, title and idle data; see core/activitywatch.py. Shown beside the
+    # report, never part of it.
+    "ActivityWatch": COVERAGE_COMPARATOR,
 }
 
 # Legacy display names that must keep the same role / attendance semantics as
@@ -132,6 +150,9 @@ SOURCE_ROLES = {
 SOURCE_ALIASES = {
     "Windsurf": "Devin Desktop",
     "git-commit": "Git commits",
+    "safari": "Safari",
+    "Teams": TEAMS_SOURCE,
+    "teams": TEAMS_SOURCE,
     SLACK_SOURCE_KEY: SLACK_SOURCE,
 }
 
@@ -155,7 +176,30 @@ PASSIVE_DURATION_SOURCES = frozenset(
 # change later (Lovable names a change when it is done, an agent is renamed or pushes
 # a branch) and work can be left out (a project switched off, an automatic run).
 # Copies from the saved log would count such work twice or bring it back.
-OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE})
+OWN_HISTORY_SOURCES = frozenset({LOVABLE_ACCOUNT_SOURCE, CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE})
+
+# Chats that are not tied to a folder or a customer. Without a project they say that
+# the person was at work, not for whom, so they never take time that other evidence
+# around them already places (core/domain.py::compute_sessions).
+OPEN_CHAT_SOURCES = frozenset({GROK_BOT_SOURCE, "Cursor (agent)"})
+
+
+def is_loose_chat(event: dict) -> bool:
+    """A chat message that nothing ties to a project."""
+    return event.get("source") in OPEN_CHAT_SOURCES and not has_project(event)
+
+
+def has_project(event: dict) -> bool:
+    """Says whom the time was for. A scheduled Teams meeting does not: it is only context."""
+    return event.get("teams_kind") != "meeting" and event.get("project") not in (None, "", "Uncategorized")
+
+
+def without_loose_chats(session_events: list) -> list:
+    """The events that decide a session's time: loose chats only when nothing has a project."""
+    if any(map(is_loose_chat, session_events)) and any(map(has_project, session_events)):
+        return [event for event in session_events if not is_loose_chat(event)]
+    return session_events
+
 
 # Attendance categories per GH-284.
 # Attended: user is present (IDE focus, browser, manual logs, meetings).
@@ -176,9 +220,12 @@ ATTENDED_SOURCES = {
     LOVABLE_ACCOUNT_SOURCE,
     # Each event is the start of a run, not the time the agent then worked alone.
     CLOUD_AGENTS_SOURCE,
+    GROK_BOT_SOURCE,
     "Chrome",
+    "Safari",
     "WordPress",
     "Apple Mail",
+    TEAMS_SOURCE,
     SLACK_SOURCE,
     "Claude.ai (web)",
     "Gemini (web)",
@@ -187,6 +234,7 @@ ATTENDED_SOURCES = {
     "Claude Code (cloud)",
     WORKLOG_SOURCE,
     TOGGL_SOURCE,
+    FIGMA_SOURCE,
     CALENDAR_SOURCE,
     "Screen Time",
     "Timely Memory",
@@ -242,7 +290,7 @@ def session_is_presence_signal_only(events: list) -> bool:
     # Optimization (Bolt): Avoid set allocation and exit early on authorship events.
     # Offsets 'estimate_hours_by_day' phase overhead, keeping estimate runtime at 0.038s
     # on the 50k events synth dataset (worktree total: 1.668s vs v0.3.1 total: 2.963s).
-    for event in events:
+    for event in without_loose_chats(events):
         source = str(event.get("source") or "")
         if source and source not in PRESENCE_SIGNAL_SOURCES:
             return False

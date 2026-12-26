@@ -50,6 +50,7 @@ def _serialize_event(
     detail_raw = str(event.get("detail", "") or "")
     if redact_chrome_raw_json and str(event.get("source", "")) in {
         "Chrome",
+        "Safari",
         "WordPress",
         "Lovable (web)",
     }:
@@ -238,6 +239,7 @@ def build_truth_payload(
     presence_estimated: Any | None = None,
     presence_edge_gaps: Any | None = None,
     presence_bracketing: Any | None = None,
+    activity_gaps: Any | None = None,
     dt_from: datetime,
     dt_to: datetime,
     worklog_path: str,
@@ -406,4 +408,7 @@ def build_truth_payload(
         out["presence_edge_gaps"] = edge_block
     if bracket_block is not None:
         out["presence_bracketing"] = bracket_block
+    # Only there when the person turned the source on and it saw something.
+    if activity_gaps is not None and getattr(activity_gaps, "available", False):
+        out["activity_gaps"] = activity_gaps.to_dict()
     return out

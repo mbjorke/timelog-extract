@@ -4,10 +4,11 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from chrome_test_support import EPOCH_DELTA_US, insert_visit, make_chrome_db, make_event
 
-from collectors.chrome import chrome_history_paths, collect_chrome
+from collectors.chrome import chrome_history_path, chrome_history_paths, collect_chrome
 
 
 class CollectChromeProfilesAndRawTests(unittest.TestCase):
@@ -56,6 +57,27 @@ class CollectChromeProfilesAndRawTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["detail"], "Profile 1 hit")
 
+
+    def test_linux_profiles_are_found_on_linux_only(self):
+        home = self.home / "other-home"  # without the Mac history from setUp
+        made = [
+            home / root / profile / "History"
+            for root, profile in (
+                (".config/google-chrome", "Default"),
+                (".config/google-chrome", "Profile 1"),
+                (".var/app/com.google.Chrome/config/google-chrome", "Default"),
+                ("snap/chromium/common/chromium", "Default"),
+            )
+        ]
+        for path in made:
+            path.parent.mkdir(parents=True)
+            path.touch()
+        with patch("collectors.chrome.sys.platform", "linux"):
+            self.assertEqual(chrome_history_paths(home), made)
+            self.assertEqual(chrome_history_path(home), made[0])
+        with patch("collectors.chrome.sys.platform", "darwin"):
+            self.assertEqual(chrome_history_paths(home), [])
+            self.assertIn("Library", chrome_history_path(home).parts)
 
     def test_chrome_history_paths_includes_default_guest_and_sorted_profiles(self):
         chrome_root = self.home / "Library" / "Application Support" / "Google" / "Chrome"

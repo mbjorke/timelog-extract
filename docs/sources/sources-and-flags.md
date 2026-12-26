@@ -13,11 +13,13 @@ So: sources are **not** filters on a single precomputed dataset; they are **inde
 
 ## Source toggles (consent / availability)
 
-Examples include `--chrome-source`, `--mail-source`, `--github-source` (see CLI help for exact names and defaults).
+Examples include `--chrome-source`, `--safari-source`, `--mail-source`, `--github-source` (see CLI help for exact names and defaults). Safari history is macOS-only (`~/Library/Safari/History.db`) and needs Full Disk Access, same as other Library databases.
 
 `core/collector_registry.build_collector_specs` marks collectors as enabled or disabled with an optional **reason** (e.g. consent off, database not found, no GitHub username). Disabled collectors are not invoked; enabled ones run and append events.
 
 Toggl follows the same pattern with **auto-detection**: when `TOGGL_API_TOKEN` exists, the Toggl source is enabled; otherwise it is disabled with a clear reason in `collector_status`.
+
+Figma is **auto** by default (`--figma-source auto`). It enables when Figma Desktop `settings.json` is readable or `FIGMA_TOKEN` is set. Local collection reads file titles and timestamps only; the optional API reads version history. Setup: [`../runbooks/figma-source.md`](../runbooks/figma-source.md).
 
 Slack follows the same external-API pattern with **auto-detection**: when `SLACK_USER_TOKEN` or `SLACK_API_TOKEN` exists (or a token is saved in hive), the Slack source is enabled. `--slack-source off` skips it. The collector reads messages **you sent** via read-only `search.messages` and keeps timestamps plus workspace/channel labels only — never message text. Canonical Hive key: `slack`. Setup: [`../runbooks/slack-source.md`](../runbooks/slack-source.md).
 
@@ -25,7 +27,16 @@ Jira worklog posting is available via `gittan jira-sync` (separate from source c
 
 Calendar is **opt-in and off by default** (`--calendar-source on`). It reads the local macOS Calendar database read-only (subscribed Google/iCloud calendars sync there too, so no per-provider API auth is needed) and requires **Full Disk Access**. You choose which calendars to read and assign an evidence **role per calendar** with `--calendar-names`, e.g. `--calendar-names "TimeReport:primary_claim,Work:scheduled_context"`; bare names default to `scheduled_context`. When `--calendar-source on` but no calendars are selected, the source is disabled with a clear reason. All-day events are excluded and recurring events are not expanded (only stored instances) in this first version. How calendar time is counted is defined by [`../specs/scheduled-reported-time-bridge.md`](../specs/scheduled-reported-time-bridge.md): an event in a `primary_claim` calendar counts its **full duration** as hours (a 09:00–11:00 block is 2.0 h; work evidence inside the block is merged, not added on top), while a `scheduled_context` event stays a point in time and never becomes hours on its own.
 
+Microsoft Teams defaults to **auto** (`--teams-source auto`). It reads local
+classic and new-Teams History (visit timestamps and page titles) and, when
+`TEAMS_ACCESS_TOKEN` or `MICROSOFT_GRAPH_TOKEN` is set, Graph chat topics and
+meeting subjects. Message bodies and `lastMessagePreview` are never requested.
+Missing install/token disables the source with a reason in `collector_status`.
+See [`../runbooks/teams-source.md`](../runbooks/teams-source.md).
+
 Timely Memory is **opt-in and off by default** (`--timely-memory-source on`). If the Timely Memory desktop tracker is installed, it keeps a local buffer of foreground samples on disk; Gittan can read that buffer **read-only** (WAL-safe copy, the third-party file is never written) as a **presence comparator** (`coverage_comparator` role, same class as Screen Time). Privacy: only sample **timestamps** are read — window titles, app names, and URLs in the buffer are never accessed, and nothing leaves the machine. The result is per-day presence hours in `collector_status` for coverage/gap comparison; it never creates classified project time and never affects billable totals. When the buffer is missing (app not installed or purged), the source reports "not found" and the report completes normally. Spec: [`../task-prompts/timely-memory-collector-spike-task.md`](../task-prompts/timely-memory-collector-spike-task.md).
+
+ActivityWatch is **opt-in and off by default** (`--activitywatch-source on`). It reads the local ActivityWatch database **read-only** and lists time at the computer that no session covers, with app and window title. It is a `coverage_comparator`: it never creates events, hours or project time. `gittan doctor` warns when its newest data is more than three days old. See [`activitywatch-integration.md`](activitywatch-integration.md).
 
 ## Per-collector status in JSON output
 

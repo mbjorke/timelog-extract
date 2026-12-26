@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from rich.table import Table
 
+from collectors.chrome import chrome_history_path
 from collectors.conductor import _find_conductor_db
 from collectors.lovable_cache import lovable_cache_status, lovable_desktop_has_cache_signals
 from collectors.lovable_desktop import (
@@ -20,11 +23,12 @@ from core.doctor_claude_retention_row import add_claude_retention_row
 from core.doctor_copilot_cli_row import add_copilot_cli_doctor_row
 from core.doctor_table_checks import (
     DoctorCheckStyle,
+    access_required,
     doctor_check_db,
     doctor_probe_sqlite,
     sqlite_db_probe_ok,
 )
-from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE, LOVABLE_ACCOUNT_SOURCE
 from outputs.terminal_theme import FAIL_ICON, NA_ICON, OK_ICON, WARN_ICON
 
 
@@ -120,7 +124,11 @@ def _add_claude_desktop_code_row(ctx: DoctorCollectorContext, codec_blocked: lis
 
 def _add_cursor_agent_row(ctx: DoctorCollectorContext) -> None:
     from collectors.cursor_agent_turns import cursor_structured_logs_dir
+    from collectors.cursor_transcripts import transcript_files
 
+    if chats := len(list(transcript_files(ctx.home))):
+        _row(ctx, "Cursor (agent)", ctx.ok_icon, f"{chats} chats in Cursor and Grok Build on this computer")
+        return
     logs_dir = cursor_structured_logs_dir(ctx.home)
     if not logs_dir.exists():
         _row(ctx, "Cursor (agent)", ctx.na_icon, "Not installed")
@@ -229,6 +237,23 @@ def _add_lovable_account_row(ctx: DoctorCollectorContext) -> None:
     _row(ctx, LOVABLE_ACCOUNT_SOURCE, ctx.ok_icon, detail)
 
 
+def _add_grok_bot_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.grok_bot import grok_bot_enabled, load_history
+    from core.config import gittan_data_dir
+
+    data_dir = gittan_data_dir(None if ctx.home == Path.home() else ctx.home)
+    enabled, reason = grok_bot_enabled(ctx.home, data_dir)
+    if not enabled:
+        _row(ctx, GROK_BOT_SOURCE, ctx.na_icon, str(reason))
+        return
+    bots, warning = load_history(data_dir)
+    if warning:
+        _row(ctx, GROK_BOT_SOURCE, ctx.warn_icon, warning)
+        return
+    kept = sum(len(bot["messages"]) for bot in bots.values())
+    _row(ctx, GROK_BOT_SOURCE, ctx.ok_icon, f"{kept} of your messages to {len(bots)} bots kept; new ones with each report")
+
+
 def _add_cloud_agents_row(ctx: DoctorCollectorContext) -> None:
     from core.cloud_agents import api_key, history_summary
     from core.config import gittan_data_dir
@@ -245,6 +270,18 @@ def _add_cloud_agents_row(ctx: DoctorCollectorContext) -> None:
     else:
         detail = "No key saved (gittan cloud-agents connect)"
         _row(ctx, CLOUD_AGENTS_SOURCE, ctx.na_icon, f"{detail}; {read} kept" if summary["runs"] else detail)
+
+
+def _add_figma_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.figma import detect_figma_settings
+
+    path, status = detect_figma_settings(ctx.home)
+    if path is not None:
+        _row(ctx, "Figma", ctx.ok_icon, "Readable")
+    elif status == "No read access":
+        _row(ctx, "Figma", ctx.warn_icon, "No read access")
+    else:
+        _row(ctx, "Figma", ctx.na_icon, "Not installed")
 
 
 def _add_lovable_row(ctx: DoctorCollectorContext, codec_blocked: list[str]) -> None:
@@ -266,6 +303,68 @@ def _add_lovable_row(ctx: DoctorCollectorContext, codec_blocked: list[str]) -> N
         _row(ctx, "Lovable (desktop)", ctx.na_icon, "Not installed")
 
 
+def _add_safari_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.safari import detect_safari_history, safari_history_path
+
+    path, status = detect_safari_history(ctx.home)
+    if status == "Safari history is only available on macOS":
+        _row(ctx, "Safari", ctx.na_icon, status)
+        return
+    if status == "Full Disk Access required":
+        _row(ctx, "Safari", ctx.fail_icon, "Full Disk Access required")
+        return
+    if path is None:
+        # Missing DB: same probe wording as Chrome so doctor --json can tell
+        # "not found" from a permission failure.
+        doctor_check_db(ctx.table, safari_history_path(ctx.home), "Safari", "history_visits", ctx.check_style)
+        return
+    doctor_check_db(ctx.table, path, "Safari", "history_visits", ctx.check_style)
+
+
+#: A month without a visit is worth saying: holidays are shorter, a broken log is not.
+_TEAMS_QUIET_AFTER = timedelta(days=30)
+
+
+def _add_teams_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.teams import detect_teams_install, newest_visit, teams_history_candidates
+
+    installed, reason = detect_teams_install(ctx.home)
+    history = teams_history_candidates(ctx.home)
+    readable = [path for path in history if sqlite_db_probe_ok(path, table_name="urls")]
+    if readable:
+        # Teams can stop writing History while the file stays readable, so a green
+        # row alone would hide that nothing has been logged for months.
+        last = newest_visit(readable)
+        if last is None:
+            _row(ctx, "Microsoft Teams", ctx.na_icon, "History readable, but it holds no Teams visits")
+        elif datetime.now(timezone.utc) - last > _TEAMS_QUIET_AFTER:
+            _row(
+                ctx,
+                "Microsoft Teams",
+                ctx.na_icon,
+                f"Last visit in History: {last.astimezone():%Y-%m-%d}. "
+                "If you have used Teams since, Gittan does not see it",
+            )
+        else:
+            _row(ctx, "Microsoft Teams", ctx.ok_icon, f"History readable, last visit {last.astimezone():%Y-%m-%d}")
+        return
+    if history:
+        _row(ctx, "Microsoft Teams", ctx.warn_icon, "History found but query failed")
+        return
+    if reason == "Full Disk Access required":
+        _row(ctx, "Microsoft Teams", ctx.fail_icon, "Full Disk Access required")
+        return
+    if installed:
+        _row(
+            ctx,
+            "Microsoft Teams",
+            ctx.warn_icon,
+            "Installed; no readable History yet (docs/runbooks/teams-source.md)",
+        )
+        return
+    _row(ctx, "Microsoft Teams", ctx.na_icon, "Not installed")
+
+
 def _add_calendar_row(ctx: DoctorCollectorContext) -> None:
     from collectors.calendar import detect_calendar_db
 
@@ -273,7 +372,7 @@ def _add_calendar_row(ctx: DoctorCollectorContext) -> None:
     if _cal_db is not None:
         _row(ctx, "Calendar", ctx.ok_icon, "Readable (opt-in: --calendar-source on)")
     elif cal_status == "Full Disk Access required":
-        _row(ctx, "Calendar", ctx.fail_icon, "Full Disk Access required")
+        _row(ctx, "Calendar", ctx.fail_icon, access_required())
     else:
         _row(ctx, "Calendar", ctx.na_icon, cal_status)
 
@@ -287,7 +386,7 @@ def _add_apple_mail_row(ctx: DoctorCollectorContext) -> None:
         list(mail_path.glob("V[0-9]*"))
         _row(ctx, "Apple Mail", ctx.ok_icon, "Readable")
     except PermissionError:
-        _row(ctx, "Apple Mail", ctx.fail_icon, "Full Disk Access required")
+        _row(ctx, "Apple Mail", ctx.fail_icon, access_required())
 
 
 def add_collector_doctor_rows(
@@ -314,7 +413,10 @@ def add_collector_doctor_rows(
         style_muted=style_muted,
     )
 
-    chrome_path = home / "Library" / "Application Support" / "Google" / "Chrome" / "Default" / "History"
+    try:
+        chrome_path = chrome_history_path(home)
+    except PermissionError:  # the folder itself is closed to us; the probe below says so
+        chrome_path = home / "Library" / "Application Support" / "Google" / "Chrome" / "Default" / "History"
     chrome_ok = sqlite_db_probe_ok(chrome_path, table_name="urls")
 
     # --- AI / IDE (SOURCE_ORDER) ---
@@ -384,13 +486,17 @@ def add_collector_doctor_rows(
     _add_cloud_sessions_row(ctx)
     _add_lovable_account_row(ctx)
     _add_cloud_agents_row(ctx)
+    _add_grok_bot_row(ctx)
 
     # --- Passive context ---
     _add_apple_mail_row(ctx)
+    _add_teams_row(ctx)
     doctor_check_db(table, chrome_path, "Chrome", "urls", check_style)
+    _add_safari_row(ctx)
     _row_web_url_source(ctx, "WordPress", chrome_ok)
     _row_web_url_source(ctx, "Lovable (web)", chrome_ok)
     _add_lovable_row(ctx, codec_blocked)
+    _add_figma_row(ctx)
 
     # --- Opt-in scheduled ---
     _add_calendar_row(ctx)
@@ -399,4 +505,7 @@ def add_collector_doctor_rows(
     st_path = home / "Library" / "Application Support" / "Knowledge" / "knowledgeC.db"
     if not st_path.exists():
         st_path = home / "Library" / "Application Support" / "KnowledgeC" / "knowledgeC.db"
-    doctor_check_db(table, st_path, "Screen Time", "ZOBJECT", check_style)
+    if sys.platform == "darwin" or st_path.exists():
+        doctor_check_db(table, st_path, "Screen Time", "ZOBJECT", check_style)
+    else:
+        _row(ctx, "Screen Time", ctx.na_icon, "Only on a Mac")

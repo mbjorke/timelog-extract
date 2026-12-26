@@ -26,6 +26,7 @@ from collectors import toggl
 from core.bridge_reported import BadRequest, parse_day
 from core.config import load_projects_config_payload
 from core.connection_check import _get
+from core.local_time import LOCAL_TZ
 from core.toggl_sync import GITTAN_TAG, build_project_id_map
 
 KEEP_SECONDS = 600.0
@@ -79,11 +80,10 @@ def _instant(value: Any) -> Optional[datetime]:
 def _wall(moment: datetime) -> str:
     """The person's own clock, as the report writes its sessions.
 
-    The report uses today's UTC offset for every day (``report_service.LOCAL_TZ``),
-    also across a clock change. The two must agree, or every entry from before the
-    change would look an hour off and its work as missing.
+    Both use ``LOCAL_TZ``. If they differed, entries would look an hour off and
+    their work as missing.
     """
-    return moment.astimezone(datetime.now().astimezone().tzinfo).replace(tzinfo=None, microsecond=0).isoformat()
+    return moment.astimezone(LOCAL_TZ).replace(tzinfo=None, microsecond=0).isoformat()
 
 
 def _entry(raw: Dict[str, Any], now: datetime) -> Optional[Dict[str, Any]]:

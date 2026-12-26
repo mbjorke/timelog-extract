@@ -41,9 +41,10 @@ RELEASE_REPO = "mbjorke/gittan-hive-releases"
 MANIFEST_NAME = "gittan-hive.json"
 VERSION_FILE = "hive-version.json"
 # A downloaded web view older than this is replaced by `gittan serve`. Before 0.2.0
-# nothing loads: those send no serve token (core/serve_token.py). 0.2.0 still works,
-# but lacks the Toggl comparison, and nothing else tells people there is a newer one.
-MIN_HIVE_VERSION = "0.3.0"
+# nothing loads: those send no serve token (core/serve_token.py). 0.3.0 still works,
+# but cannot connect Lovable, Cursor or Grok, and nothing else tells people there is
+# a newer one.
+MIN_HIVE_VERSION = "0.4.0"
 MAX_ARCHIVE_BYTES = 60 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024

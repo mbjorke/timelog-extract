@@ -10,7 +10,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | --- | --- |
 | Commands | 51 |
 | Command groups | 4 |
-| Collectors | 24 |
+| Collectors | 27 |
 | Per-project config fields | 18 |
 
 ## Commands
@@ -91,11 +91,14 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | Cursor | events | (no spec) |
 | Cursor checkpoints | events | (no spec) |
 | Devin Desktop | events | (no spec) |
+| Figma | events | (no spec) |
 | Gemini (web, specific URLs) | visits | (no spec) |
 | Gemini CLI | events | (no spec) |
 | GitHub | events | (no spec) |
 | GitHub Copilot CLI | events | (no spec) |
 | Lovable (desktop) | visits | (no spec) |
+| Microsoft Teams | events | [teams-source-task](../task-prompts/teams-source-task.md) · built |
+| Safari | visits | [safari-history-collector-task](../task-prompts/safari-history-collector-task.md) · built |
 | Slack | messages | [slack-source](../specs/slack-source.md) · built |
 | TIMELOG.md | timestamps | (no spec) |
 | Toggl | events | (no spec) |

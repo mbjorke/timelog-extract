@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -76,15 +77,56 @@ def gittan_data_dir(home: Optional[Path] = None) -> Path:
     return canonical_gittan_home()
 
 
-def private_cache_root(data_dir: Path) -> Path:
-    """``<data dir>/cache``, made if needed, which git leaves out when the data dir is a repository.
+def _system_cache_dir() -> Path:
+    """Where this computer keeps files that programs can make again."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "gittan"
+    base = os.environ.get("XDG_CACHE_HOME", "").strip()
+    return (Path(base) if os.path.isabs(base) else Path.home() / ".cache") / "gittan"
 
-    Everything in it can be built again and may name customers and projects.
+
+def cache_root(data_dir: Path) -> Path:
+    """The folder for files Gittan can build again; they may name customers and projects.
+
+    For ``~/.gittan`` it is the computer's own cache folder: the data directory is
+    backed up, and can be a git repository that is pushed. A data directory chosen
+    with ``$GITTAN_HOME`` keeps its cache inside, so that a sandbox stays in one place.
     """
-    root = data_dir / "cache"
-    root.mkdir(parents=True, exist_ok=True)
+    old = data_dir / "cache"
+    if data_dir != canonical_gittan_home():
+        return old
+    root = _system_cache_dir()
+    if old.is_dir():
+        _move_old_cache(old, root)
+    return root
+
+
+def _move_old_cache(old: Path, root: Path) -> None:
+    """Take over the files from before the cache moved out. Files Gittan did not make stay."""
+    try:
+        for path in [*old.glob("serve/report-*.json"), old / "lovable-titles.json"]:
+            if path.is_symlink() or not path.is_file():
+                continue
+            target = root / path.relative_to(old)
+            if target.exists():
+                path.unlink()
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.move(str(path), str(target))
+        (old / ".gitignore").unlink(missing_ok=True)
+        for folder in (old / "serve", old):
+            if folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
+    except OSError:
+        pass  # another Gittan may be moving them, and all of it can be built again
+
+
+def private_cache_root(data_dir: Path) -> Path:
+    """:func:`cache_root`, made if needed. Inside a data directory, git leaves it out."""
+    root = cache_root(data_dir)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
     ignore = root / ".gitignore"
-    if not ignore.exists():
+    if root.parent == data_dir and not ignore.exists():
         ignore.write_text("# Gittan can build these files again\n*\n", encoding="utf-8")
     return root
 
@@ -403,6 +445,11 @@ def load_profiles(config_path, args):
     return [fallback], None, {}
 
 
+def new_projects_config_payload() -> dict:
+    """A config for someone who has none. Their own commits count from the start (collectors/local_commits.py)."""
+    return {"projects": [], "worklog": "TIMELOG.md", "git_commits": "on"}
+
+
 def load_projects_config_payload(config_path: Path) -> dict:
     if config_path.exists():
         data = json.loads(config_path.read_text(encoding="utf-8"))
@@ -411,8 +458,10 @@ def load_projects_config_payload(config_path: Path) -> dict:
         if not isinstance(data, dict):
             raise ValueError("projects config must be an object or list")
         data.setdefault("projects", [])
+        if not data["projects"]:
+            data.setdefault("git_commits", "on")  # nothing set up yet, so as a new config
         return data
-    return {"projects": [], "worklog": "TIMELOG.md"}
+    return new_projects_config_payload()
 
 
 def backup_projects_config_if_exists(config_path: Path) -> Optional[Path]:

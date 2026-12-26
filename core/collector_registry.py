@@ -6,10 +6,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, List, Optional
 
+from collectors.figma import figma_source_enabled
 from collectors.github import github_source_enabled
 from collectors.slack import slack_source_enabled
+from collectors.teams import teams_source_enabled
 from collectors.toggl import toggl_source_enabled
-from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import (
+    CLOUD_AGENTS_SOURCE,
+    GIT_COMMITS_SOURCE,
+    GROK_BOT_SOURCE,
+    LOVABLE_ACCOUNT_SOURCE,
+)
 
 
 @dataclass
@@ -35,11 +42,24 @@ def _cloud_agents_spec(collector: Callable) -> CollectorSpec:
     return CollectorSpec(CLOUD_AGENTS_SOURCE, collector, "prompts", enabled=enabled, reason=reason)
 
 
+def _grok_bot_spec(collector: Callable) -> CollectorSpec:
+    from collectors.grok_bot import grok_bot_enabled
+    from core.config import GittanHomeError, gittan_data_dir
+
+    try:
+        enabled, reason = grok_bot_enabled(Path.home(), gittan_data_dir())
+    except GittanHomeError as exc:
+        enabled, reason = False, str(exc)
+    return CollectorSpec(GROK_BOT_SOURCE, collector, "messages", enabled=enabled, reason=reason)
+
+
 def build_collector_specs(
     args: Any,
     worklog_paths: Path | list[Path],
     *,
     chrome_history_exists: bool,
+    safari_enabled: bool = False,
+    safari_reason: Optional[str] = None,
     lovable_desktop_history_exists: bool,
     mail_root: Optional[Path],
     mail_msg: str,
@@ -49,6 +69,7 @@ def build_collector_specs(
     collect_claude_ai_urls: Callable,
     collect_gemini_web_urls: Callable,
     collect_chrome: Callable,
+    collect_safari: Optional[Callable] = None,
     collect_lovable_desktop: Callable,
     collect_gemini_cli: Callable,
     collect_copilot_cli: Callable,
@@ -69,7 +90,13 @@ def build_collector_specs(
     collect_cloud_sessions: Optional[Callable] = None,
     collect_lovable_account: Optional[Callable] = None,
     collect_cloud_agents: Optional[Callable] = None,
+    collect_teams: Optional[Callable] = None,
+    collect_grok_bot: Optional[Callable] = None,
+    collect_figma: Optional[Callable] = None,
+    collect_local_commits: Optional[Callable] = None,
+    home: Optional[Path] = None,
     calendar_has_selection: bool = False,
+    figma_local_ready: bool = False,
 ) -> List[CollectorSpec]:
     chrome_enabled = getattr(args, "chrome_source", "on") == "on"
     mail_mode = getattr(args, "mail_source", "auto")
@@ -95,6 +122,7 @@ def build_collector_specs(
         calendar_reason = "No calendars selected (set --calendar-names)"
     else:
         calendar_reason = None
+    teams_enabled, teams_reason = teams_source_enabled(args, home=home)
 
     return [
         CollectorSpec("Claude Code CLI", collect_claude_code, "events"),
@@ -112,6 +140,24 @@ def build_collector_specs(
             reason="Consent/source setting disabled"
             if not chrome_enabled
             else (None if chrome_history_exists else "Chrome history database not found"),
+        ),
+        *(
+            [
+                CollectorSpec(
+                    "Safari",
+                    lambda profiles, start, end: collect_safari(
+                        profiles,
+                        start,
+                        end,
+                        collapse_minutes=getattr(args, "chrome_collapse_minutes", 12),
+                    ),
+                    "visits",
+                    enabled=safari_enabled,
+                    reason=safari_reason,
+                )
+            ]
+            if collect_safari is not None
+            else []
         ),
         CollectorSpec(
             "Lovable (desktop)",
@@ -182,6 +228,19 @@ def build_collector_specs(
             enabled=calendar_enabled and calendar_has_selection,
             reason=calendar_reason,
         ),
+        *(
+            [
+                CollectorSpec(
+                    "Microsoft Teams",
+                    collect_teams,
+                    "events",
+                    enabled=teams_enabled,
+                    reason=teams_reason,
+                )
+            ]
+            if collect_teams is not None
+            else []
+        ),
         CollectorSpec("Zed", collect_zed, "events"),
         CollectorSpec("Conductor", collect_conductor, "events"),
         *(
@@ -191,4 +250,23 @@ def build_collector_specs(
         ),
         *([_lovable_account_spec(collect_lovable_account)] if collect_lovable_account is not None else []),
         *([_cloud_agents_spec(collect_cloud_agents)] if collect_cloud_agents is not None else []),
+        *([_grok_bot_spec(collect_grok_bot)] if collect_grok_bot is not None else []),
+        *(
+            [_figma_spec(args, collect_figma, figma_local_ready)]
+            if collect_figma is not None
+            else []
+        ),
+        *([_local_commits_spec(args, collect_local_commits)] if collect_local_commits is not None else []),
     ]
+
+
+def _local_commits_spec(args: Any, collector: Callable) -> CollectorSpec:
+    from collectors.local_commits import OFF_REASON, local_commits_enabled
+
+    enabled = local_commits_enabled(getattr(args, "projects_config", None))
+    return CollectorSpec(GIT_COMMITS_SOURCE, collector, "commits", enabled=enabled, reason=None if enabled else OFF_REASON)
+
+
+def _figma_spec(args: Any, collector: Callable, local_ready: bool) -> CollectorSpec:
+    enabled, reason = figma_source_enabled(args, local_ready=local_ready)
+    return CollectorSpec("Figma", collector, "events", enabled=enabled, reason=reason)

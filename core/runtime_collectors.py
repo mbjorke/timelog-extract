@@ -6,7 +6,12 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from collectors import calendar as calendar_collector, lovable_desktop as lovable_desktop_collector
+from collectors import (
+    calendar as calendar_collector,
+    figma as figma_collector,
+    local_commits as local_commits_collector,
+    lovable_desktop as lovable_desktop_collector,
+)
 from core.noise_profiles import DEFAULT_LOVABLE_NOISE_PROFILE, DEFAULT_NOISE_PROFILE
 
 
@@ -151,6 +156,27 @@ class RuntimeCollectors:
             contains_url=contains_url or None,
         )
 
+    def collect_safari(self, profiles, dt_from, dt_to, collapse_minutes=0):
+        from collectors.safari import collect_safari, safari_history_override
+
+        include_all = (
+            bool(getattr(self.cli_args, "chrome_raw", False))
+            if self.cli_args is not None
+            else False
+        )
+        return collect_safari(
+            profiles,
+            dt_from,
+            dt_to,
+            collapse_minutes,
+            self.home,
+            self.classify_project,
+            self.make_event,
+            include_all=include_all,
+            history_path=safari_history_override(self.cli_args),
+            contains_url=str(getattr(self.cli_args, "chrome_contains_url", "") or "").strip() or None,
+        )
+
     def collect_lovable_desktop(self, profiles, dt_from, dt_to):
         collapse = 12
         lovable_noise_profile = DEFAULT_LOVABLE_NOISE_PROFILE
@@ -239,6 +265,18 @@ class RuntimeCollectors:
         data_dir = gittan_data_dir(None if self.home == Path.home() else self.home)
         events, note = collect_cloud_agents(
             profiles, dt_from, dt_to, data_dir, self.classify_project, self.make_event
+        )
+        if note:
+            logging.warning(note)
+        return NotedEvents(events, note)
+
+    def collect_grok_bot(self, profiles, dt_from, dt_to):
+        from collectors.grok_bot import collect_grok_bot
+        from core.config import gittan_data_dir
+
+        data_dir = gittan_data_dir(None if self.home == Path.home() else self.home)
+        events, note = collect_grok_bot(
+            profiles, dt_from, dt_to, self.home, data_dir, self.classify_project, self.make_event
         )
         if note:
             logging.warning(note)
@@ -470,4 +508,39 @@ class RuntimeCollectors:
             self.classify_project,
             self.make_event,
             calendar_roles=self.calendar_roles(),
+        )
+
+    def collect_figma(self, profiles, dt_from, dt_to):
+        return figma_collector.collect_figma(
+            profiles,
+            dt_from,
+            dt_to,
+            self.home,
+            self.classify_project,
+            self.make_event,
+            args=self.cli_args,
+        )
+
+    def collect_local_commits(self, profiles, dt_from, dt_to):
+        return local_commits_collector.collect_local_commits(
+            profiles,
+            dt_from,
+            dt_to,
+            self.home,
+            self.local_tz,
+            self.classify_project,
+            self.make_event,
+        )
+
+    def collect_teams(self, profiles, dt_from, dt_to):
+        from collectors.teams import collect_teams, resolve_teams_access_token
+
+        return collect_teams(
+            profiles,
+            dt_from,
+            dt_to,
+            self.home,
+            self.classify_project,
+            self.make_event,
+            token=resolve_teams_access_token(self.cli_args),
         )

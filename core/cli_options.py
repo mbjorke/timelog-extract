@@ -14,7 +14,7 @@ def package_version() -> str:
     try:
         return importlib.metadata.version("timelog-extract")
     except importlib.metadata.PackageNotFoundError:
-        return "0.8.0-dev"
+        return "0.9.0-dev"
 
 
 @dataclass
@@ -46,6 +46,7 @@ class TimelogRunOptions:
     source_strategy: str = "auto"
     screen_time: str = "auto"
     timely_memory_source: str = "off"
+    activitywatch_source: str = "off"
     # GH-332 Slice 2: extend evidenced sessions into adjacent Timely Memory
     # presence (capped). Requires timely_memory_source=on. Off by default.
     presence_bracket: str = "off"
@@ -65,10 +66,15 @@ class TimelogRunOptions:
     include_agent_billable: bool = False
     include_presence_billable: bool = False
     chrome_source: str = "on"
+    safari_source: str = "auto"
+    safari_history: Optional[str] = None
     mail_source: str = "auto"
     github_source: str = "auto"
+    figma_source: str = "auto"
     slack_source: str = "auto"
     calendar_source: str = "off"
+    teams_source: str = "auto"
+    teams_access_token: Optional[str] = None
     git_source: bool = False
     calendar_names: Optional[str] = None
     github_user: Optional[str] = None
@@ -89,6 +95,8 @@ class TimelogRunOptions:
     # Restores stored evidence whose upstream source has rotated. "auto" does it
     # when the config keeps the log; see core/evidence_store.py::maybe_replay.
     shadow_replay: str = "auto"
+    # "on" reads days that are over from Gittan's cache (core/stored_days.py); `gittan serve` uses it.
+    stored_days: str = "off"
     # Spike / experiment: which attribution classifier stamps event["project"].
     # "v1" = match_terms classify_project (default). "work_unit_v2" = signals →
     # WorkUnit → customer_ref (docs/task-prompts/work-unit-v2-task.md item 1).

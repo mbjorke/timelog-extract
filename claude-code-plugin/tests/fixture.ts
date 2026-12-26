@@ -14,6 +14,11 @@ export const STATUSLINES: Record<string, string> = {
 
 export const TODAY_PAYLOAD = {
   "collector_status": {
+    "ActivityWatch": {
+      "days": 0,
+      "enabled": false,
+      "reason": "Consent/source setting disabled (opt-in: --activitywatch-source on)"
+    },
     "Antigravity": {
       "enabled": true,
       "events": 0,
@@ -89,6 +94,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": ""
     },
+    "Figma": {
+      "enabled": false,
+      "events": 0,
+      "reason": "no Figma Desktop settings and no FIGMA_TOKEN (set FIGMA_TOKEN for this source)"
+    },
     "Gemini (web, specific URLs)": {
       "enabled": true,
       "events": 0,
@@ -102,7 +112,7 @@ export const TODAY_PAYLOAD = {
     "Git commits": {
       "enabled": false,
       "events": 0,
-      "reason": "No profile has git_repo configured"
+      "reason": "Off. Set \"git_commits\": \"on\" in timelog_projects.json to count your own commits"
     },
     "GitHub": {
       "enabled": false,
@@ -114,6 +124,11 @@ export const TODAY_PAYLOAD = {
       "events": 0,
       "reason": ""
     },
+    "Grok Bot": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Not installed"
+    },
     "Lovable (account)": {
       "enabled": false,
       "events": 0,
@@ -123,6 +138,16 @@ export const TODAY_PAYLOAD = {
       "enabled": true,
       "events": 0,
       "reason": "Lovable Desktop history database not found"
+    },
+    "Microsoft Teams": {
+      "enabled": false,
+      "events": 0,
+      "reason": "no Microsoft Teams History or Graph token (install Teams, or set TEAMS_ACCESS_TOKEN)"
+    },
+    "Safari": {
+      "enabled": false,
+      "events": 0,
+      "reason": "Safari history is only available on macOS"
     },
     "Screen Time": {
       "days": 0,

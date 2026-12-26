@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from core.chrome_epoch import CHROME_EPOCH_DELTA_US
 from core.doctor_collector_rows import add_collector_doctor_rows
 from core.doctor_table_checks import DoctorCheckStyle
+from outputs.terminal_theme import NA_ICON, OK_ICON
 
 _MARKUP_RE = re.compile(r"\[/??[^\]]+\]")
 
@@ -45,8 +49,11 @@ class DoctorCollectorRowsTests(unittest.TestCase):
 
             self.assertLess(labels.index("Claude Code CLI"), labels.index("Apple Mail"))
             self.assertLess(labels.index("Zed"), labels.index("Apple Mail"))
+            self.assertLess(labels.index("Apple Mail"), labels.index("Microsoft Teams"))
+            self.assertLess(labels.index("Microsoft Teams"), labels.index("Screen Time"))
             self.assertLess(labels.index("Apple Mail"), labels.index("Screen Time"))
-            self.assertLess(labels.index("Chrome"), labels.index("Screen Time"))
+            self.assertLess(labels.index("Chrome"), labels.index("Safari"))
+            self.assertLess(labels.index("Safari"), labels.index("Screen Time"))
 
     def test_missing_optional_sources_read_not_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,6 +66,60 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             self.assertEqual(rows["Codex IDE"], "Not installed")
             self.assertEqual(rows["Gemini CLI"], "Not installed")
             self.assertEqual(rows["Claude Desktop"], "Not installed")
+            self.assertEqual(rows["Figma"], "Not installed")
+            self.assertEqual(rows["Microsoft Teams"], "Not installed")
+
+    def test_broken_teams_history_is_not_reported_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            history = home / "Library" / "Application Support" / "Microsoft" / "Teams" / "History"
+            history.parent.mkdir(parents=True)
+            history.write_bytes(b"not a sqlite database")
+            rows = {
+                label: _plain(detail)
+                for label, _, detail in _capture_rows(home)
+            }
+            self.assertEqual(rows["Microsoft Teams"], "History found but query failed")
+
+    def _teams_row(self, *visits: tuple[datetime, str]) -> tuple[str, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            history = home / "Library" / "Application Support" / "Microsoft" / "Teams" / "History"
+            history.parent.mkdir(parents=True)
+            conn = sqlite3.connect(history)
+            conn.execute("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT)")
+            conn.execute("CREATE TABLE visits (url INTEGER, visit_time INTEGER)")
+            for index, (when, url) in enumerate(visits, start=1):
+                conn.execute("INSERT INTO urls VALUES (?, ?, 'Chat')", (index, url))
+                conn.execute(
+                    "INSERT INTO visits VALUES (?, ?)",
+                    (index, int(when.timestamp() * 1_000_000) + CHROME_EPOCH_DELTA_US),
+                )
+            conn.commit()
+            conn.close()
+            return next((status, _plain(detail)) for label, status, detail in _capture_rows(home) if label == "Microsoft Teams")
+
+    def test_teams_history_in_use_is_ok_with_its_last_visit(self):
+        now = datetime.now(timezone.utc)
+        status, detail = self._teams_row((now - timedelta(days=2), "https://teams.microsoft.com/v2/"))
+        self.assertEqual(status, OK_ICON)
+        self.assertIn(f"{(now - timedelta(days=2)).astimezone():%Y-%m-%d}", detail)
+
+    def test_quiet_teams_history_is_not_green(self):
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=190)
+        # A newer page outside Teams is not read by the collector, so it must not count here.
+        status, detail = self._teams_row(
+            (old, "https://teams.microsoft.com/v2/"), (now, "https://login.microsoftonline.com/")
+        )
+        self.assertEqual(status, NA_ICON)
+        self.assertIn(f"{old.astimezone():%Y-%m-%d}", detail)
+        self.assertIn("does not see it", detail)
+
+    def test_empty_teams_history_is_not_green(self):
+        status, detail = self._teams_row()
+        self.assertEqual(status, NA_ICON)
+        self.assertIn("holds no Teams visits", detail)
 
     def test_web_url_sources_require_chrome_history(self):
         with tempfile.TemporaryDirectory() as tmp:

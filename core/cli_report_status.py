@@ -41,10 +41,17 @@ def report(
     gap_minutes: Annotated[int, typer.Option(help="Session gap threshold")] = 15,
     chrome_collapse_minutes: Annotated[int, typer.Option(help="Chrome dedupe window")] = 12,
     chrome_source: Annotated[str, typer.Option(help="on/off")] = "on",
+    safari_source: Annotated[str, typer.Option(help="auto/on/off (macOS Safari history)")] = "auto",
+    safari_history: Annotated[
+        Optional[str],
+        typer.Option(help="Override Safari History.db path (tests / non-default installs)"),
+    ] = None,
     mail_source: Annotated[str, typer.Option(help="auto/on/off")] = "auto",
     github_source: Annotated[str, typer.Option(help="auto/on/off")] = "auto",
+    figma_source: Annotated[str, typer.Option(help="auto/on/off (Figma Desktop settings and optional FIGMA_TOKEN)")] = "auto",
     slack_source: Annotated[str, typer.Option(help="auto/on/off (read-only Slack user token)")] = "auto",
     calendar_source: Annotated[str, typer.Option(help="on/off (opt-in; reads local macOS Calendar)")] = "off",
+    teams_source: Annotated[str, typer.Option(help="auto/on/off (Microsoft Teams History and optional Graph token)")] = "auto",
     calendar_names: Annotated[Optional[str], typer.Option(help="Calendars to read with roles, e.g. 'TimeReport:primary_claim,Work:scheduled_context'")] = None,
     github_user: Annotated[
         Optional[str],
@@ -57,6 +64,7 @@ def report(
     source_strategy: Annotated[str, typer.Option(help="auto/worklog-first/balanced")] = "auto",
     screen_time: Annotated[str, typer.Option(help="auto/on/off")] = "auto",
     timely_memory_source: Annotated[str, typer.Option(help="on/off (opt-in; local Timely Memory buffer, read-only, timestamps only)")] = "off",
+    activitywatch_source: Annotated[str, typer.Option(help="on/off (opt-in; lists time at the computer that no session covers, from ActivityWatch on this computer; never changes hours)")] = "off",
     presence_bracket: Annotated[
         str,
         typer.Option(
@@ -148,6 +156,7 @@ def report(
     git_source: Annotated[bool, typer.Option("--git", help="Show Git-only column (requires git_repo in project config).")] = False,
     shadow_log: Annotated[str, typer.Option("--shadow-log", help="on/off/auto: append observed evidence to a durable local store (~/.gittan/evidence/) that survives source-log rotation. auto (default) uses the \"shadow_log\" setting in timelog_projects.json, else off; explicit on/off overrides it.")] = "auto",
     shadow_replay: Annotated[str, typer.Option("--shadow-replay", help="on/off/auto: count stored evidence whose own app has deleted it since. auto (default) does so when \"shadow_log\" is on in timelog_projects.json; on also adds commits by cloud agents and other devices.")] = "auto",
+    stored_days: Annotated[str, typer.Option("--stored-days", help="on/off: read days that ended more than two days ago from Gittan's cache, which is much faster for long periods. They are read again at least once a week, and when project rules change. `gittan serve` uses it.")] = "off",
 ):
     """Build detailed local evidence reports for a selected timeframe.
 
@@ -184,6 +193,7 @@ def report(
             "source_strategy": source_strategy,
             "screen_time": screen_time,
             "timely_memory_source": timely_memory_source,
+            "activitywatch_source": activitywatch_source,
             "presence_bracket": presence_bracket,
             "presence_bracket_cap_minutes": presence_bracket_cap_minutes,
             "include_uncategorized": include_uncategorized,
@@ -200,10 +210,14 @@ def report(
             "include_agent_billable": include_agent_billable,
             "include_presence_billable": include_presence_billable,
             "chrome_source": chrome_source,
+            "safari_source": safari_source,
+            "safari_history": safari_history,
             "mail_source": mail_source,
             "github_source": github_source,
+            "figma_source": figma_source,
             "slack_source": slack_source,
             "calendar_source": calendar_source,
+            "teams_source": teams_source,
             "calendar_names": calendar_names,
             "github_user": github_user,
             "output_format": output_format,
@@ -219,6 +233,7 @@ def report(
             "git_source": git_source,
             "shadow_log": shadow_log,
             "shadow_replay": shadow_replay,
+            "stored_days": stored_days,
         },
     )
     run_timelog_cli(options)

@@ -2,12 +2,82 @@
 
 ## Unreleased
 
+- Feat: `claude-plugin-directory/`, the plugin for Claude with instructions only, made
+  for Claude's plugin directory. You connect Gittan yourself with `gittan mcp-setup`.
+- Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists
+  the time no session covers, with app and window title, for work in apps that leave
+  no log. Off by default, and it never changes hours or what is billable.
+  `gittan doctor` warns when ActivityWatch has stopped recording. See
+  `docs/sources/activitywatch-integration.md`.
+- Change: files that Gittan can build again, such as the last report for `gittan serve`,
+  are kept in the computer's cache folder (`~/Library/Caches/gittan` on a Mac) and no
+  longer in `~/.gittan`, which holds only what must not be lost. Existing files move by
+  themselves. With `$GITTAN_HOME` set they stay in that folder.
+- Faster: `gittan serve` keeps what it read from finished days in a small database in the
+  cache folder, and reads only the last days again. A day is read anew at least once a
+  week, and when project rules change. In the terminal: `gittan report --stored-days on`.
+- Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
+  months back. Before, only Cursor's own logs were read, and those are gone within
+  days. The text of a prompt is never used.
+- Fix: Cursor moved its list of chats, so their names, branches and older chats were
+  missing. Gittan reads the new place, and counts chats from before the transcripts had
+  times by when you sent each message. Messages Cursor wrote itself are left out.
+- Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
+  the newest 200 per bot, so each report saves their times (never what they say) in
+  `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
+  day without a link to a repository waits for you to sort it.
+- Fix: `gittan intent` keeps your choices where reports read them, also when
+  `GITTAN_HOME` points somewhere else.
+- Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
+  neither take time from a customer nor add to it. Away from other work they make
+  sessions of their own, which wait for you to sort them.
+- Fix: reports made in winter showed summer work an hour early, and work just after
+  midnight on the day before. Each day now has the clock it had then. Lines from
+  `TIMELOG.md` land beside the work they describe, so some older months get fewer hours.
+- Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
+  keep a copy without git.
+- Feat: `gittan doctor` says so when you have code projects but no git, and the web
+  view can open Apple's install dialog for it. Without code projects it stays quiet.
+- Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
+  placeholder that opens the install dialog. Git commits are then simply not read.
+- Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
+  local classic and new-Teams History titles and timestamps, and optional Graph
+  chat topics and meeting subjects when `TEAMS_ACCESS_TOKEN` is set. Message
+  bodies are never collected. `gittan doctor` reports install, History, and
+  token state. See `docs/runbooks/teams-source.md`.
+- Feat: Safari history is a source (`safari` / `Safari`). Gittan reads
+  `~/Library/Safari/History.db` on macOS as passive browser context, the same
+  class as Chrome. `--safari-source auto/on/off` (default `auto`) and
+  `gittan doctor` report a missing database or Full Disk Access.
+- Feat: your own commits in the git repositories on this computer count as work, so a
+  new user's first week is not empty. No setup: Gittan looks in the usual code folders
+  and only counts commits by the repository's own `user.email`. A commit gives a few
+  minutes, not the hours behind it. An existing `timelog_projects.json` keeps this off
+  until you add `"git_commits": "on"`, so old weeks do not change.
+- Feat: Chrome history is read on Linux too, also from Flatpak, and from Chromium
+  (package or Snap). Before, Gittan only looked where Chrome keeps it on a Mac.
+- Fix: `gittan doctor` no longer talks about Full Disk Access outside a Mac, and does
+  not warn there about Screen Time, which only exists on a Mac.
+- Fix: the installer shows a plain path (`~/.local/bin/gittan`, not
+  `~/.local/share/../bin/gittan`) and no longer says that it takes a minute.
+- Fix: `gittan report --git` missed commits from the first and last day of a period,
+  depending on the time of day it was run.
+- Fix: `gittan doctor` shows when Teams last logged something, and is no longer green when
+  that was more than a month ago. The hint about Full Disk Access names Safari, and says
+  that the app that runs Gittan needs it, which can be the Claude app.
 - Feat: Slack is a report source (`slack` / `Slack`). With a read-only user
   token (`SLACK_USER_TOKEN`, `SLACK_API_TOKEN`, or hive), Gittan counts messages
   you sent as communication context. Events keep timestamps and
   workspace/channel labels only; message text is never stored. `--slack-source`
   is auto/on/off, and `gittan doctor` reports token presence without printing
   the token. See `docs/runbooks/slack-source.md`.
+
+## 0.9.0 - 2026-12-26
+
+- Feat: Figma is a source. Gittan reads Figma Desktop `settings.json` for file
+  titles and timestamps, and optional `FIGMA_TOKEN` for version history. Design
+  document contents, comments, and desktop login tokens are never read. See
+  `docs/sources/figma.md`.
 - Feat: Gittan remembers which hours were invoiced, with text, price and where they
   went, in `~/.gittan/invoice/invoiced.jsonl` (only on your computer). Those hours
   are left out of the next NoCFO draft and of `gittan_invoice_basis`.
@@ -18,6 +88,8 @@
 - Fix: hours approved before a project was renamed count again. When the earlier name
   is among the project's `aliases`, they are in the invoice basis and drafts under the
   name it has now, and Gittan no longer asks about those days a second time.
+- Upgrading: `gittan serve` fetches web view 0.4.0 by itself when an older one is
+  installed.
 - Feat: `gittan lovable connect` signs in to your own Lovable account in the
   browser (read-only, on any Lovable plan) and counts the work in your Lovable
   projects, also what you did on the phone or another computer. Each prompt you

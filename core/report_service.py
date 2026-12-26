@@ -6,7 +6,7 @@ import argparse
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -36,6 +36,8 @@ from core.work_unit_classifier import resolve_attribution_classify_fn
 from core.report_aggregate import AggregationResult, aggregate_report
 from core.presence_estimated import PresenceEstimatedResult, compute_presence_estimated
 from core.presence_edge_gaps import EdgeGapReport, measure_session_edge_gaps
+from core.activity_gaps import ActivityGapReport, find_activity_gaps, session_intervals
+from core.activitywatch import collect_activitywatch_status
 from core.presence_bracketing import (
     BracketingResult,
     apply_presence_bracketing,
@@ -49,6 +51,7 @@ from core.project_hours import (
 from core.presence_sources import collect_presence_comparators
 from core.sources import AI_SOURCES, CURSOR_CHECKPOINTS_SOURCE, GIT_COMMITS_SOURCE, SOURCE_ORDER, WORKLOG_SOURCE
 from core.calibration.reconciliation import evaluate_reconciliation
+from core.local_time import LOCAL_TZ
 from core.git_totals import compute_git_project_totals
 from collectors.git_commits import git_commits_collector_status
 from outputs import narrative as narrative_output
@@ -56,7 +59,6 @@ from outputs import terminal as terminal_output
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
-LOCAL_TZ = datetime.now().astimezone().tzinfo or timezone.utc
 UNCATEGORIZED = "Uncategorized"
 LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +107,7 @@ class ReportPayload:
     )
     presence_edge_gaps: EdgeGapReport = field(default_factory=EdgeGapReport)
     presence_bracketing: BracketingResult = field(default_factory=BracketingResult)
+    activity_gaps: ActivityGapReport = field(default_factory=ActivityGapReport)
 
 def _event_key(event: Dict[str, Any]) -> Any:
     return core_event_key(event, UNCATEGORIZED)
@@ -392,15 +395,18 @@ def run_timelog_report(
     timelog_totals, lifetime_window = observed_lifetime_hours()
 
     git_totals: Dict[str, float] = {}
-    collector_status[GIT_COMMITS_SOURCE] = git_commits_collector_status(
-        profiles,
-        local_tz=LOCAL_TZ,
-        dt_from=dt_from,
-        dt_to=dt_to,
-        git_enabled=bool(getattr(args, "git_source", False)),
-        make_event_fn=_make_event,
-        source_name=GIT_COMMITS_SOURCE,
-    )
+    # The --git comparison column has a row of its own only when it is asked for and
+    # commits are not already counted as work (collectors/local_commits.py).
+    if getattr(args, "git_source", False) and not collector_status.get(GIT_COMMITS_SOURCE, {}).get("enabled"):
+        collector_status[GIT_COMMITS_SOURCE] = git_commits_collector_status(
+            profiles,
+            local_tz=LOCAL_TZ,
+            dt_from=dt_from,
+            dt_to=dt_to,
+            git_enabled=True,
+            make_event_fn=_make_event,
+            source_name=GIT_COMMITS_SOURCE,
+        )
     if getattr(args, "git_source", False):
         git_totals = compute_git_project_totals(
             profiles=profiles,
@@ -458,6 +464,35 @@ def run_timelog_report(
                 project_reports=project_reports,
             )
 
+    # Opt-in: list time at the computer that no session covers. Compared with every
+    # collected event, so a project filter does not turn other work into gaps.
+    activity_gaps = ActivityGapReport()
+    activity = collect_activitywatch_status(
+        args=args,
+        dt_from=dt_from,
+        dt_to=dt_to,
+        collector_status=collector_status,
+        home=HOME,
+        local_tz=LOCAL_TZ,
+    )
+    if activity is not None and activity.spans:
+        every_session = estimate_hours_by_day(
+            _group_by_day(agg.all_events),
+            gap_minutes=args.gap_minutes,
+            min_session_minutes=args.min_session,
+            min_session_passive_minutes=args.min_session_passive,
+        )
+        activity_gaps = find_activity_gaps(
+            activity,
+            session_intervals(
+                every_session,
+                lambda events, start, end: _session_duration_hours(
+                    events, start, end, args.min_session, args.min_session_passive
+                ),
+            ),
+            local_tz=LOCAL_TZ,
+        )
+
     presence_estimated = compute_presence_estimated(
         agg.overall_days,
         agg.project_reports,
@@ -486,6 +521,7 @@ def run_timelog_report(
         presence_estimated=presence_estimated,
         presence_edge_gaps=presence_edge_gaps,
         presence_bracketing=bracketing,
+        activity_gaps=activity_gaps,
     )
 
 

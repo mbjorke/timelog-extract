@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
+from rich.markup import escape
 
 from core.chromium_cache import CODEC_REINSTALL_HINT
 from core.cli_app import app
@@ -23,6 +25,8 @@ from core.config import (
 from core.doctor_cli_path import add_cli_path_rows
 from core.doctor_collector_rows import add_collector_doctor_rows
 from core.doctor_device_row import add_device_coverage_row
+from core.doctor_git_commits_row import add_git_commits_row
+from core.doctor_git_row import add_git_row
 from core.doctor_nocfo_row import add_nocfo_doctor_rows
 from core.doctor_projects_config_rows import add_projects_config_lint_rows
 from core.doctor_shadow_log_row import add_shadow_log_row
@@ -79,6 +83,20 @@ def doctor(
             help="Toggl source mode: auto, on, or off (doctor visibility only).",
         ),
     ] = "auto",
+    figma_source: Annotated[
+        str,
+        typer.Option(
+            "--figma-source",
+            help="Figma source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    teams_source: Annotated[
+        str,
+        typer.Option(
+            "--teams-source",
+            help="Microsoft Teams source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
     slack_source: Annotated[
         str,
         typer.Option(
@@ -122,7 +140,7 @@ def doctor(
     else on stdout: anything a helper prints along the way goes to stderr instead.
     """
     if not json_output:
-        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, slack_source=slack_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, teams_source=teams_source, slack_source=slack_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
         return
     import contextlib
     import json
@@ -130,7 +148,7 @@ def doctor(
 
     out = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
-        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, slack_source=slack_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
+        payload = _doctor_checks(worklog=worklog, github_source=github_source, github_user=github_user, toggl_source=toggl_source, figma_source=figma_source, teams_source=teams_source, slack_source=slack_source, jira_sync=jira_sync, nocfo=nocfo, offline=offline, json_output=json_output)
     out.write(json.dumps(payload, ensure_ascii=False) + "\n")
     out.flush()
 
@@ -162,6 +180,20 @@ def _doctor_checks(
         typer.Option(
             "--toggl-source",
             help="Toggl source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    figma_source: Annotated[
+        str,
+        typer.Option(
+            "--figma-source",
+            help="Figma source mode: auto, on, or off (doctor visibility only).",
+        ),
+    ] = "auto",
+    teams_source: Annotated[
+        str,
+        typer.Option(
+            "--teams-source",
+            help="Microsoft Teams source mode: auto, on, or off (doctor visibility only).",
         ),
     ] = "auto",
     slack_source: Annotated[
@@ -208,6 +240,7 @@ def _doctor_checks(
         github_source (str): GitHub source mode: "auto", "on", or "off" (controls visibility of GitHub checks in the diagnostic output).
         github_user (Optional[str]): GitHub username(s), comma-separated for multiple, used when evaluating public event checks (visibility only).
         toggl_source (str): Toggl source mode: "auto", "on", or "off" (controls visibility of Toggl checks in the diagnostic output).
+        figma_source (str): Figma source mode: "auto", "on", or "off" (controls visibility of Figma checks in the diagnostic output).
         slack_source (str): Slack source mode: "auto", "on", or "off" (controls visibility of Slack checks in the diagnostic output).
         jira_sync (str): Jira sync mode: "auto", "on", or "off" (controls visibility of Jira worklog sync checks in the diagnostic output).
         nocfo (str): NoCFO check mode: "auto", "on", or "off" (read-only API, mapping, product, and receiver readiness).
@@ -226,6 +259,8 @@ def _doctor_checks(
     else:
         console = Console()
     gh_mode = normalize_doctor_tri_state_mode(github_source, "--github-source")
+    figma_mode = normalize_doctor_tri_state_mode(figma_source, "--figma-source")
+    teams_mode = normalize_doctor_tri_state_mode(teams_source, "--teams-source")
     slack_mode = normalize_doctor_tri_state_mode(slack_source, "--slack-source")
     jira_mode = normalize_doctor_tri_state_mode(jira_sync, "--jira-sync")
     nocfo_mode = normalize_doctor_tri_state_mode(nocfo, "--nocfo")
@@ -437,31 +472,9 @@ def _doctor_checks(
         coverage_detail = coverage.detail
         if coverage.status == "warn" and coverage.suggested_terms:
             coverage_detail = f"{coverage.detail} Suggested cues: {', '.join(coverage.suggested_terms)}"
+        add_git_row(table, warn_icon=WARN_ICON, style_muted=STYLE_MUTED)
         table.add_row("Git match_terms coverage", coverage_icon, f"[{STYLE_MUTED}]{coverage_detail}[/{STYLE_MUTED}]")
-
-        from collectors.git_commits import configured_git_repo_paths
-
-        git_repos = configured_git_repo_paths(_profiles)
-        if not git_repos:
-            table.add_row(
-                "Git commits",
-                NA_ICON,
-                f"[{STYLE_MUTED}]No profile has git_repo configured (--git column)[/{STYLE_MUTED}]",
-            )
-        else:
-            missing_repos = [p for p in git_repos if not p.exists()]
-            if missing_repos:
-                table.add_row(
-                    "Git commits",
-                    FAIL_ICON,
-                    f"[{STYLE_MUTED}]git_repo path not found ({missing_repos[0].name})[/{STYLE_MUTED}]",
-                )
-            else:
-                table.add_row(
-                    "Git commits",
-                    OK_ICON,
-                    f"[{STYLE_MUTED}]{len(git_repos)} repo(s); pass --git on report for Git-only hours[/{STYLE_MUTED}]",
-                )
+        add_git_commits_row(table, projects_cfg, _profiles, home)
 
         from core.sqlite_backup import sqlite_db_check_detail
         from core.timely_memory import detect_timely_memory_db, timely_memory_db_candidates
@@ -480,6 +493,15 @@ def _doctor_checks(
                 NA_ICON,
                 f"[{STYLE_MUTED}]No local Memory buffer found (source stays off; opt-in only)[/{STYLE_MUTED}]",
             )
+
+        from core.doctor_activitywatch_row import activitywatch_doctor_row
+
+        aw_status, aw_detail = activitywatch_doctor_row(home)
+        table.add_row(
+            "ActivityWatch (presence)",
+            {"ok": OK_ICON, "warn": WARN_ICON}.get(aw_status, NA_ICON),
+            f"[{STYLE_MUTED}]{escape(aw_detail)}[/{STYLE_MUTED}]",
+        )
 
         add_collector_doctor_rows(
             table,
@@ -515,10 +537,12 @@ def _doctor_checks(
             gh_mode=gh_mode,
             github_user=github_user,
             toggl_source=toggl_source,
-            slack_source=slack_mode,
-            home=home,
             jira_sync=jira_mode,
             offline=offline,
+            figma_source=figma_mode,
+            teams_source=teams_mode,
+            slack_source=slack_mode,
+            home=home,
         )
         add_nocfo_doctor_rows(
             table,
@@ -564,14 +588,16 @@ def _doctor_checks(
         console.print(
             f"  [{STYLE_MUTED}]Fix: {CODEC_REINSTALL_HINT}[/{STYLE_MUTED}]"
         )
-    console.print(
-        f"\n[{STYLE_MUTED}]Note: warnings/errors for Mail/Chrome/Screen Time often mean Full Disk Access is required "
-        f"for your Terminal in System Settings > Privacy & Security.[/{STYLE_MUTED}]\n"
-    )
+    if sys.platform == "darwin":
+        console.print(
+            f"\n[{STYLE_MUTED}]Note: warnings/errors for Mail/Chrome/Safari/Screen Time often mean Full Disk Access is required "
+            f"for the app that runs gittan (Terminal, your editor or the Claude app) in System Settings > Privacy & Security.[/{STYLE_MUTED}]\n"
+        )
     print_next_steps(console, next_steps)
-    console.print(
-        f"[{STYLE_MUTED}]Hint: For large Screen Time deltas, run "
-        f"`gittan evidence-check --from YYYY-MM-DD --to YYYY-MM-DD` for the exact day range.[/{STYLE_MUTED}]"
-    )
+    if sys.platform == "darwin":
+        console.print(
+            f"[{STYLE_MUTED}]Hint: For large Screen Time deltas, run "
+            f"`gittan evidence-check --from YYYY-MM-DD --to YYYY-MM-DD` for the exact day range.[/{STYLE_MUTED}]"
+        )
 
 

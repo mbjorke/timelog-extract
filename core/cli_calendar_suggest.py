@@ -9,7 +9,7 @@ writes config.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -25,6 +25,7 @@ from core.analytics import get_date_range
 from core.calendar_suggest import suggest_projects_from_titles
 from core.cli_app import app
 from core.config import default_projects_config_option, normalize_profile
+from core.local_time import LOCAL_TZ
 from outputs.terminal_theme import (
     CLR_VALUE_ORANGE,
     STYLE_BORDER,
@@ -33,7 +34,7 @@ from outputs.terminal_theme import (
     STYLE_MUTED,
 )
 
-_LOCAL_TZ = datetime.now().astimezone().tzinfo or timezone.utc
+_LOCAL_TZ = LOCAL_TZ
 
 
 def _configured_profiles(projects_config: str) -> list[dict]:

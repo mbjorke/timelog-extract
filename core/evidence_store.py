@@ -36,8 +36,10 @@ from core.evidence_record import (
     compute_evidence_fingerprint,
     evidence_record_from_event,
 )
+from core.local_time import LOCAL_TZ
 from core.sources import (
     GIT_COMMITS_SOURCE,
+    OPEN_CHAT_SOURCES,
     OWN_HISTORY_SOURCES,
     WEB_PAGE_SOURCES,
     canonical_source_name,
@@ -420,6 +422,35 @@ def store_health(
     }
 
 
+def _moment(value: Any) -> Optional[datetime]:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _on_the_right_clock(rec: Dict[str, Any]) -> Optional[str]:
+    """The fingerprint a record would have if its source has no time zone and an older Gittan read it.
+
+    Lines without a zone (a worklog, some app logs) were once read with the offset of
+    the day the report was made: summer work saved in winter is an hour late. The
+    source, or a later record, then shows the same line at its real time. ``None``
+    when both days had the same offset, and for chats: their times have a zone, and two
+    prompts an hour apart have the same text, the chat's name. The record alone cannot tell if it is late.
+    """
+    observed, captured = _moment(rec.get("observed_at")), _moment(rec.get("captured_at"))
+    if observed is None or captured is None or rec.get("source") in OPEN_CHAT_SOURCES:
+        return None
+    read_with = captured.astimezone(LOCAL_TZ).utcoffset() or timedelta(0)
+    own = observed.astimezone(LOCAL_TZ).utcoffset() or timedelta(0)
+    if read_with == own:
+        return None
+    return compute_evidence_fingerprint(
+        canonical_source_name(rec.get("source")), observed + read_with - own, rec.get("detail")
+    )
+
+
 def replay_into_events(
     live_events: List[Dict[str, Any]],
     dt_from: datetime,
@@ -455,7 +486,12 @@ def replay_into_events(
     window_from = dt_from.astimezone(timezone.utc)
     window_to = dt_to.astimezone(timezone.utc)
     restored: List[Dict[str, Any]] = []
-    for _month, rec in read_records(ev_dir):
+    records = [rec for _month, rec in read_records(ev_dir)]
+    captured_last: Dict[str, str] = {}
+    for rec in records:
+        fp = compute_evidence_fingerprint(canonical_source_name(rec.get("source")), rec.get("observed_at"), rec.get("detail"))
+        captured_last[fp] = max(captured_last.get(fp, ""), str(rec.get("captured_at") or ""))
+    for rec in records:
         raw_source = rec.get("source", "")
         canon_source = canonical_source_name(raw_source)
         if canon_source in OWN_HISTORY_SOURCES or _is_gittan_data_commit(canon_source, rec, data_repo_names):
@@ -476,6 +512,9 @@ def replay_into_events(
             obs_dt = obs_dt.replace(tzinfo=timezone.utc)
         if not (window_from <= obs_dt <= window_to):
             continue
+        real_fp = _on_the_right_clock(rec)
+        if real_fp and (real_fp in live_fps or captured_last.get(real_fp, "") > str(rec.get("captured_at") or "")):
+            continue
         live_fps.add(canon_fp)
         if stored_fp:
             live_fps.add(stored_fp)
@@ -489,6 +528,8 @@ def replay_into_events(
                 "replayed": True,
             }
         )
+        if rec.get("teams_kind"):
+            restored[-1]["teams_kind"] = rec["teams_kind"]
         # Older records do not say whether the page was mail or a calendar, so assume it was.
         if canon_source in WEB_PAGE_SOURCES and rec.get("private_title") is not False:
             restored[-1]["private_title"] = True
@@ -530,7 +571,13 @@ def _belongs_in_every_report(event: Dict[str, Any], collector_status: Dict[str, 
     source = event["source"]
     if source == GIT_COMMITS_SOURCE:
         return False
-    status = collector_status.get("Chrome" if source in WEB_PAGE_SOURCES else source) or {}
+    if source == "Safari":
+        status_key = "Safari"
+    elif source in WEB_PAGE_SOURCES:
+        status_key = "Chrome"
+    else:
+        status_key = source
+    status = collector_status.get(status_key) or {}
     return bool(status.get("enabled", True) or status.get("failed"))
 
 

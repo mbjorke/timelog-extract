@@ -7,11 +7,12 @@ Reads only what the last report stored; asks the service nothing.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from core.bridge_reported import BadRequest, parse_day
+from core.local_time import LOCAL_TZ
 
 
 def automation_rows(
@@ -44,7 +45,7 @@ def cloud_automations(body: dict, projects_config: Path, data_dir: Optional[Path
     start, end = parse_day(body.get("from"), "from"), parse_day(body.get("to"), "to")
     if start > end:
         raise BadRequest("from must not be after to")
-    local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    local_tz = LOCAL_TZ
     dt_from, dt_to = get_date_range(start, end, local_tz)
     rows = automation_rows(_load_profiles(projects_config), dt_from, dt_to, data_dir or gittan_data_dir())
     return {"ok": True, "data": {"runs": rows}}

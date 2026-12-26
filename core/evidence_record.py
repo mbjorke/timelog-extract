@@ -107,5 +107,8 @@ def evidence_record_from_event(
     if source in WEB_PAGE_SOURCES:
         # Said either way: a record without it is older, and its title may be somebody's mail.
         record["private_title"] = bool(event.get("private_title"))
+    if event.get("teams_kind"):
+        # Without it a replayed meeting would count as ordinary evidence and add hours.
+        record["teams_kind"] = str(event["teams_kind"])
     record["content_hash"] = compute_content_hash(record)
     return record

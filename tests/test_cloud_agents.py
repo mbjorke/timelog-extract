@@ -94,6 +94,12 @@ class ReadingTests(CloudAgentsCase):
         self.sync()
         self.assertEqual([e["project"] for e in self.events()], ["Portal", "Portal", "Uncategorized"])
 
+    def test_a_project_bound_to_the_address_is_found(self):
+        self.two_agents()
+        self.sync()
+        bound = [{"name": "Shared", "match_terms": [], "tracked_urls": ["https://github.com/example/portal"]}]
+        self.assertEqual([e["project"] for e in self.events(bound)], ["Shared", "Shared", "Uncategorized"])
+
     def test_an_agent_with_several_repositories_never_guesses_the_customer(self):
         shop, portal = "https://github.com/example/bakery", "https://github.com/example/portal"
         self.api.agent("bc-1", "Coordinator", repo=[shop, portal])

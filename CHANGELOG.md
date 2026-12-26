@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
+  keep a copy without git.
+- Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
+  placeholder that opens the install dialog. Git commits are then simply not read.
+
 ## 0.9.0 - 2026-12-26
 
 - Feat: Figma is a source. Gittan reads Figma Desktop `settings.json` for file

@@ -46,7 +46,7 @@ There is **no single automated `release` command** in this repository — follow
 
 1. Set **`pyproject.toml`** → `[project] version` to `X.Y.Z`.
 2. Update the **dev fallback** in **`core/cli_options.py`** (`package_version()`) to `X.Y.Z-dev` so runs without an editable install still report a sensible string.
-   Set the same `X.Y.Z` in **`claude-plugin/.claude-plugin/plugin.json`**: Claude Code fetches a new copy of the plugin only when that version changes (`tests/test_claude_plugin.py` checks it).
+   Set the same `X.Y.Z` in **`claude-plugin/.claude-plugin/plugin.json`** and **`claude-plugin-directory/.claude-plugin/plugin.json`**: Claude Code fetches a new copy of the plugin only when that version changes (`tests/test_claude_plugin.py` checks it).
 3. **GitHub HTTP `User-Agent`** is built from `package_version()` in `collectors/github.py` — no separate version string to edit.
 4. Add a **`CHANGELOG.md`** section `## X.Y.Z - YYYY-MM-DD` and move items out of **Unreleased** as appropriate.
 5. After the bump is on **`main`**: `git tag -a vX.Y.Z -m "Release X.Y.Z"` and `git push origin vX.Y.Z`.

@@ -2,19 +2,8 @@
 
 ## Unreleased
 
-- Feat: your own commits in the git repositories on this computer count as work, so a
-  new user's first week is not empty. No setup: Gittan looks in the usual code folders
-  and only counts commits by the repository's own `user.email`. A commit gives a few
-  minutes, not the hours behind it. An existing `timelog_projects.json` keeps this off
-  until you add `"git_commits": "on"`, so old weeks do not change.
-- Feat: Chrome history is read on Linux too, also from Flatpak, and from Chromium
-  (package or Snap). Before, Gittan only looked where Chrome keeps it on a Mac.
-- Fix: `gittan doctor` no longer talks about Full Disk Access outside a Mac, and does
-  not warn there about Screen Time, which only exists on a Mac.
-- Fix: the installer shows a plain path (`~/.local/bin/gittan`, not
-  `~/.local/share/../bin/gittan`) and no longer says that it takes a minute.
-- Fix: `gittan report --git` missed commits from the first and last day of a period,
-  depending on the time of day it was run.
+- Feat: `claude-plugin-directory/`, the plugin for Claude with instructions only, made
+  for Claude's plugin directory. You connect Gittan yourself with `gittan mcp-setup`.
 - Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists
   the time no session covers, with app and window title, for work in apps that leave
   no log. Off by default, and it never changes hours or what is billable.
@@ -27,6 +16,9 @@
 - Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
   months back. Before, only Cursor's own logs were read, and those are gone within
   days. The text of a prompt is never used.
+- Fix: Cursor moved its list of chats, so their names, branches and older chats were
+  missing. Gittan reads the new place, and counts chats from before the transcripts had
+  times by when you sent each message. Messages Cursor wrote itself are left out.
 - Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
   the newest 200 per bot, so each report saves their times (never what they say) in
   `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
@@ -49,6 +41,19 @@
   `~/Library/Safari/History.db` on macOS as passive browser context, the same
   class as Chrome. `--safari-source auto/on/off` (default `auto`) and
   `gittan doctor` report a missing database or Full Disk Access.
+- Feat: your own commits in the git repositories on this computer count as work, so a
+  new user's first week is not empty. No setup: Gittan looks in the usual code folders
+  and only counts commits by the repository's own `user.email`. A commit gives a few
+  minutes, not the hours behind it. An existing `timelog_projects.json` keeps this off
+  until you add `"git_commits": "on"`, so old weeks do not change.
+- Feat: Chrome history is read on Linux too, also from Flatpak, and from Chromium
+  (package or Snap). Before, Gittan only looked where Chrome keeps it on a Mac.
+- Fix: `gittan doctor` no longer talks about Full Disk Access outside a Mac, and does
+  not warn there about Screen Time, which only exists on a Mac.
+- Fix: the installer shows a plain path (`~/.local/bin/gittan`, not
+  `~/.local/share/../bin/gittan`) and no longer says that it takes a minute.
+- Fix: `gittan report --git` missed commits from the first and last day of a period,
+  depending on the time of day it was run.
 
 ## 0.9.0 - 2026-12-26
 

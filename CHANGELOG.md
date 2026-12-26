@@ -4,6 +4,18 @@
 
 - Feat: `gittan doctor` says so when you have code projects but no git, and the web
   view can open Apple's install dialog for it. Without code projects it stays quiet.
+- Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
+  months back. Before, only Cursor's own logs were read, and those are gone within
+  days. The text of a prompt is never used.
+- Feat: new source `Grok Bot` counts your messages to your bots. The app keeps only
+  the newest 200 per bot, so each report saves their times (never what they say) in
+  `~/.gittan/grok-bot/history.json`. A bot often helps with several customers, so a
+  day without a link to a repository waits for you to sort it.
+- Fix: `gittan intent` keeps your choices where reports read them, also when
+  `GITTAN_HOME` points somewhere else.
+- Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
+  neither take time from a customer nor add to it. Away from other work they make
+  sessions of their own, which wait for you to sort them.
 - Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
   keep a copy without git.
 - Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`

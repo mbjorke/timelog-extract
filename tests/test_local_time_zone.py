@@ -72,6 +72,17 @@ class LocalZoneTests(unittest.TestCase):
             self.assertIn((7, "offer page"), hours([]))
             self.assertNotIn((8, "offer page"), hours([]))
 
+    def test_two_prompts_an_hour_apart_in_one_chat_are_both_kept(self):
+        def prompt(hour):
+            at = datetime(2026, 7, 6, hour, tzinfo=timezone.utc)
+            return {"source": "Cursor (agent)", "timestamp": at, "detail": "Offer page", "project": "A"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "evidence"
+            capture_events([prompt(8)], base_dir=base, captured_at="2026-12-20T10:00:00+00:00")
+            window = prompt(0)["timestamp"], prompt(23)["timestamp"]
+            self.assertEqual(replay_into_events([prompt(7)], *window, base_dir=base)[1], 1)
+
     def test_a_record_saved_in_the_same_half_of_the_year_is_kept(self):
         def at(hour):
             return {"source": "TIMELOG.md", "timestamp": datetime(2026, 7, 6, hour, tzinfo=timezone.utc), "detail": "x", "project": "A"}

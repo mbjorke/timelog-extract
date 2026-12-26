@@ -39,6 +39,7 @@ from core.evidence_record import (
 from core.local_time import LOCAL_TZ
 from core.sources import (
     GIT_COMMITS_SOURCE,
+    OPEN_CHAT_SOURCES,
     OWN_HISTORY_SOURCES,
     WEB_PAGE_SOURCES,
     canonical_source_name,
@@ -435,10 +436,11 @@ def _on_the_right_clock(rec: Dict[str, Any]) -> Optional[str]:
     Lines without a zone (a worklog, some app logs) were once read with the offset of
     the day the report was made: summer work saved in winter is an hour late. The
     source, or a later record, then shows the same line at its real time. ``None``
-    when both days had the same offset. The record alone cannot tell if it is late.
+    when both days had the same offset, and for chats: their times have a zone, and two
+    prompts an hour apart have the same text, the chat's name. The record alone cannot tell if it is late.
     """
     observed, captured = _moment(rec.get("observed_at")), _moment(rec.get("captured_at"))
-    if observed is None or captured is None:
+    if observed is None or captured is None or rec.get("source") in OPEN_CHAT_SOURCES:
         return None
     read_with = captured.astimezone(LOCAL_TZ).utcoffset() or timedelta(0)
     own = observed.astimezone(LOCAL_TZ).utcoffset() or timedelta(0)

@@ -16,11 +16,14 @@ from collectors.lovable_desktop import (
 from collectors.vscode_fork import enrich_ide_collector_versions
 
 
-def _run_collector(spec: Any, profiles, dt_from, dt_to) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+def _run_collector(spec: Any, profiles, dt_from, dt_to, stored_days: Any = None) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """One source's events and status. ``seconds`` says how long it took, also when it failed."""
     started = perf_counter()
     try:
-        events = spec.collector(profiles, dt_from, dt_to)
+        if stored_days is not None:
+            events = stored_days.collect(spec.name, spec.collector, profiles, dt_from, dt_to)
+        else:
+            events = spec.collector(profiles, dt_from, dt_to)
         status = {"enabled": True, "reason": getattr(events, "note", "") or spec.reason or "", "events": len(events)}
     except Exception as exc:
         events = []
@@ -70,7 +73,9 @@ def collect_all_events(
     collect_teams: Optional[Callable] = None,
     collect_grok_bot: Optional[Callable] = None,
     collect_figma: Optional[Callable] = None,
+    collect_local_commits: Optional[Callable] = None,
     calendar_has_selection: bool = False,
+    stored_days: Any = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     all_events: List[Dict[str, Any]] = []
     collector_status: Dict[str, Dict[str, Any]] = {}
@@ -123,6 +128,7 @@ def collect_all_events(
         collect_teams=collect_teams,
         collect_grok_bot=collect_grok_bot,
         collect_figma=collect_figma,
+        collect_local_commits=collect_local_commits,
         home=home,
         calendar_has_selection=calendar_has_selection,
         figma_local_ready=figma_settings is not None,
@@ -140,7 +146,7 @@ def collect_all_events(
                     "events": 0,
                 }
                 continue
-            events, collector_status[name] = _run_collector(spec, profiles, dt_from, dt_to)
+            events, collector_status[name] = _run_collector(spec, profiles, dt_from, dt_to, stored_days)
             all_events.extend(events)
         enrich_ide_collector_versions(collector_status, home)
         return all_events, collector_status
@@ -175,7 +181,7 @@ def collect_all_events(
                 progress.advance(task)
                 continue
 
-            events, collector_status[name] = _run_collector(spec, profiles, dt_from, dt_to)
+            events, collector_status[name] = _run_collector(spec, profiles, dt_from, dt_to, stored_days)
             all_events.extend(events)
 
             progress.advance(task)

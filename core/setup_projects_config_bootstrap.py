@@ -311,7 +311,7 @@ def ensure_projects_config(
         if not should_create:
             console.print("[yellow]Skipped project config bootstrap.[/yellow]")
             return ProjectsConfigBootstrapResult("SKIPPED", "Project config bootstrap skipped.", [])
-        payload = {"projects": []}
+        payload = {"projects": [], "git_commits": "on"}
 
     if had_valid_existing and not bootstrap_repos and not dry_run:
         console.print(

@@ -13,6 +13,9 @@
   are kept in the computer's cache folder (`~/Library/Caches/gittan` on a Mac) and no
   longer in `~/.gittan`, which holds only what must not be lost. Existing files move by
   themselves. With `$GITTAN_HOME` set they stay in that folder.
+- Faster: `gittan serve` keeps what it read from finished days in a small database in the
+  cache folder, and reads only the last days again. A day is read anew at least once a
+  week, and when project rules change. In the terminal: `gittan report --stored-days on`.
 - Feat: chats in Cursor and Grok Build on this computer count prompt by prompt, for
   months back. Before, only Cursor's own logs were read, and those are gone within
   days. The text of a prompt is never used.
@@ -33,6 +36,8 @@
   `TIMELOG.md` land beside the work they describe, so some older months get fewer hours.
 - Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
   keep a copy without git.
+- Feat: `gittan doctor` says so when you have code projects but no git, and the web
+  view can open Apple's install dialog for it. Without code projects it stays quiet.
 - Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
   placeholder that opens the install dialog. Git commits are then simply not read.
 - Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads
@@ -44,6 +49,19 @@
   `~/Library/Safari/History.db` on macOS as passive browser context, the same
   class as Chrome. `--safari-source auto/on/off` (default `auto`) and
   `gittan doctor` report a missing database or Full Disk Access.
+- Feat: your own commits in the git repositories on this computer count as work, so a
+  new user's first week is not empty. No setup: Gittan looks in the usual code folders
+  and only counts commits by the repository's own `user.email`. A commit gives a few
+  minutes, not the hours behind it. An existing `timelog_projects.json` keeps this off
+  until you add `"git_commits": "on"`, so old weeks do not change.
+- Feat: Chrome history is read on Linux too, also from Flatpak, and from Chromium
+  (package or Snap). Before, Gittan only looked where Chrome keeps it on a Mac.
+- Fix: `gittan doctor` no longer talks about Full Disk Access outside a Mac, and does
+  not warn there about Screen Time, which only exists on a Mac.
+- Fix: the installer shows a plain path (`~/.local/bin/gittan`, not
+  `~/.local/share/../bin/gittan`) and no longer says that it takes a minute.
+- Fix: `gittan report --git` missed commits from the first and last day of a period,
+  depending on the time of day it was run.
 
 ## 0.9.0 - 2026-12-26
 

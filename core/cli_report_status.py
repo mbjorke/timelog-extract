@@ -155,6 +155,7 @@ def report(
     git_source: Annotated[bool, typer.Option("--git", help="Show Git-only column (requires git_repo in project config).")] = False,
     shadow_log: Annotated[str, typer.Option("--shadow-log", help="on/off/auto: append observed evidence to a durable local store (~/.gittan/evidence/) that survives source-log rotation. auto (default) uses the \"shadow_log\" setting in timelog_projects.json, else off; explicit on/off overrides it.")] = "auto",
     shadow_replay: Annotated[str, typer.Option("--shadow-replay", help="on/off/auto: count stored evidence whose own app has deleted it since. auto (default) does so when \"shadow_log\" is on in timelog_projects.json; on also adds commits by cloud agents and other devices.")] = "auto",
+    stored_days: Annotated[str, typer.Option("--stored-days", help="on/off: read days that ended more than two days ago from Gittan's cache, which is much faster for long periods. They are read again at least once a week, and when project rules change. `gittan serve` uses it.")] = "off",
 ):
     """Build detailed local evidence reports for a selected timeframe.
 
@@ -230,6 +231,7 @@ def report(
             "git_source": git_source,
             "shadow_log": shadow_log,
             "shadow_replay": shadow_replay,
+            "stored_days": stored_days,
         },
     )
     run_timelog_cli(options)

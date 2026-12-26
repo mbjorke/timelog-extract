@@ -242,7 +242,7 @@ if [[ "${#PIPX_CMD[@]}" -gt 0 ]]; then
     "${PIPX_CMD[@]}" ensurepath || true
   fi
 elif find_or_get_uv; then
-  note "Installing ${COMMAND} with uv (about a minute the first time)"
+  note "Installing ${COMMAND} with uv (usually a few seconds)"
   # --managed-python: uv's own Python, so a later system or Homebrew upgrade can't break Gittan.
   run "$UV_BIN" tool install --quiet --force --managed-python "$INSTALL_SPEC" || die "uv could not install ${INSTALL_SPEC}; see the message above."
   if [[ "$DRY_RUN" -eq 0 ]]; then
@@ -291,6 +291,10 @@ elif [[ -n "$UV_BIN" ]]; then
 else
   user_base="$(python3 -m site --user-base 2>/dev/null || true)"
   [[ -n "$user_base" ]] && INSTALLED_BIN="${user_base}/bin/${COMMAND}"
+fi
+# uv can answer with a path like ~/.local/share/../bin; show the plain one.
+if [[ -x "$INSTALLED_BIN" ]]; then
+  INSTALLED_BIN="$(cd "$(dirname "$INSTALLED_BIN")" && pwd)/${COMMAND}"
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then

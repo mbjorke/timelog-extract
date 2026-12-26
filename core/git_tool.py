@@ -10,13 +10,19 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-from functools import lru_cache
 
 _APPLE_STUB = "/usr/bin/git"
+_found = False
 
 
-@lru_cache(maxsize=1)
 def git_available() -> bool:
+    """True once git is there. "No" is not remembered: git can be installed while serve runs."""
+    global _found
+    _found = _found or _look_for_git()
+    return _found
+
+
+def _look_for_git() -> bool:
     found = shutil.which("git")
     if found is None:
         return False

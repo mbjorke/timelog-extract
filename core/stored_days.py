@@ -101,7 +101,7 @@ class StoredDays:
             "format": _FORMAT,
             "version": package_version(),
             "home": str(home),
-            "zone": str(datetime.now(local_tz).utcoffset()),
+            "zone": [str(local_tz), str(datetime.now(local_tz).utcoffset())],
             "options": {name: getattr(args, name, None) for name in _COLLECTION_OPTIONS},
             "profiles": profiles,
         }

@@ -12,6 +12,7 @@ from argparse import Namespace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from core.runtime_collectors import NotedEvents
 from core.stored_days import StoredDays
@@ -144,6 +145,8 @@ class StoredDaysTests(unittest.TestCase):
             one = StoredDays.for_run(args, [{"name": "kettu", "match_terms": ["a"]}], Path.home(), TZ)
             two = StoredDays.for_run(args, [{"name": "kettu", "match_terms": ["b"]}], Path.home(), TZ)
             self.assertNotEqual(one.rules, two.rules)
+            zones = [StoredDays.for_run(args, [], Path.home(), zone).rules for zone in (timezone(timedelta(0)), ZoneInfo("Africa/Abidjan"))]
+            self.assertNotEqual(*zones)
             self.assertEqual(one.path, Path(tmp) / "cache" / "days.sqlite3")
 
 

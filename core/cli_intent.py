@@ -61,7 +61,6 @@ def intent(
     With no options this walks today's unattributed sessions and asks. The log is
     append-only, so re-answering a session is a new record, not an edit.
     """
-    from datetime import datetime, timezone
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -71,7 +70,7 @@ def intent(
     from core.analytics import get_date_range
     from core.config import load_profiles, resolve_projects_config_path
     from core.intent_store import intent_path, record_intent, resolve_intents, unbound_sessions
-    from core.local_time import local_stamp
+    from core.local_time import LOCAL_TZ, local_stamp
     from outputs.terminal_theme import (
         CLR_VALUE_ORANGE,
         FAIL_ICON,
@@ -82,7 +81,7 @@ def intent(
     console = Console()
     # Where the apps' logs are. Choices are kept where reports read them, which GITTAN_HOME can move.
     home = Path.home()
-    local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    local_tz = LOCAL_TZ
 
     if list_only:
         bindings = resolve_intents()

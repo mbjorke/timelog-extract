@@ -6,7 +6,7 @@ import argparse
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -51,6 +51,7 @@ from core.project_hours import (
 from core.presence_sources import collect_presence_comparators
 from core.sources import AI_SOURCES, CURSOR_CHECKPOINTS_SOURCE, GIT_COMMITS_SOURCE, SOURCE_ORDER, WORKLOG_SOURCE
 from core.calibration.reconciliation import evaluate_reconciliation
+from core.local_time import LOCAL_TZ
 from core.git_totals import compute_git_project_totals
 from collectors.git_commits import git_commits_collector_status
 from outputs import narrative as narrative_output
@@ -58,7 +59,6 @@ from outputs import terminal as terminal_output
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
-LOCAL_TZ = datetime.now().astimezone().tzinfo or timezone.utc
 UNCATEGORIZED = "Uncategorized"
 LOGGER = logging.getLogger(__name__)
 

@@ -18,6 +18,7 @@ from collectors.toggl import (
     list_toggl_time_entries,
     post_toggl_time_entry,
 )
+from core.local_time import LOCAL_TZ
 
 if TYPE_CHECKING:
     from core.report_service import ReportPayload
@@ -198,10 +199,9 @@ def existing_marker_tags(creds: TogglCredentials, start_date: str, end_date: str
     the person's tag list in Toggl). Such an entry marks its project and day too:
     posting the day's sum on top of it would log the hour twice.
 
-    Days are counted as the report does, with today's UTC offset for every day, and
+    Days are counted as the report does, on the person's own clock, and
     Toggl is asked for a day more on each side since it picks entries by UTC day.
     """
-    local_tz = datetime.now().astimezone().tzinfo
     first = (date.fromisoformat(start_date) - timedelta(days=1)).isoformat()
     last = (date.fromisoformat(end_date) + timedelta(days=1)).isoformat()
     tags: set = set()
@@ -214,7 +214,7 @@ def existing_marker_tags(creds: TogglCredentials, start_date: str, end_date: str
                 started = datetime.fromisoformat(str(entry.get("start")).replace("Z", "+00:00"))
             except ValueError:
                 continue
-            tags.add(f"{GITTAN_TAG}:{entry['project_id']}:{started.astimezone(local_tz).date().isoformat()}")
+            tags.add(f"{GITTAN_TAG}:{entry['project_id']}:{started.astimezone(LOCAL_TZ).date().isoformat()}")
     return tags
 
 

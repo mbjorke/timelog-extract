@@ -32,6 +32,7 @@ from core.config import (
     save_projects_config_payload,
 )
 from core.connection_check import _get
+from core.local_time import LOCAL_TZ
 from core.toggl_oplog import new_op_id, record_push, rows_for_op
 from core.toggl_sync import GITTAN_TAG, build_project_id_map, rollback_op
 
@@ -110,12 +111,12 @@ def toggl_projects(projects_config: Path) -> Dict[str, Any]:
 
 
 def _moment(value: Any, name: str) -> datetime:
-    """The person's own clock back to a moment: the reverse of ``reading._wall``, same offset."""
+    """The person's own clock back to a moment: the reverse of ``reading._wall``."""
     try:
         parsed = datetime.fromisoformat(value)
         if parsed.tzinfo is not None:
             raise ValueError
-        return parsed.replace(microsecond=0, tzinfo=datetime.now().astimezone().tzinfo)
+        return parsed.replace(microsecond=0, tzinfo=LOCAL_TZ)
     except (TypeError, ValueError):
         raise BadRequest(f"{name} must be a local time like 2026-12-14T09:00:00") from None
 

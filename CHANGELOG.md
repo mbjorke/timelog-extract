@@ -65,6 +65,12 @@
 - Fix: `gittan doctor` shows when Teams last logged something, and is no longer green when
   that was more than a month ago. The hint about Full Disk Access names Safari, and says
   that the app that runs Gittan needs it, which can be the Claude app.
+- Feat: Slack is a report source (`slack` / `Slack`). With a read-only user
+  token (`SLACK_USER_TOKEN`, `SLACK_API_TOKEN`, or hive), Gittan counts messages
+  you sent as communication context. Events keep timestamps and
+  workspace/channel labels only; message text is never stored. `--slack-source`
+  is auto/on/off, and `gittan doctor` reports token presence without printing
+  the token. See `docs/runbooks/slack-source.md`.
 
 ## 0.9.0 - 2026-12-26
 

@@ -8,7 +8,7 @@ view should not wait for that on every load, nor after every restart of
 - An older one is answered at once while one fresh build runs in the
   background (per request shape). The answer says so (``refreshing``), and the
   page asks again once it is done.
-- The last report is also written to ``<gittan data dir>/cache/serve/`` (mode
+- The last report is also written to ``serve/`` in Gittan's cache folder (mode
   600, never leaves the machine), so the first load after a restart, or on a
   new day, shows the last known hours at once instead of a minute's wait.
 - Saving projects, bindings or calendars clears both, so an edit never shows
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from core.config import private_cache_root
+from core.config import cache_root, private_cache_root
 
 Runner = Callable[[list[str]], tuple[bool, str]]
 
@@ -57,7 +57,7 @@ class ReportAnswer:
 
 
 def cache_dir(data_dir: Path) -> Path:
-    return data_dir / "cache" / "serve"
+    return cache_root(data_dir) / "serve"
 
 
 def _disk_path(data_dir: Path, disk_name: str) -> Path:

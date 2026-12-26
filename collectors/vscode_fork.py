@@ -56,6 +56,9 @@ _SKIP_LOG_BASENAMES = frozenset(
     }
 )
 
+#: Terminals that come back and their sandbox check, when an editor's extension host restarts.
+RESTART_NOISE = ("expanding terminal instance", "probing sandbox support")
+
 # Operational noise common to every fork, filtered at every noise profile.
 SHARED_BASE_NOISE = (
     "error getting submodules",
@@ -78,12 +81,17 @@ SHARED_BASE_NOISE = (
     # Config-path polling ("User config path:", "Claude user config path:").
     "user config path:",
     "canvas sdk mirror",
+    # The extension host starts again by itself, about every 50 minutes, day and night.
+    *RESTART_NOISE,
     # FSEvents / parcel watcher drops — not editing evidence.
     "file watcher",
     # Agent/skill customization discovery (customizationsDebug / hooks).
     "[local]",
     "  root:",
 )
+
+
+_FORK_SOURCES = frozenset({"Antigravity", "Devin Desktop", "VS Code"})
 
 
 def read_ide_version(base_dir: Path) -> Optional[str]:
@@ -164,6 +172,26 @@ def _is_gittan_sync_artifact(text: str) -> bool:
     """True for local Gittan sync/diagnostic artifact lines (never user work)."""
     if ".gittan" in text and ("timelog_projects.json" in text or "decisions-" in text):
         return any(m in text for m in ("upload", "sync", "error", "enoent", "failed"))
+    return False
+
+
+_LOG_LINE = re.compile(r" — \[?\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
+
+
+def is_saved_log_noise(source: str, detail: str) -> bool:
+    """A log line an older Gittan saved as work, which today's rules leave out.
+
+    Only details made of a log line (``folder — 2026-08-27 06:30:17 …``): a chat may
+    well be called "File watcher". The mildest profile decides, as for a live line.
+    """
+    if not _LOG_LINE.search(detail):
+        return False
+    if source == "Cursor":
+        from collectors.cursor import _is_cursor_diagnostic_noise
+
+        return _is_cursor_diagnostic_noise(detail, noise_profile="lenient")
+    if source in _FORK_SOURCES:
+        return any(marker in detail.lower() for marker in SHARED_BASE_NOISE)
     return False
 
 

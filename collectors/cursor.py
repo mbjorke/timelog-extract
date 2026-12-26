@@ -8,6 +8,7 @@ from pathlib import Path
 from collectors.cursor_agent_turns import CURSOR_AGENT_SOURCE, collect_cursor_agent_turns
 from collectors.cursor_composer import collect_cursor_composer_sessions, load_cursor_workspaces
 from collectors.cursor_transcripts import collect_cursor_transcripts
+from collectors.vscode_fork import RESTART_NOISE
 from core.repo_slug import path_attribution_anchor, workspace_root_for, workspace_roots
 from core.triage_noise import is_uncategorized_noise_detail
 
@@ -40,6 +41,7 @@ _BASE_NOISE_MARKERS = (
         "glassdiffservice",
         "discover tests for workspace",
         "revived process, old id",
+        *RESTART_NOISE,
         "failed to handle request",
         '"key":"agent_exec"',
         "send text to terminal: source",

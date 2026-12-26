@@ -44,7 +44,10 @@ class CursorNoiseFilterTests(unittest.TestCase):
                     (
                         "2026-04-22 08:14:12 [error] Error getting submodules: "
                         "A system error occurred (ENOENT: ... workspaceStorage/" + wid + ")"
-                    )
+                    ),
+                    "2026-04-22 03:10:00.211 [info] Expanding terminal instance, old id " + wid + "-1",
+                    "2026-04-22 03:10:27.772 [info] [ExtHostShellExec] Probing sandbox support from "
+                    "/Users/me/Workspace/Project/ass-membra"
                 ],
             )
             out = collect_cursor(

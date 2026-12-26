@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import as_list
+from core.git_tool import git_command
 
 _SKIP_DIRS = {
     ".git",
@@ -76,7 +77,7 @@ class RepoBootstrapSummary:
 def _run_git(cwd: Path, *args: str) -> str:
     try:
         completed = subprocess.run(
-            ["git", *args],
+            [git_command(), *args],
             cwd=str(cwd),
             check=False,
             capture_output=True,

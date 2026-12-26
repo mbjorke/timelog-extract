@@ -24,7 +24,7 @@ from core.doctor_table_checks import (
     doctor_probe_sqlite,
     sqlite_db_probe_ok,
 )
-from core.sources import CLOUD_AGENTS_SOURCE, LOVABLE_ACCOUNT_SOURCE
+from core.sources import CLOUD_AGENTS_SOURCE, GROK_BOT_SOURCE, LOVABLE_ACCOUNT_SOURCE
 from outputs.terminal_theme import FAIL_ICON, NA_ICON, OK_ICON, WARN_ICON
 
 
@@ -120,7 +120,11 @@ def _add_claude_desktop_code_row(ctx: DoctorCollectorContext, codec_blocked: lis
 
 def _add_cursor_agent_row(ctx: DoctorCollectorContext) -> None:
     from collectors.cursor_agent_turns import cursor_structured_logs_dir
+    from collectors.cursor_transcripts import transcript_files
 
+    if chats := len(list(transcript_files(ctx.home))):
+        _row(ctx, "Cursor (agent)", ctx.ok_icon, f"{chats} chats in Cursor and Grok Build on this computer")
+        return
     logs_dir = cursor_structured_logs_dir(ctx.home)
     if not logs_dir.exists():
         _row(ctx, "Cursor (agent)", ctx.na_icon, "Not installed")
@@ -227,6 +231,23 @@ def _add_lovable_account_row(ctx: DoctorCollectorContext) -> None:
     if summary["not_counted"]:
         detail += f"; {summary['not_counted']} projects owned by others are not counted (gittan lovable projects)"
     _row(ctx, LOVABLE_ACCOUNT_SOURCE, ctx.ok_icon, detail)
+
+
+def _add_grok_bot_row(ctx: DoctorCollectorContext) -> None:
+    from collectors.grok_bot import grok_bot_enabled, load_history
+    from core.config import gittan_data_dir
+
+    data_dir = gittan_data_dir(None if ctx.home == Path.home() else ctx.home)
+    enabled, reason = grok_bot_enabled(ctx.home, data_dir)
+    if not enabled:
+        _row(ctx, GROK_BOT_SOURCE, ctx.na_icon, str(reason))
+        return
+    bots, warning = load_history(data_dir)
+    if warning:
+        _row(ctx, GROK_BOT_SOURCE, ctx.warn_icon, warning)
+        return
+    kept = sum(len(bot["messages"]) for bot in bots.values())
+    _row(ctx, GROK_BOT_SOURCE, ctx.ok_icon, f"{kept} of your messages to {len(bots)} bots kept; new ones with each report")
 
 
 def _add_cloud_agents_row(ctx: DoctorCollectorContext) -> None:
@@ -422,6 +443,7 @@ def add_collector_doctor_rows(
     _add_cloud_sessions_row(ctx)
     _add_lovable_account_row(ctx)
     _add_cloud_agents_row(ctx)
+    _add_grok_bot_row(ctx)
 
     # --- Passive context ---
     _add_apple_mail_row(ctx)

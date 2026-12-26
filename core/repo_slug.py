@@ -17,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from core.git_project_bootstrap import _parse_remote
+from core.git_tool import git_command
 
 
 def _is_local_path_remote(url: str) -> bool:
@@ -110,7 +111,7 @@ def resolve_path_repo_slug(path_str: str) -> str:
         path = parent
     try:
         completed = subprocess.run(
-            ["git", "-C", str(path), "remote", "get-url", "origin"],
+            [git_command(), "-C", str(path), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
             timeout=2,

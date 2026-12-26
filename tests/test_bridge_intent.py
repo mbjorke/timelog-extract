@@ -6,12 +6,14 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 from core.intent_store import read_intents
 from core.local_bridge import BridgeConfig, handle
+from core.runtime_collectors import NotedEvents
 
 PROJECTS = {
     "projects": [
@@ -70,6 +72,13 @@ class IntentBridgeTests(unittest.TestCase):
         self.assertEqual(row["events"], 2)
         self.assertEqual(row["spanMinutes"], 60)
         self.assertEqual((data["from"], data["to"]), ("2026-12-01", "2026-12-07"))
+
+    def test_a_source_that_could_not_be_read_is_told(self):
+        body = {"action": "show"}
+        self.assertNotIn("note", handle("intent", body, self.config)[1]["data"])
+        noted = replace(self.config, intent_collector=lambda *_a: NotedEvents([_event("a", "x", 5)], "Not saved."))
+        data = handle("intent", body, noted)[1]["data"]
+        self.assertEqual((data["note"], len(data["sessions"])), ("Not saved.", 1))
 
     def test_bind_then_the_session_leaves_the_queue(self):
         status, body = handle(

@@ -25,7 +25,7 @@ from core.presence_edge_gaps import (
     _merge_presence_spans,
     _session_bounds,
 )
-from core.sources import session_is_presence_signal_only
+from core.sources import is_loose_chat, session_is_presence_signal_only
 
 
 @dataclass(frozen=True)
@@ -203,7 +203,13 @@ def apply_presence_bracketing(
         )
 
     merged = _merge_presence_spans(presence_spans, bridge_seconds=bridge_seconds)
-    sessions = _session_bounds(overall_days)
+    # A session of chats without a project is not stretched and does not hold back
+    # the ones beside it: chats like that never change a customer's hours.
+    sessions = [
+        bounds
+        for bounds in _session_bounds(overall_days)
+        if not all(map(is_loose_chat, overall_days[bounds[0]]["sessions"][bounds[1] - 1][2] or [{}]))
+    ]
     if not sessions:
         return BracketingResult(
             applied=False,

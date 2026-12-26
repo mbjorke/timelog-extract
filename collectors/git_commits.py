@@ -7,12 +7,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
 
+from core.git_tool import git_command
+
 
 def _git_user_email(repo_path: Path) -> str:
     """Return git user.email configured in repo, or empty string."""
     try:
         r = subprocess.run(
-            ["git", "-C", str(repo_path), "config", "user.email"],
+            [git_command(), "-C", str(repo_path), "config", "user.email"],
             capture_output=True, text=True, timeout=2, check=False,
         )
         return (r.stdout or "").strip()
@@ -27,7 +29,7 @@ def _iter_commit_timestamps(
     until: str = "2099-12-31",
 ) -> Iterator[datetime]:
     """Yield aware datetime for each matching commit in the repo."""
-    cmd = ["git", "-C", str(repo_path), "log", "--format=%aI"]
+    cmd = [git_command(), "-C", str(repo_path), "log", "--format=%aI"]
     if author_email:
         cmd += [f"--author={author_email}"]
     cmd += [f"--after={since}", f"--before={until}"]

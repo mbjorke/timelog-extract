@@ -485,6 +485,12 @@ class TeamsCollectorTests(unittest.TestCase):
         with_meeting = self._project_hours(work + [self._meeting(12, project="project-beta")])
         self.assertEqual(with_meeting, without)
 
+    def test_meeting_does_not_claim_chats_without_a_project(self):
+        chats = [self._event(m, project="Uncategorized", source="Cursor (agent)") for m in (0, 10, 20)]
+        without = self._project_hours(chats)
+        self.assertGreater(without["Uncategorized"], 0)
+        self.assertEqual(self._project_hours(chats + [self._meeting(12)]), without)
+
     def test_meeting_beside_a_time_block_does_not_add_the_minimum(self):
         block = self._event(0, source="Calendar")
         block["span_end"] = block["timestamp"] + timedelta(minutes=2)

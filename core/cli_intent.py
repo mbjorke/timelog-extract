@@ -80,11 +80,12 @@ def intent(
     )
 
     console = Console()
+    # Where the apps' logs are. Choices are kept where reports read them, which GITTAN_HOME can move.
     home = Path.home()
     local_tz = datetime.now().astimezone().tzinfo or timezone.utc
 
     if list_only:
-        bindings = resolve_intents(home=home)
+        bindings = resolve_intents()
         if not bindings:
             console.print(f"[{CLR_VALUE_ORANGE}]No active session bindings found.[/{CLR_VALUE_ORANGE}]")
             console.print(
@@ -152,14 +153,14 @@ def intent(
             pending.append((session, project))
         written = 0
         for session, project in pending:
-            record = record_intent(session, project, via="cli", note=note, home=home)
+            record = record_intent(session, project, via="cli", note=note)
             console.print(
                 f"Bound {escape(str(record['key']))} → "
                 f"[{CLR_VALUE_ORANGE}]{escape(str(record['project']))}[/{CLR_VALUE_ORANGE}]"
             )
             written += 1
         console.print(
-            f"[{STYLE_MUTED}]{written} binding(s) appended to {escape(str(intent_path(home)))}[/{STYLE_MUTED}]"
+            f"[{STYLE_MUTED}]{written} binding(s) appended to {escape(str(intent_path()))}[/{STYLE_MUTED}]"
         )
         return
 
@@ -176,6 +177,7 @@ def intent(
     # Interactive: collect the window's events, then ask about each unbound session.
     dt_from, dt_to = get_date_range(date_from, date_to, local_tz)
     from collectors.cloud_agents import stored_cloud_agent_events
+    from collectors.grok_bot import grok_bot_events
     from collectors.lovable_account import stored_lovable_events
     from core.session_capture import collect_device_events, device_name
 
@@ -184,7 +186,11 @@ def intent(
     )
     events += stored_lovable_events(profiles, dt_from, dt_to, home=home)
     events += stored_cloud_agent_events(profiles, dt_from, dt_to, home=home)
-    rows = unbound_sessions(events, home=home)
+    bot_events, bot_note = grok_bot_events(profiles, dt_from, dt_to, home=home)
+    events += bot_events
+    if bot_note:
+        console.print(f"[{CLR_VALUE_ORANGE}]{escape(bot_note)}[/{CLR_VALUE_ORANGE}]")
+    rows = unbound_sessions(events)
     if not rows:
         console.print(
             f"[{CLR_VALUE_ORANGE}]No unattributed sessions in this window.[/{CLR_VALUE_ORANGE}]"
@@ -242,7 +248,7 @@ def intent(
             console.print(f"[{STYLE_MUTED}]  skipped[/{STYLE_MUTED}]\n")
             continue
 
-        record_intent(row["session"], answer, via="intent-prompt", home=home)
+        record_intent(row["session"], answer, via="intent-prompt")
         console.print(f"  bound → [{CLR_VALUE_ORANGE}]{escape(answer)}[/{CLR_VALUE_ORANGE}]\n")
         bound += 1
 

@@ -489,7 +489,8 @@ def run_project(run: Run, classify: Callable[[str], str]) -> str:
     Otherwise the run is left without a project, for the person to sort, instead of
     landing on whichever customer's rule happens to fit best.
     """
-    projects = {classify(repo) for repo in run.repos}
+    # The whole address, so that a project bound to it by URL is found too.
+    projects = {classify(f"https://github.com/{repo}") for repo in run.repos}
     return projects.pop() if len(projects) == 1 else classify("")
 
 

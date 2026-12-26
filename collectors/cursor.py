@@ -5,8 +5,9 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from collectors.cursor_agent_turns import collect_cursor_agent_turns
+from collectors.cursor_agent_turns import CURSOR_AGENT_SOURCE, collect_cursor_agent_turns
 from collectors.cursor_composer import collect_cursor_composer_sessions, load_cursor_workspaces
+from collectors.cursor_transcripts import collect_cursor_transcripts
 from core.repo_slug import path_attribution_anchor, workspace_root_for, workspace_roots
 from core.triage_noise import is_uncategorized_noise_detail
 
@@ -271,6 +272,18 @@ def collect_cursor(profiles, dt_from, dt_to, home, local_tz, classify_project, m
         profiles, dt_from, dt_to, home, local_tz, classify_project, make_event
     )
     results.extend(agent_events)
+    transcript_events, transcript_chats = collect_cursor_transcripts(
+        profiles,
+        dt_from,
+        dt_to,
+        home,
+        local_tz,
+        classify_project,
+        make_event,
+        CURSOR_AGENT_SOURCE,
+        logged_events=agent_events,
+    )
+    results.extend(transcript_events)
     results.extend(
         collect_cursor_composer_sessions(
             profiles,
@@ -279,7 +292,7 @@ def collect_cursor(profiles, dt_from, dt_to, home, local_tz, classify_project, m
             home,
             classify_project,
             make_event,
-            exclude_composer_ids=turn_composers,
+            exclude_composer_ids=turn_composers | transcript_chats,
         )
     )
     return results

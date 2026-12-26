@@ -80,11 +80,21 @@ abandoned storage path unless Cursor revives it with per-turn times.
 
 ### Agent transcripts (`~/.cursor/projects/.../agent-transcripts`)
 
-**Path:** `~/.cursor/projects/<workspace-slug>/agent-transcripts/<id>.jsonl`
+**Path:** `~/.cursor/projects/<workspace-slug>/agent-transcripts/<id>/<id>.jsonl`,
+and the same layout under `~/.grok/agent-host-daemon/projects/` for Grok Build.
 
-One JSON object per line: `role` + `message`. **No timestamp field** in the JSON.
-Order implies sequence, not wall time. Useful for debugging exports, not
-honest hour reconstruction.
+**Changed (verified December 2026): these are collector-grade now.** A line still
+has no time key, but since about April 2026 the text of a prompt begins with
+`<timestamp>Tuesday, May 26, 2026, 7:06 PM (UTC+3)</timestamp>` (nearly all
+prompts from July on). The files stay for months, while the logs below rotate
+within days. `collectors/cursor_transcripts.py` makes one event per prompt:
+
+- `<id>` is the `composerId`, so title and folder come from the composer header;
+  without one, the slug is matched against known folders.
+- `subagents/` and `conductor-one-shot-*` are skipped, as are task notifications.
+- A forked chat repeats earlier prompts, so the same time and text count once.
+- Only the time is used. The prompt's text is never put in an event.
+- Not known: a sign for a prompt that an automation sent in an ordinary chat.
 
 ### AI code tracking (`~/.cursor/ai-tracking/ai-code-tracking.db`)
 
@@ -178,8 +188,8 @@ Fallback order for display/anchors (composer header still wins when present):
 2. Current git branch under `workspace_roots` (`git branch --show-current`),
    privacy-leafed like other branch anchors (generic `main`/`develop` rejected).
 
-Agent transcripts and `rename_chat` titles are **not** used (no durable
-title/branch fields joinable today). Classic composers with headers are
+`rename_chat` titles are **not** used (no durable title/branch fields
+joinable today). Classic composers with headers are
 unchanged.
 
 This remains **log-based evidence**:

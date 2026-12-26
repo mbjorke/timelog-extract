@@ -107,7 +107,7 @@ export const TODAY_PAYLOAD = {
     "Git commits": {
       "enabled": false,
       "events": 0,
-      "reason": "No profile has git_repo configured"
+      "reason": "Off. Set \"git_commits\": \"on\" in timelog_projects.json to count your own commits"
     },
     "GitHub": {
       "enabled": false,

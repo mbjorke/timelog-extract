@@ -9,6 +9,7 @@ from pathlib import Path
 
 from rich.table import Table
 
+from collectors.chrome import chrome_history_path
 from collectors.conductor import _find_conductor_db
 from collectors.lovable_cache import lovable_cache_status, lovable_desktop_has_cache_signals
 from collectors.lovable_desktop import (
@@ -328,7 +329,10 @@ def add_collector_doctor_rows(
         style_muted=style_muted,
     )
 
-    chrome_path = home / "Library" / "Application Support" / "Google" / "Chrome" / "Default" / "History"
+    try:
+        chrome_path = chrome_history_path(home)
+    except PermissionError:  # the folder itself is closed to us; the probe below says so
+        chrome_path = home / "Library" / "Application Support" / "Google" / "Chrome" / "Default" / "History"
     chrome_ok = sqlite_db_probe_ok(chrome_path, table_name="urls")
 
     # --- AI / IDE (SOURCE_ORDER) ---

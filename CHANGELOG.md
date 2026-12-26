@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Feat: `claude-plugin-directory/`, the plugin for Claude with instructions only, made
+  for Claude's plugin directory. You connect Gittan yourself with `gittan mcp-setup`.
 - Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists
   the time no session covers, with app and window title, for work in apps that leave
   no log. Off by default, and it never changes hours or what is billable.

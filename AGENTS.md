@@ -190,7 +190,7 @@ parses:
 
 ## Skills follow the program
 
-- When you add or change an MCP tool or a `gittan` command, check in the same PR whether `claude-plugin/skills/` should say something new. `tests/test_claude_plugin.py` makes you choose for each new MCP tool; it cannot see changed fields, changed commands or wording that no longer fits.
+- When you add or change an MCP tool or a `gittan` command, check in the same PR whether `claude-plugin/skills/` should say something new. `claude-plugin-directory/` holds the same skill for Claude's directory, so copy the file there. `tests/test_claude_plugin.py` makes you choose for each new MCP tool; it cannot see changed fields, changed commands or wording that no longer fits.
 
 ## Documentation privacy and path hygiene
 

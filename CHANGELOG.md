@@ -30,6 +30,8 @@
   sessions of their own, which wait for you to sort them.
 - Feat: `/__gittan/backup` makes one zip of your Gittan data, without keys, so you can
   keep a copy without git.
+- Feat: `gittan doctor` says so when you have code projects but no git, and the web
+  view can open Apple's install dialog for it. Without code projects it stays quiet.
 - Fix: on a Mac without Apple's developer tools, Gittan no longer runs the `git`
   placeholder that opens the install dialog. Git commits are then simply not read.
 - Feat: Microsoft Teams is a source (`--teams-source auto|on|off`). Gittan reads

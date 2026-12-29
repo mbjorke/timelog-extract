@@ -315,7 +315,7 @@ def build_run_context(
         if attribution_mode == "commit-first":
             print("Attribution mode: commit-first (GitHub-focused comparison preset)")
             print(
-                "Preset sources: github=on, chrome=off, safari=off, mail=off, teams=off, screen_time=off, source_strategy=balanced"
+                "Preset sources: github=on, chrome=off, safari=off, mail=off, teams=off, slack=off, screen_time=off, source_strategy=balanced"
             )
         profile_hints = {
             "lenient": "keep almost all collector diagnostics/events",

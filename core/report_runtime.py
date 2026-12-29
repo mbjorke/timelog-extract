@@ -171,7 +171,7 @@ def build_run_context(
         # Approximate "commit-first / my-activity-only" comparisons with the least invasive
         # set of existing CLI knobs:
         # - enable GitHub public-event collection
-        # - disable passive sources (mail/chrome/screen-time)
+        # - disable passive sources (mail/browsers/chat/screen-time)
         # - inject an explicit empty worklog so worklog-based/project worklogs are not used
         args.github_source = "on"
         args.source_strategy = "balanced"
@@ -179,6 +179,7 @@ def build_run_context(
         args.chrome_source = "off"
         args.safari_source = "off"
         args.teams_source = "off"
+        args.slack_source = "off"
         args.screen_time = "off"
         if args.worklog is None:
             with tempfile.NamedTemporaryFile(

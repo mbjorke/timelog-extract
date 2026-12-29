@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -23,6 +24,9 @@ SLACK_API_BASE = "https://slack.com/api"
 SEARCH_COUNT = 100
 # Slack search.messages documents a maximum of 100 pages.
 MAX_PAGES = 100
+
+# A direct message is named after the other person's user id.
+_USER_ID_RE = re.compile(r"[UW][A-Z0-9]{6,}")
 
 _slack_opener = None
 
@@ -103,11 +107,12 @@ def channel_label(channel: Any) -> str:
     """Privacy-safe channel label: names for channels, generic labels for DMs."""
     if not isinstance(channel, dict):
         return "unknown channel"
-    if channel.get("is_im"):
-        return "direct message"
-    if channel.get("is_mpim"):
-        return "group message"
     name = str(channel.get("name") or "").strip()
+    # The flags can be missing, so the id and the name are checked as well.
+    if channel.get("is_im") or str(channel.get("id") or "").startswith("D") or _USER_ID_RE.fullmatch(name):
+        return "direct message"
+    if channel.get("is_mpim") or name.startswith("mpdm-"):
+        return "group message"
     if name:
         return f"#{name}" if not name.startswith("#") else name
     return "unknown channel"
@@ -153,6 +158,9 @@ def _slack_get(token: str, method: str, params: Dict[str, Any]) -> Dict[str, Any
     url = f"{SLACK_API_BASE}/{method}?{urlencode(params)}"
     if not url.lower().startswith("https://"):
         raise ValueError("Slack API base URL must use HTTPS to prevent token leakage")
+    # http.client names the whole header, token included, when it refuses a line break.
+    if not re.fullmatch(r"[!-~]+", token):
+        raise ValueError("Slack token contains characters that are not allowed; save it again")
     req = Request(url, method="GET")
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Accept", "application/json")

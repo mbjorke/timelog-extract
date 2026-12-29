@@ -279,6 +279,39 @@ class SlackCollectTests(unittest.TestCase):
         self.assertIn("invalid_auth", str(raised.exception))
         self.assertNotIn(TOKEN, str(raised.exception))
 
+    def test_malformed_token_is_refused_without_showing_it(self):
+        for bad in (TOKEN + "\nX-Extra: 1", TOKEN + " ", TOKEN + "\u00e5"):
+            with self.subTest(bad=repr(bad)):
+                _events, status = collect_all_events(
+                    PROFILES,
+                    WINDOW_FROM,
+                    WINDOW_TO,
+                    _registry_args(slack_source="on", slack_token=TOKEN),
+                    Path("/tmp/worklog"),
+                    **_pipeline_kwargs(
+                        lambda profiles, dt_from, dt_to: slack_collector.collect_user_messages(
+                            profiles,
+                            dt_from,
+                            dt_to,
+                            token=bad,
+                            classify_project=_classify,
+                            make_event=_make_event,
+                        )
+                    ),
+                )
+                self.assertTrue(status["Slack"]["failed"])
+                self.assertIn("not allowed", status["Slack"]["reason"])
+                self.assertNotIn(TOKEN, json.dumps(status))
+
+    def test_direct_messages_stay_unnamed_when_slack_leaves_out_the_flag(self):
+        for channel, label in (
+            ({"id": "D012ABCDEF", "name": "other-person"}, "direct message"),
+            ({"id": "X1", "name": "U012ABCDEF"}, "direct message"),
+            ({"id": "G1", "name": "mpdm-anna--ben-1"}, "group message"),
+            ({"id": "C1", "name": "ux-design"}, "#ux-design"),
+        ):
+            self.assertEqual(slack_collector.channel_label(channel), label)
+
     @patch("collectors.slack.urlopen")
     def test_page_limit_reports_truncation(self, mock_urlopen):
         payload = _load_fixture()

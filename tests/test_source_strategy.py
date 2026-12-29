@@ -255,6 +255,7 @@ class SourceStrategyTests(unittest.TestCase):
                 self.assertEqual(ctx.args.chrome_source, "off")
                 self.assertEqual(ctx.args.safari_source, "off")
                 self.assertEqual(ctx.args.teams_source, "off")
+                self.assertEqual(ctx.args.slack_source, "off")
                 self.assertEqual(ctx.args.screen_time, "off")
                 self.assertEqual(ctx.args.source_strategy, "balanced")
 

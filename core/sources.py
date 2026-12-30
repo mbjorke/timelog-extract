@@ -6,6 +6,8 @@ GITHUB_SOURCE = "GitHub"
 TOGGL_SOURCE = "Toggl"
 FIGMA_SOURCE = "Figma"
 FIGMA_SOURCE_ID = "figma"
+SLACK_SOURCE = "Slack"
+SLACK_SOURCE_KEY = "slack"
 JIRA_SOURCE = "Jira"
 CALENDAR_SOURCE = "Calendar"
 TEAMS_SOURCE = "Microsoft Teams"
@@ -47,6 +49,7 @@ SOURCE_ORDER = [
     GIT_COMMITS_SOURCE,
     TOGGL_SOURCE,
     FIGMA_SOURCE,
+    SLACK_SOURCE,
     CALENDAR_SOURCE,
 ]
 
@@ -129,6 +132,9 @@ SOURCE_ROLES = {
     FIGMA_SOURCE: DIRECT_WORK_EVIDENCE,
     "Apple Mail": PASSIVE_CONTEXT,
     TEAMS_SOURCE: PASSIVE_CONTEXT,
+    # Communication context, same class as Apple Mail: timestamps + channel
+    # labels only; message bodies are never stored.
+    SLACK_SOURCE: PASSIVE_CONTEXT,
     CALENDAR_SOURCE: SCHEDULED_CONTEXT,
     "Screen Time": COVERAGE_COMPARATOR,
     # Opt-in presence buffer (read-only, timestamps only); see
@@ -147,6 +153,7 @@ SOURCE_ALIASES = {
     "safari": "Safari",
     "Teams": TEAMS_SOURCE,
     "teams": TEAMS_SOURCE,
+    SLACK_SOURCE_KEY: SLACK_SOURCE,
 }
 
 
@@ -219,6 +226,7 @@ ATTENDED_SOURCES = {
     "WordPress",
     "Apple Mail",
     TEAMS_SOURCE,
+    SLACK_SOURCE,
     "Claude.ai (web)",
     "Gemini (web)",
     "Claude Desktop",

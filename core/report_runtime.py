@@ -21,6 +21,7 @@ from collectors import (
     github as github_collector,
     mail as mail_collector,
     safari as safari_collector,
+    slack as slack_collector,
     timelog as timelog_collector,
     toggl as toggl_collector,
     vscode as vscode_collector,
@@ -170,7 +171,7 @@ def build_run_context(
         # Approximate "commit-first / my-activity-only" comparisons with the least invasive
         # set of existing CLI knobs:
         # - enable GitHub public-event collection
-        # - disable passive sources (mail/chrome/screen-time)
+        # - disable passive sources (mail/browsers/chat/screen-time)
         # - inject an explicit empty worklog so worklog-based/project worklogs are not used
         args.github_source = "on"
         args.source_strategy = "balanced"
@@ -178,6 +179,7 @@ def build_run_context(
         args.chrome_source = "off"
         args.safari_source = "off"
         args.teams_source = "off"
+        args.slack_source = "off"
         args.screen_time = "off"
         if args.worklog is None:
             with tempfile.NamedTemporaryFile(
@@ -313,7 +315,7 @@ def build_run_context(
         if attribution_mode == "commit-first":
             print("Attribution mode: commit-first (GitHub-focused comparison preset)")
             print(
-                "Preset sources: github=on, chrome=off, safari=off, mail=off, teams=off, screen_time=off, source_strategy=balanced"
+                "Preset sources: github=on, chrome=off, safari=off, mail=off, teams=off, slack=off, screen_time=off, source_strategy=balanced"
             )
         profile_hints = {
             "lenient": "keep almost all collector diagnostics/events",
@@ -381,6 +383,7 @@ def collect_runtime_events(
         timelog_collector=timelog_collector,
         github_collector=github_collector,
         toggl_collector=toggl_collector,
+        slack_collector=slack_collector,
         zed_collector=zed_collector,
         conductor_collector=conductor_collector,
         github_token=os.environ.get("GITHUB_TOKEN"),
@@ -416,6 +419,7 @@ def collect_runtime_events(
         collect_worklog=runtime_collectors.collect_worklog,
         collect_github=runtime_collectors.collect_github,
         collect_toggl=runtime_collectors.collect_toggl,
+        collect_slack=runtime_collectors.collect_slack,
         collect_calendar=runtime_collectors.collect_calendar,
         collect_zed=runtime_collectors.collect_zed,
         collect_conductor=runtime_collectors.collect_conductor,

@@ -166,6 +166,7 @@ def discover_sync_sources(
         lovable_desktop_history_candidates,
     )
     from collectors.mail import detect_mail_root
+    from collectors.slack import slack_source_enabled
     from collectors.toggl import toggl_source_enabled
     from collectors.vscode import vscode_base_dirs
     from collectors.windsurf import windsurf_base_dirs
@@ -235,6 +236,13 @@ def discover_sync_sources(
             add("figma", "Figma", "local" if figma_settings is not None else "external", True, "Configured")
     except OSError:
         add("figma", "Figma", "local", False, "Folder unreadable")
+
+    try:
+        slack_enabled, _ = slack_source_enabled(SimpleNamespace(slack_source="auto"))
+        if slack_enabled:
+            add("slack", "Slack", "external", True, "Configured")
+    except OSError:
+        pass
 
     try:
         jira_enabled, _ = jira_sync_enabled(SimpleNamespace(jira_sync="auto"))

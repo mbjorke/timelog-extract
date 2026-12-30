@@ -10,7 +10,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | --- | --- |
 | Commands | 51 |
 | Command groups | 4 |
-| Collectors | 26 |
+| Collectors | 27 |
 | Per-project config fields | 18 |
 
 ## Commands
@@ -99,6 +99,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | Lovable (desktop) | visits | (no spec) |
 | Microsoft Teams | events | [teams-source-task](../task-prompts/teams-source-task.md) · built |
 | Safari | visits | [safari-history-collector-task](../task-prompts/safari-history-collector-task.md) · built |
+| Slack | messages | [slack-source](../specs/slack-source.md) · built |
 | TIMELOG.md | timestamps | (no spec) |
 | Toggl | events | (no spec) |
 | VS Code | events | (no spec) |

@@ -22,7 +22,7 @@ class IntegrationKeysTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("JIRA_", "TOGGL_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("JIRA_", "TOGGL_", "SLACK_"))}
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -43,6 +43,15 @@ class IntegrationKeysTests(unittest.TestCase):
         self.assertEqual(jira["base_url"], "https://team.atlassian.net")
         self.assertEqual(jira["stored"], ["api_token", "base_url", "email"])
         self.assertFalse(answer["data"]["toggl"]["configured"])
+
+    def test_slack_user_token_counts_as_configured_from_env(self):
+        with mock.patch.dict(os.environ, {"SLACK_USER_TOKEN": SAMPLE_VALUE}, clear=False):
+            _code, answer = self.call({"action": "show"})
+        slack = answer["data"]["slack"]
+        self.assertTrue(slack["configured"])
+        self.assertEqual(slack["fromEnv"], ["api_token"])
+        self.assertEqual(slack["missing"], [])
+        self.assertNotIn(SAMPLE_VALUE, json.dumps(answer))
 
     def test_services_are_kept_apart_and_clear_removes_one(self):
         self.call({"action": "set", "service": "toggl", "apiToken": SAMPLE_VALUE, "workspaceId": 42})

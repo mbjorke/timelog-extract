@@ -106,6 +106,22 @@ class TestEvidenceRecord(unittest.TestCase):
         rec = evidence_record_from_event(self._event("Alpha"), captured_at="2026-06-18T10:00:00+00:00")
         self.assertEqual(rec["content_hash"], compute_content_hash(rec))
 
+    def test_slack_source_provenance_is_kept(self):
+        event = {
+            "source": "Slack",
+            "timestamp": "2026-06-18T09:00:00+00:00",
+            "detail": "posted in #project-alpha (example-workspace)",
+            "project": "project-alpha",
+            "source_provenance": {
+                "slack_ts": "1775653200.000100",
+                "slack_channel_id": "C_ALPHA",
+                "slack_team": "T_TEAM",
+            },
+        }
+        rec = evidence_record_from_event(event, captured_at="2026-06-18T10:00:00+00:00")
+        self.assertEqual(rec["source_provenance"]["slack_channel_id"], "C_ALPHA")
+        self.assertEqual(rec["source_role"], "passive_context")
+
 
 if __name__ == "__main__":
     unittest.main()

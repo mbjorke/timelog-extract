@@ -41,6 +41,8 @@ class ClaudePluginFixtureTest(unittest.TestCase):
             "GITHUB_USER": "example-login",
             "GITHUB_LOGIN": "example-login",
             "TOGGL_API_TOKEN": "example-token",
+            "SLACK_USER_TOKEN": "example-slack-token",
+            "SLACK_API_TOKEN": "example-slack-token",
             "GITTAN_PROJECTS_CONFIG": str(REPO_ROOT / "does-not-exist.json"),
         }
         proc = self._check(env)

@@ -51,6 +51,7 @@ class RuntimeCollectors:
         zed_collector,
         conductor_collector,
         github_token: Optional[str] = None,
+        slack_collector=None,
     ):
         self.home = home
         self.local_tz = local_tz
@@ -72,6 +73,7 @@ class RuntimeCollectors:
         self.timelog = timelog_collector
         self.github = github_collector
         self.toggl = toggl_collector
+        self.slack = slack_collector
         self.zed = zed_collector
         self.conductor = conductor_collector
         self.cli_args = cli_args
@@ -475,6 +477,23 @@ class RuntimeCollectors:
             classify_project=self.classify_project,
             make_event=self.make_event,
         )
+
+    def collect_slack(self, profiles, dt_from, dt_to):
+        token = self.slack.resolve_slack_token(self.cli_args)
+        notes: list[str] = []
+        events = self.slack.collect_user_messages(
+            profiles,
+            dt_from,
+            dt_to,
+            token=token,
+            classify_project=self.classify_project,
+            make_event=self.make_event,
+            notes=notes,
+        )
+        note = ". ".join(notes)
+        if note:
+            logging.warning(note)
+        return NotedEvents(events, note)
 
     def calendar_roles(self) -> dict:
         raw = getattr(self.cli_args, "calendar_names", None) if self.cli_args is not None else None

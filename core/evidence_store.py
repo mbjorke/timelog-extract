@@ -465,6 +465,8 @@ def replay_into_events(
     back to event dicts (marked ``replayed``) and appended — restoring evidence
     whose upstream source has since rotated. Returns ``(events, restored_count)``.
     """
+    from collectors.vscode_fork import is_saved_log_noise
+
     base = base_dir if base_dir is not None else evidence_base_dir(home)
     ev_dir = events_dir(base)
     if not ev_dir.is_dir():
@@ -495,6 +497,8 @@ def replay_into_events(
         raw_source = rec.get("source", "")
         canon_source = canonical_source_name(raw_source)
         if canon_source in OWN_HISTORY_SOURCES or _is_gittan_data_commit(canon_source, rec, data_repo_names):
+            continue
+        if is_saved_log_noise(canon_source, str(rec.get("detail") or "")):
             continue
         stored_fp = rec.get("fingerprint")
         canon_fp = compute_evidence_fingerprint(

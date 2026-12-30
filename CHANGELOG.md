@@ -31,6 +31,9 @@
 - Fix: chats without a project, in Grok Bot or the Cursor and Grok Build agent,
   neither take time from a customer nor add to it. Away from other work they make
   sessions of their own, which wait for you to sort them.
+- Fix: an open Cursor window gave a few minutes of work about every 50 minutes, day and
+  night, when the app restarted its own parts. Those log lines no longer count, also in
+  weeks that are already saved. The same goes for VS Code, Devin and Antigravity.
 - Fix: reports made in winter showed summer work an hour early, and work just after
   midnight on the day before. Each day now has the clock it had then. Lines from
   `TIMELOG.md` land beside the work they describe, so some older months get fewer hours.

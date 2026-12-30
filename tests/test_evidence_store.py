@@ -272,6 +272,14 @@ class TestEvidenceReplay(unittest.TestCase):
         events, _restored = replay_into_events([], self.win_from, self.win_to, base_dir=self.base)
         self.assertEqual(sorted(e["detail"] for e in events if "stored" not in e["detail"]), ["Probing sandbox support", f"shop — {restart} Saved offer.py"])
 
+    def test_a_folder_named_like_a_log_message_keeps_its_saved_work(self):
+        line = "2026-03-18 05:10:00.211 [info] Saved offer.py"
+        for source, folder in (("Cursor", "file watcher"), ("Windsurf", "probing sandbox support")):
+            capture_events([_ev(source, "2026-03-18T03:10:00+00:00", f"{folder} — {line}")], base_dir=self.base)
+        events, _restored = replay_into_events([], self.win_from, self.win_to, base_dir=self.base)
+        kept = {e["detail"] for e in events if "stored" not in e["detail"]}
+        self.assertEqual(kept, {f"file watcher — {line}", f"probing sandbox support — {line}"})
+
     def test_replay_preserves_device_provenance(self):
         tagged = _ev("Cursor", "2026-03-10T11:00:00+00:00", "from-phone")
         tagged["source_provenance"] = {"device": "iPhone", "captured_via": "cursor"}

@@ -184,14 +184,17 @@ def is_saved_log_noise(source: str, detail: str) -> bool:
     Only details made of a log line (``folder — 2026-08-27 06:30:17 …``): a chat may
     well be called "File watcher". The mildest profile decides, as for a live line.
     """
-    if not _LOG_LINE.search(detail):
+    match = _LOG_LINE.search(detail)
+    if not match:
         return False
+    # The folder's name is not part of the log line, and may hold any words.
+    line = detail[match.start() + len(" — "):]
     if source == "Cursor":
         from collectors.cursor import _is_cursor_diagnostic_noise
 
-        return _is_cursor_diagnostic_noise(detail, noise_profile="lenient")
+        return _is_cursor_diagnostic_noise(line, noise_profile="lenient")
     if source in _FORK_SOURCES:
-        return any(marker in detail.lower() for marker in SHARED_BASE_NOISE)
+        return any(marker in line.lower() for marker in SHARED_BASE_NOISE)
     return False
 
 

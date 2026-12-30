@@ -14,7 +14,7 @@ def package_version() -> str:
     try:
         return importlib.metadata.version("timelog-extract")
     except importlib.metadata.PackageNotFoundError:
-        return "0.9.0-dev"
+        return "0.10.0-dev"
 
 
 @dataclass

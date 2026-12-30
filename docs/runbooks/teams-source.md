@@ -24,8 +24,11 @@ IndexedDB conversation caches are not opened.
 | Classic Teams (Linux) | `~/.config/Microsoft/Microsoft Teams` |
 | New Teams / community Linux | `~/.config/Microsoft/MSTeams`, `~/.config/teams-for-linux` |
 
-On macOS, container folders may need Full Disk Access for the app that runs
-`gittan`.
+The two container folders are read only with `--teams-source on`. macOS asks
+before one app may read another app's data, and the read waits until someone
+answers. A report in `auto`, or `gittan serve` in the background, must not stop
+there, so `auto` never touches them. With Full Disk Access for the app that
+runs `gittan`, macOS should not ask.
 
 ## Flags and token
 

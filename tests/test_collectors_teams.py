@@ -14,6 +14,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from collectors.teams import (
+    NEW_TEAMS_NEEDS_ON,
     TEAMS_SOURCE,
     collect_teams,
     detect_teams_install,
@@ -99,6 +100,7 @@ class TeamsCollectorTests(unittest.TestCase):
             ),
             _make_event,
             token=token,
+            app_containers=kwargs.get("app_containers", False),
         )
 
     def test_local_history_extracts_title_and_classifies(self):
@@ -145,13 +147,43 @@ class TeamsCollectorTests(unittest.TestCase):
                     )
                 ],
             )
-            paths = {str(p) for p in teams_history_candidates(home)}
+            paths = {str(p) for p in teams_history_candidates(home, app_containers=True)}
             self.assertTrue(any("WV2Profile_tfw" in p for p in paths))
             self.assertTrue(any(".config/Microsoft/Microsoft Teams" in p for p in paths))
-            events = self._collect(home)
+            events = self._collect(home, app_containers=True)
             details = {event["detail"] for event in events}
             self.assertIn("Channel General", details)
             self.assertIn("Linux chat", details)
+
+    def test_new_teams_on_macos_is_left_alone_until_asked_for(self):
+        # macOS stops the reading process with a question about the app's data, and
+        # `gittan serve` has nobody to answer it.
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ", {"TEAMS_ACCESS_TOKEN": "", "MICROSOFT_GRAPH_TOKEN": ""}
+        ):
+            home = Path(tmp)
+            visit = datetime(2026, 4, 1, 11, 0, tzinfo=timezone.utc)
+            _write_history(_v2_history(home), [(visit, "https://teams.microsoft.com/", "Channel General")])
+            (home / "Applications" / "Microsoft Teams.app").mkdir(parents=True)
+
+            looked_at: list[str] = []
+            for name in ("exists", "is_dir", "is_file", "stat", "rglob", "glob"):
+                original = getattr(Path, name)
+
+                def spy(path, *args, _original=original, **kwargs):
+                    looked_at.append(str(path))
+                    return _original(path, *args, **kwargs)
+
+                patcher = patch.object(Path, name, spy)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+
+            auto = teams_source_enabled(SimpleNamespace(teams_source="auto"), home=home)
+            self.assertEqual(self._collect(home), [])
+            self.assertTrue(looked_at)
+            self.assertFalse([path for path in looked_at if "Containers" in path])
+            self.assertEqual(auto, (False, NEW_TEAMS_NEEDS_ON))
+            self.assertEqual(teams_source_enabled(SimpleNamespace(teams_source="on"), home=home), (True, None))
 
     def test_date_window_filters_visits(self):
         with tempfile.TemporaryDirectory() as tmp:

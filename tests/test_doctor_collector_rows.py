@@ -81,6 +81,15 @@ class DoctorCollectorRowsTests(unittest.TestCase):
             }
             self.assertEqual(rows["Microsoft Teams"], "History found but query failed")
 
+    def test_new_teams_on_macos_says_how_to_turn_it_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "Applications" / "Microsoft Teams.app").mkdir(parents=True)
+            rows = {label: (status, _plain(detail)) for label, status, detail in _capture_rows(home)}
+        status, detail = rows["Microsoft Teams"]
+        self.assertEqual(status, NA_ICON)
+        self.assertIn("--teams-source on", detail)
+
     def _teams_row(self, *visits: tuple[datetime, str]) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

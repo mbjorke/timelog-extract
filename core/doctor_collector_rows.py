@@ -325,11 +325,16 @@ def _add_safari_row(ctx: DoctorCollectorContext) -> None:
 _TEAMS_QUIET_AFTER = timedelta(days=30)
 
 
-def _add_teams_row(ctx: DoctorCollectorContext) -> None:
-    from collectors.teams import detect_teams_install, newest_visit, teams_history_candidates
+def _add_teams_row(ctx: DoctorCollectorContext, *, app_containers: bool) -> None:
+    from collectors.teams import (
+        NEW_TEAMS_NEEDS_ON,
+        detect_teams_install,
+        newest_visit,
+        teams_history_candidates,
+    )
 
-    installed, reason = detect_teams_install(ctx.home)
-    history = teams_history_candidates(ctx.home)
+    installed, reason = detect_teams_install(ctx.home, app_containers=app_containers)
+    history = teams_history_candidates(ctx.home, app_containers=app_containers)
     readable = [path for path in history if sqlite_db_probe_ok(path, table_name="urls")]
     if readable:
         # Teams can stop writing History while the file stays readable, so a green
@@ -353,6 +358,9 @@ def _add_teams_row(ctx: DoctorCollectorContext) -> None:
         return
     if reason == "Full Disk Access required":
         _row(ctx, "Microsoft Teams", ctx.fail_icon, "Full Disk Access required")
+        return
+    if reason == NEW_TEAMS_NEEDS_ON:
+        _row(ctx, "Microsoft Teams", ctx.na_icon, NEW_TEAMS_NEEDS_ON)
         return
     if installed:
         _row(
@@ -400,6 +408,7 @@ def add_collector_doctor_rows(
     fail_icon: str = FAIL_ICON,
     na_icon: str = NA_ICON,
     style_muted: str = "dim",
+    teams_source: str = "auto",
 ) -> None:
     """Append collector rows grouped AI/IDE → passive → reference (SOURCE_ORDER)."""
     ctx = DoctorCollectorContext(
@@ -490,7 +499,7 @@ def add_collector_doctor_rows(
 
     # --- Passive context ---
     _add_apple_mail_row(ctx)
-    _add_teams_row(ctx)
+    _add_teams_row(ctx, app_containers=teams_source == "on")
     doctor_check_db(table, chrome_path, "Chrome", "urls", check_style)
     _add_safari_row(ctx)
     _row_web_url_source(ctx, "WordPress", chrome_ok)

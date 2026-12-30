@@ -44,7 +44,9 @@
   local classic and new-Teams History titles and timestamps, and optional Graph
   chat topics and meeting subjects when `TEAMS_ACCESS_TOKEN` is set. Message
   bodies are never collected. `gittan doctor` reports install, History, and
-  token state. See `docs/runbooks/teams-source.md`.
+  token state. New Teams on a Mac is read only with `--teams-source on`: macOS then
+  asks for access to its data, and the report waits for the answer. See
+  `docs/runbooks/teams-source.md`.
 - Feat: Safari history is a source (`safari` / `Safari`). Gittan reads
   `~/Library/Safari/History.db` on macOS as passive browser context, the same
   class as Chrome. `--safari-source auto/on/off` (default `auto`) and

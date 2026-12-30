@@ -24,7 +24,7 @@ OK = "ok"
 PUBLIC_ONLY = "public_only"  # GitHub account without a token of its own
 REJECTED = "rejected"  # the service says the key is wrong, expired or lacks access
 NOT_FOUND = "not_found"  # the key works, but not this business, site, workspace or user
-NO_PRIVATE = "no_private_access"  # GitHub: right login, but the token may not read its events
+NO_PRIVATE = "no_private_access"  # the key works, but may not read what Gittan needs (GitHub events, Slack search)
 OTHER_ACCOUNT = "other_account"  # the token belongs to another GitHub login
 UNREACHABLE = "unreachable"  # no answer, or an error on the service's side
 MISSING = "missing"
@@ -104,6 +104,28 @@ def _check_cursor(data_dir: Optional[Path]) -> Dict[str, Any]:
     return {"state": OK}
 
 
+#: Slack answers HTTP 200 also when it refuses, with one of these words.
+_SLACK_REJECTED = {"invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired"}
+_SLACK_NO_ACCESS = {"missing_scope", "not_allowed_token_type", "no_permission"}  # such as a bot token
+
+
+def _check_slack(data_dir: Optional[Path]) -> Dict[str, Any]:
+    from collectors import slack
+    from core.integration_keys import stored_value
+
+    # The saved key is read from the same folder it was written to.
+    token = slack.resolve_slack_token(_NO_ARGS) or stored_value("slack", "api_token", data_dir)
+    if not token:
+        return {"state": MISSING}
+    try:
+        slack.verify_token(token)
+    except slack.SlackApiError as exc:
+        if exc.code in _SLACK_REJECTED:
+            return {"state": REJECTED}
+        return {"state": NO_PRIVATE if exc.code in _SLACK_NO_ACCESS else UNREACHABLE}
+    return {"state": OK}
+
+
 def _check_github(login: str, data_dir: Optional[Path]) -> Dict[str, Any]:
     from collectors import github
     from core.github_accounts import stored_token
@@ -145,8 +167,8 @@ def handle_connection_check(body: dict, *, data_dir: Optional[Path]) -> tuple[in
     if service == "github":
         if not isinstance(login, str) or not login.strip():
             return 400, {"error": "login must be a GitHub user name"}
-    elif service not in ("nocfo", "jira", "toggl", "cursor"):
-        return 400, {"error": "service must be nocfo, jira, toggl, cursor or github"}
+    elif service not in ("nocfo", "jira", "toggl", "cursor", "slack"):
+        return 400, {"error": "service must be nocfo, jira, toggl, cursor, slack or github"}
     try:
         if service == "nocfo":
             result = _check_nocfo(data_dir)
@@ -156,6 +178,8 @@ def handle_connection_check(body: dict, *, data_dir: Optional[Path]) -> tuple[in
             result = _check_toggl()
         elif service == "cursor":
             result = _check_cursor(data_dir)
+        elif service == "slack":
+            result = _check_slack(data_dir)
         else:
             result = _check_github(login.strip(), data_dir)
     except HTTPError as exc:

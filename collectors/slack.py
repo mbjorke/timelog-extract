@@ -31,6 +31,14 @@ _USER_ID_RE = re.compile(r"[UW][A-Z0-9]{6,}")
 _slack_opener = None
 
 
+class SlackApiError(RuntimeError):
+    """Slack answered, and refused. ``code`` is Slack's own word, never the token."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(f"Slack API error: {code}")
+        self.code = code
+
+
 def urlopen(req: Request, timeout: int = 20):
     global _slack_opener
     if _slack_opener is None:
@@ -178,9 +186,13 @@ def _slack_get(token: str, method: str, params: Dict[str, Any]) -> Dict[str, Any
     if not isinstance(parsed, dict):
         raise RuntimeError("Slack API returned an unexpected response")
     if not parsed.get("ok"):
-        error = str(parsed.get("error") or "unknown_error")
-        raise RuntimeError(f"Slack API error: {error}")
+        raise SlackApiError(str(parsed.get("error") or "unknown_error"))
     return parsed
+
+
+def verify_token(token: str) -> None:
+    """Raise unless ``token`` may run the one search the collector needs."""
+    _slack_get(token, "search.messages", {"query": "from:me", "count": 1})
 
 
 def collect_user_messages(

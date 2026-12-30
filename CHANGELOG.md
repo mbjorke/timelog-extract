@@ -75,7 +75,8 @@
   you sent as communication context. Events keep timestamps and
   workspace/channel labels only; message text is never stored. `--slack-source`
   is auto/on/off, and `gittan doctor` reports token presence without printing
-  the token. See `docs/runbooks/slack-source.md`.
+  the token. See `docs/runbooks/slack-source.md`. The web view can ask Slack whether
+  the saved key works and may search.
 
 ## 0.9.0 - 2026-12-26
 

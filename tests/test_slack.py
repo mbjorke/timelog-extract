@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 from collectors import slack as slack_collector
 from core.collector_registry import build_collector_specs
+from core.connection_check import handle_connection_check
 from core.doctor_source_rows import add_slack_doctor_row
 from core.events import make_event as core_make_event
 from core.pipeline import collect_all_events
@@ -441,6 +442,44 @@ class SlackDoctorTests(unittest.TestCase):
             )
         self.assertIn("Slack desktop found", detail)
         self.assertIn("Not configured", detail)
+
+
+class SlackConnectionCheckTests(unittest.TestCase):
+    """The web view asks whether a saved key works; Slack refuses with HTTP 200."""
+
+    def check(self, answer, token=TOKEN):
+        reply = MagicMock()
+        reply.__enter__.return_value.read.return_value = json.dumps(answer).encode("utf-8")
+        with patch.dict(os.environ, {"SLACK_USER_TOKEN": token, "SLACK_API_TOKEN": ""}, clear=False), patch(
+            "core.integration_keys.stored_value", return_value=""
+        ), patch.object(slack_collector, "urlopen", return_value=reply) as opened:
+            code, body = handle_connection_check({"service": "slack"}, data_dir=None)
+        self.assertEqual(code, 200)
+        self.assertNotIn(TOKEN, str(body))
+        return body["data"]["state"], opened
+
+    def test_a_key_that_may_search_is_ok_and_asks_for_one_message_only(self):
+        state, opened = self.check({"ok": True, "messages": {"matches": []}})
+        self.assertEqual(state, "ok")
+        url = opened.call_args.args[0].full_url
+        self.assertIn("search.messages", url)
+        self.assertIn("count=1", url)
+
+    def test_slacks_refusals_become_something_a_person_can_act_on(self):
+        for word, state in (
+            ("invalid_auth", "rejected"),
+            ("token_revoked", "rejected"),
+            ("missing_scope", "no_private_access"),
+            ("not_allowed_token_type", "no_private_access"),
+            ("internal_error", "unreachable"),
+        ):
+            with self.subTest(word):
+                self.assertEqual(self.check({"ok": False, "error": word})[0], state)
+
+    def test_no_key_asks_nothing(self):
+        state, opened = self.check({}, token="")
+        self.assertEqual(state, "missing")
+        opened.assert_not_called()
 
 
 if __name__ == "__main__":

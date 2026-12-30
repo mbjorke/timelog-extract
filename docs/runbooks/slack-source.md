@@ -6,11 +6,14 @@ Gittan can count messages **you sent** in Slack as communication context
 ## Setup
 
 1. Create a Slack user token with the **`search:read`** scope (user tokens
-   start with `xoxp-`). Bot tokens cannot search your messages.
+   start with `xoxp-`). Bot tokens cannot search your messages. The quickest way is
+   [this prefilled Slack app](https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Gittan%22%7D%2C%22oauth_config%22%3A%7B%22scopes%22%3A%7B%22user%22%3A%5B%22search%3Aread%22%5D%7D%7D%7D):
+   pick the workspace, create it, choose *Install to Workspace*, and copy the
+   *User OAuth Token* under *OAuth & Permissions*.
 2. Make the token available in one of these ways (first match wins):
    - `SLACK_USER_TOKEN`
    - `SLACK_API_TOKEN`
-   - hive Inställningar → Slack, saved in `~/.gittan/integrations.json`
+   - hive Inställningar → Kopplingar → Slack, saved in `~/.gittan/integrations.json`
 3. Run `gittan doctor` and confirm the **Slack Source** row says the token is
    present. The row never prints the token.
 4. Run a report, for example `gittan report --today --source-summary`.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-30
+
+- Upgrading: `gittan serve` fetches web view 0.5.0 by itself when an older one is
+  installed. Hours you have approved do not change, but older weeks can show other
+  hours than before: more from Cursor's older chats, fewer where an open Cursor window
+  counted as work. Look at the days before you invoice an old month again.
 - Feat: `claude-plugin-directory/`, the plugin for Claude with instructions only, made
   for Claude's plugin directory. You connect Gittan yourself with `gittan mcp-setup`.
 - Feat: `--activitywatch-source on` reads ActivityWatch on your computer and lists

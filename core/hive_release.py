@@ -44,7 +44,7 @@ VERSION_FILE = "hive-version.json"
 # nothing loads: those send no serve token (core/serve_token.py). 0.3.0 still works,
 # but cannot connect Lovable, Cursor or Grok, and nothing else tells people there is
 # a newer one.
-MIN_HIVE_VERSION = "0.4.0"
+MIN_HIVE_VERSION = "0.5.0"
 MAX_ARCHIVE_BYTES = 60 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024

@@ -497,6 +497,7 @@ def _doctor_checks(
             fail_icon=FAIL_ICON,
             na_icon=NA_ICON,
             style_muted=STYLE_MUTED,
+            teams_source=teams_mode,
         )
 
         # Liveness (GH-366): "Logs readable" proves reachability only; these

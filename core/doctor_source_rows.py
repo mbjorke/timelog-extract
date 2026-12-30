@@ -266,6 +266,7 @@ def add_teams_doctor_row(table: Table, teams_source: str, home=None) -> None:
     from pathlib import Path
 
     from collectors.teams import (
+        reads_app_containers,
         resolve_teams_access_token,
         teams_history_candidates,
         teams_source_enabled,
@@ -276,7 +277,8 @@ def add_teams_doctor_row(table: Table, teams_source: str, home=None) -> None:
     home = Path(home) if home is not None else Path.home()
     enabled, reason = teams_source_enabled(args, home=home)
     history_ok = any(
-        sqlite_db_probe_ok(path, table_name="urls") for path in teams_history_candidates(home)
+        sqlite_db_probe_ok(path, table_name="urls")
+        for path in teams_history_candidates(home, app_containers=reads_app_containers(args))
     )
     token_present = bool(resolve_teams_access_token(args))
     if teams_source == "off":

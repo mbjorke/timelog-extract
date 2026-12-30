@@ -40,6 +40,8 @@ _TEAMS_HOST_MARKERS = (
     "teams.cloud.microsoft",
 )
 
+NEW_TEAMS_NEEDS_ON = "New Teams is read only with --teams-source on; macOS then asks for access"
+
 _teams_opener = None
 
 
@@ -50,10 +52,31 @@ def urlopen(req: Request, timeout: int = 20):
     return _teams_opener.open(req, timeout=timeout)
 
 
-def teams_data_roots(home: Path) -> List[Path]:
-    """Known classic and new-Teams data roots on macOS and Linux."""
-    return [
+def reads_app_containers(args: Any) -> bool:
+    """Whether the person asked for new Teams on macOS, with ``--teams-source on``."""
+    return str(getattr(args, "teams_source", "auto") or "auto").strip().lower() == "on"
+
+
+def teams_data_roots(home: Path, *, app_containers: bool = False) -> List[Path]:
+    """Known Teams data roots on macOS and Linux.
+
+    New Teams on macOS keeps its data in app containers. macOS asks before another
+    app may read those, and the read waits until someone answers, which can be
+    never under ``gittan serve``. So they are named only when the person asked.
+    """
+    roots = [
         home / "Library" / "Application Support" / "Microsoft" / "Teams",
+        home / ".config" / "Microsoft" / "Microsoft Teams",
+        home / ".config" / "Microsoft" / "MSTeams",
+        home / ".config" / "teams-for-linux",
+    ]
+    if app_containers:
+        roots += _app_container_roots(home)
+    return roots
+
+
+def _app_container_roots(home: Path) -> List[Path]:
+    return [
         home
         / "Library"
         / "Containers"
@@ -64,17 +87,22 @@ def teams_data_roots(home: Path) -> List[Path]:
         / "Microsoft"
         / "MSTeams",
         home / "Library" / "Group Containers" / "UBF8T346G9.com.microsoft.teams",
-        home / ".config" / "Microsoft" / "Microsoft Teams",
-        home / ".config" / "Microsoft" / "MSTeams",
-        home / ".config" / "teams-for-linux",
     ]
 
 
-def detect_teams_install(home: Path) -> Tuple[bool, str]:
+def new_teams_app_installed(home: Path) -> bool:
+    """Whether new Teams for macOS is installed, seen without touching its data."""
+    folders = [home / "Applications"]
+    if home == Path.home():
+        folders.append(Path("/Applications"))
+    return any((folder / "Microsoft Teams.app").exists() for folder in folders)
+
+
+def detect_teams_install(home: Path, *, app_containers: bool = False) -> Tuple[bool, str]:
     """Return (installed, reason). Permission errors stay visible."""
     found = False
     denied = False
-    for root in teams_data_roots(home):
+    for root in teams_data_roots(home, app_containers=app_containers):
         try:
             if root.exists():
                 found = True
@@ -83,18 +111,20 @@ def detect_teams_install(home: Path) -> Tuple[bool, str]:
         except PermissionError:
             denied = True
             found = True
-    if denied and not teams_history_candidates(home):
+    if denied and not teams_history_candidates(home, app_containers=app_containers):
         return True, "Full Disk Access required"
     if found:
         return True, "ok"
+    if not app_containers and new_teams_app_installed(home):
+        return True, NEW_TEAMS_NEEDS_ON
     return False, "Microsoft Teams not installed"
 
 
-def teams_history_candidates(home: Path) -> List[Path]:
+def teams_history_candidates(home: Path, *, app_containers: bool = False) -> List[Path]:
     """History DB paths under known Teams roots (classic Electron + new WebView)."""
     found: List[Path] = []
     seen: set[str] = set()
-    for root in teams_data_roots(home):
+    for root in teams_data_roots(home, app_containers=app_containers):
         try:
             if not root.is_dir():
                 continue
@@ -145,8 +175,11 @@ def teams_source_enabled(args: Any, home: Optional[Path] = None) -> Tuple[bool, 
     if mode == "off":
         return False, "Microsoft Teams source disabled via --teams-source off"
     token = resolve_teams_access_token(args)
-    history = teams_history_candidates(home) if home is not None else []
-    installed, install_reason = detect_teams_install(home) if home is not None else (False, "")
+    containers = reads_app_containers(args)
+    history = teams_history_candidates(home, app_containers=containers) if home is not None else []
+    installed, install_reason = (
+        detect_teams_install(home, app_containers=containers) if home is not None else (False, "")
+    )
     if history or token:
         return True, None
     if mode == "on":
@@ -158,6 +191,8 @@ def teams_source_enabled(args: Any, home: Optional[Path] = None) -> Tuple[bool, 
         )
     if installed and install_reason == "Full Disk Access required":
         return False, "Full Disk Access required"
+    if installed and install_reason == NEW_TEAMS_NEEDS_ON:
+        return False, NEW_TEAMS_NEEDS_ON
     if installed:
         return False, (
             "Teams installed; no readable History yet "
@@ -435,6 +470,7 @@ def collect_teams(
     make_event: Callable,
     *,
     token: str = "",
+    app_containers: bool = False,
 ) -> List[dict]:
     """Collect Teams evidence in ``[dt_from, dt_to]``.
 
@@ -445,7 +481,7 @@ def collect_teams(
     events: List[dict] = []
     errors: List[str] = []
     seen: set[Tuple[str, str]] = set()
-    for history_path in teams_history_candidates(home):
+    for history_path in teams_history_candidates(home, app_containers=app_containers):
         try:
             events.extend(
                 _collect_one_history(

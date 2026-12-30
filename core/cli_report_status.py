@@ -50,7 +50,7 @@ def report(
     github_source: Annotated[str, typer.Option(help="auto/on/off")] = "auto",
     figma_source: Annotated[str, typer.Option(help="auto/on/off (Figma Desktop settings and optional FIGMA_TOKEN)")] = "auto",
     calendar_source: Annotated[str, typer.Option(help="on/off (opt-in; reads local macOS Calendar)")] = "off",
-    teams_source: Annotated[str, typer.Option(help="auto/on/off (Microsoft Teams History and optional Graph token)")] = "auto",
+    teams_source: Annotated[str, typer.Option(help="auto/on/off (Microsoft Teams History and optional Graph token). New Teams on a Mac is read only with on: macOS then asks for access, and the report waits for your answer.")] = "auto",
     calendar_names: Annotated[Optional[str], typer.Option(help="Calendars to read with roles, e.g. 'TimeReport:primary_claim,Work:scheduled_context'")] = None,
     github_user: Annotated[
         Optional[str],

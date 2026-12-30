@@ -9,7 +9,7 @@ activity in Gittan with safe defaults, strict privacy, and clear diagnostics.
 - spec_status: approved
 - implementation_status: built
 - created_at: 2026-12-25
-- last_updated_at: 2026-12-26
+- last_updated_at: 2026-12-30
 - implementation.pr: #669
 - implementation.branch: cursor/teams-source-collector-d710
 - implementation.commits: []
@@ -21,6 +21,7 @@ activity in Gittan with safe defaults, strict privacy, and clear diagnostics.
   - 2026-12-25: Collector, doctor rows, and fixture tests built.
   - 2026-12-25: Meetings never start, extend, bridge, or take hours, also when replayed from the evidence log; failed Graph pages keep earlier pages.
   - 2026-12-26: Only Teams meetings are read from the calendar, private subjects stay out, and `gittan map` and commit-first no longer read Teams.
+  - 2026-12-30: `auto` leaves the macOS app containers alone; a report stood still there while macOS asked for access.
 
 ## Why this matters
 
@@ -86,7 +87,8 @@ raw History DB or Graph payloads.
 
 - `off`: read nothing.
 - `auto`: run when local Teams History exists or a Graph token is present;
-  otherwise disable with a clear reason.
+  otherwise disable with a clear reason. Never touches the macOS app containers
+  of new Teams, since macOS stops the reader until someone answers its question.
 - `on`: try to run; missing prerequisites stay visible in status/doctor.
 
 ## Non-goals (v1)
@@ -121,6 +123,13 @@ Feature: Microsoft Teams source collector
     And no Graph token is configured
     When collector specs are built
     Then Microsoft Teams is disabled with a missing-prerequisite reason
+
+  Scenario: Auto leaves new Teams on macOS alone
+    Given --teams-source auto
+    And new Teams is installed on macOS
+    When collector specs are built
+    Then no path under Library/Containers or Library/Group Containers is touched
+    And the reason says to use --teams-source on
 
   Scenario: Explicit off reads nothing
     Given --teams-source off

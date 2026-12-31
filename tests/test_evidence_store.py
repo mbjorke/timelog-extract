@@ -202,6 +202,13 @@ class TestEvidenceDataControls(unittest.TestCase):
         self.assertTrue(dest.exists())
         self.assertEqual(dest.read_text(encoding="utf-8"), "")
 
+    def test_erase_takes_the_commits_still_waiting_to_be_stored(self):
+        waiting = self.base.parent / "spool" / "commit-r-abc.json"
+        waiting.parent.mkdir(parents=True)
+        waiting.write_text("{}", encoding="utf-8")
+        self.assertTrue(erase_store(base_dir=self.base)["removed"])
+        self.assertFalse(waiting.exists())
+
     def test_erase_removes_store(self):
         self._seed()
         self.assertTrue(self.base.exists())

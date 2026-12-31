@@ -671,12 +671,16 @@ def export_store(
 
 
 def erase_store(*, home: Optional[Path] = None, base_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """Delete the entire local evidence store (user-owned data erase)."""
+    """Delete the entire local evidence store (user-owned data erase).
+
+    The commits still waiting in the spool go too: the next capture would put
+    them back in the store the person just erased.
+    """
     base = base_dir if base_dir is not None else evidence_base_dir(home)
-    existed = base.exists()
-    if existed:
-        shutil.rmtree(base)
-    removed = existed and not base.exists()
+    existing = [path for path in (base, spool_dir_for_base(base)) if path.exists()]
+    for path in existing:
+        shutil.rmtree(path)
+    removed = bool(existing) and not any(path.exists() for path in existing)
     return {"removed": removed, "path": str(base)}
 
 

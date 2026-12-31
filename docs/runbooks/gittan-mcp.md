@@ -65,8 +65,9 @@ is not counted twice.
 
 Many apps delete their history after about a month. Gittan keeps its
 own copy on your computer and counts it, here and in the web view. With
-`"shadow_log": "off"` in `timelog_projects.json` it keeps none, and the assistant
-is told that old hours may be too low.
+`"shadow_log": "off"` in `timelog_projects.json` it adds nothing more to that copy, and
+the assistant is told that old hours may be too low, as it is for days before the copy
+began. `gittan evidence --erase` deletes what is already kept.
 
 ### Hours on the wrong customer
 

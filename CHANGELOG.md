@@ -7,7 +7,8 @@
   month and hours went with it. It holds what reports already show, including page
   titles and mail subjects or recipients. If you sync `~/.gittan` with git, the log goes
   along. Turn it off with `"shadow_log": "off"` in `timelog_projects.json`, and delete it
-  with `gittan evidence --erase`.
+  with `gittan evidence --erase`. That does not reach copies already in git history or
+  on a remote; those you remove there.
 - Change: `gittan doctor` no longer warns when that log is off.
 
 ## 0.10.0 - 2026-12-30

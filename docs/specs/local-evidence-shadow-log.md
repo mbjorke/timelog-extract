@@ -36,8 +36,10 @@ Create a local append-only evidence store that can answer:
 
 - No mandatory upload to Gittan-operated servers.
 - No full raw clone of every vendor database by default.
-- No hidden background collection: evidence is kept only when a report runs, and
-  the privacy page and changelog say that it is kept.
+- No hidden background collection: evidence is kept when a report runs, and by the
+  two things a person installs themselves: the commit hook (`gittan
+  setup-global-timelog`) and the auto-commit timer (`gittan capture --if-enabled`).
+  The privacy page and changelog say that it is kept.
 - No claim that shadow-log evidence is approved invoice truth.
 
 ## Retention Model
@@ -109,8 +111,12 @@ Feature: Local evidence shadow log
 
 - Shadow logging is on by default since 2026-12-31 (maintainer decision): it stays
   on this computer, `"shadow_log": "off"` turns it off, and `gittan evidence
-  --erase` / `--prune-older-than` delete it. The privacy page says so. Sending it
-  anywhere (git push from a cloud session) still needs an explicit `"on"`.
+  --erase` / `--prune-older-than` delete it. The privacy page says so.
+- Sending it anywhere takes a separate choice. The cloud session hook needs an
+  explicit `"shadow_log": "on"`. The auto-commit timer needs
+  `GITTAN_AUTOCOMMIT_PUSH=1` and a remote the person set up; it does not ask for an
+  explicit `"on"`, so with the push on, a log kept by default is pushed too.
+- Erasing removes the local store only, not copies in git history or on a remote.
 - The storage path must be documented and local.
 - Deletion/export controls must be part of the design before broad rollout.
 - Records should prefer normalized evidence over raw logs.

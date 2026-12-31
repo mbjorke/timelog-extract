@@ -21,7 +21,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -158,14 +158,21 @@ class GittanTools:
 
     def _too_low(self, start: str) -> Dict[str, str]:
         """A warning when apps may have deleted what they knew about these days, and Gittan kept no copy."""
-        from core.evidence_store import shadow_log_config_setting
+        from core.evidence_store import kept_since, shadow_log_config_setting
 
-        age = (today() - date.fromisoformat(start)).days
-        if age < KEPT_BY_APPS_DAYS or shadow_log_config_setting(self.config.projects_config) == "on":
+        first = date.fromisoformat(start)
+        if (today() - first).days < KEPT_BY_APPS_DAYS:
             return {}
+        why = 'keeps no copy because "shadow_log" is "off" in timelog_projects.json'
+        if shadow_log_config_setting(self.config.projects_config) == "on":
+            # The setting says nothing about the past: a log that began later never saw what was already deleted.
+            since = kept_since(self.config.data_dir / "evidence")
+            if since and since <= first + timedelta(days=KEPT_BY_APPS_DAYS):
+                return {}
+            why = "had not started keeping its own copy then"
         return {
             "warning": "These hours may be too low. Many apps delete their history after about a month, and Gittan "
-            'keeps no copy because "shadow_log" is "off" in timelog_projects.json. Say so before the person approves them.'
+            f"{why}. Say so before the person approves them."
         }
 
     def _added(self, start: str, end: str, directory: Directory, projects: Optional[Set[str]]) -> Dict[str, Any]:

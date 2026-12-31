@@ -154,7 +154,7 @@ def report(
         ),
     ] = None,
     git_source: Annotated[bool, typer.Option("--git", help="Show Git-only column (requires git_repo in project config).")] = False,
-    shadow_log: Annotated[str, typer.Option("--shadow-log", help="on/off/auto: append observed evidence to a durable local store (~/.gittan/evidence/) that survives source-log rotation. auto (default) uses the \"shadow_log\" setting in timelog_projects.json, else off; explicit on/off overrides it.")] = "auto",
+    shadow_log: Annotated[str, typer.Option("--shadow-log", help="on/off/auto: append observed evidence to a durable local store (~/.gittan/evidence/) that survives source-log rotation. auto (default) uses the \"shadow_log\" setting in timelog_projects.json: on unless it says otherwise, off when there is no such file yet; explicit on/off overrides it.")] = "auto",
     shadow_replay: Annotated[str, typer.Option("--shadow-replay", help="on/off/auto: count stored evidence whose own app has deleted it since. auto (default) does so when \"shadow_log\" is on in timelog_projects.json; on also adds commits by cloud agents and other devices.")] = "auto",
     stored_days: Annotated[str, typer.Option("--stored-days", help="on/off: read days that ended more than two days ago from Gittan's cache, which is much faster for long periods. They are read again at least once a week, and when project rules change. `gittan serve` uses it.")] = "off",
 ):
@@ -264,7 +264,7 @@ def status(
         typer.Option("--lovable-noise-profile", "--lovable-profile", help="Lovable storage-signal filtering: normal, balanced, or strict."),
     ] = DEFAULT_LOVABLE_NOISE_PROFILE,
     anchor_nudge: Annotated[bool, typer.Option("--anchor-nudge/--no-anchor-nudge", help="Warn about unmapped activity anchors (dir/branch/title) and offer to map them (interactive).")] = True,
-    shadow_log: Annotated[str, typer.Option("--shadow-log", help="on/off/auto: append observed evidence to a durable local store (~/.gittan/evidence/) that survives source-log rotation. auto (default) uses the \"shadow_log\" setting in timelog_projects.json, else off; explicit on/off overrides it.")] = "auto",
+    shadow_log: Annotated[str, typer.Option("--shadow-log", help="on/off/auto: append observed evidence to a durable local store (~/.gittan/evidence/) that survives source-log rotation. auto (default) uses the \"shadow_log\" setting in timelog_projects.json: on unless it says otherwise, off when there is no such file yet; explicit on/off overrides it.")] = "auto",
 ):
     """Quick hours snapshot with project totals and session counts.
 

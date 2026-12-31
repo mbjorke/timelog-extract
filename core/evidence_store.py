@@ -27,7 +27,7 @@ import json
 import logging
 import re
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -349,6 +349,15 @@ def read_records(events_directory: Path) -> Iterable[Tuple[str, Dict[str, Any]]]
     for path in sorted(events_directory.glob("*.jsonl")):
         for rec in _read_month_records(path):
             yield path.stem, rec
+
+
+def kept_since(base_dir: Path) -> Optional[date]:
+    """The day the store first captured anything, or None when it is empty."""
+    days = [str(rec.get("captured_at") or "")[:10] for _, rec in read_records(events_dir(base_dir)) if isinstance(rec, dict)]
+    try:
+        return date.fromisoformat(min(day for day in days if day))
+    except ValueError:  # empty store, or a stamp nobody can read
+        return None
 
 
 def _chain_breaks(by_month: Dict[str, List[Dict[str, Any]]]) -> List[str]:

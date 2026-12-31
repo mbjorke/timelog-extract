@@ -30,7 +30,12 @@ try:
 except (OSError, ValueError):
     sys.exit(0)
 
-profiles = data.get("projects", data) if isinstance(data, dict) else data
+# Mirror core/config.py: a bare list is the projects, an empty object has none.
+if isinstance(data, list):
+    data = {"projects": data}
+if not isinstance(data, dict):
+    sys.exit(0)
+profiles = data.get("projects") or []
 if not isinstance(profiles, list):
     sys.exit(0)
 

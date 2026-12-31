@@ -9,8 +9,7 @@
 # Committed files survive any `git clean` a concurrent tool may run.
 #
 # Captures first, then commits: preserving an empty dir is not durability. The
-# capture step is gated on "shadow_log": "on" (via --if-enabled), so a timer never
-# starts writing evidence the operator did not turn on.
+# capture step is skipped when the config says "shadow_log": "off" (via --if-enabled).
 #
 #   GITTAN_HOME                 data dir (default: ~/.gittan)
 #   GITTAN_AUTOCOMMIT_PUSH=1    also sync with the (private) remote — off by default;
@@ -25,7 +24,7 @@ DATA_DIR="${GITTAN_HOME:-$HOME/.gittan}"
 
 # Capture this device's session evidence before committing. Best-effort: a
 # missing binary or a failed capture must never block the commit that follows,
-# and --if-enabled makes it a no-op unless the operator enabled the shadow log.
+# and --if-enabled makes it a no-op when the shadow log is off in the config.
 if [ "${GITTAN_AUTOCOMMIT_CAPTURE:-1}" = "1" ]; then
   GITTAN_CMD="${GITTAN_BIN:-$(command -v gittan 2>/dev/null || true)}"
   if [ -n "$GITTAN_CMD" ] && [ -x "$GITTAN_CMD" ]; then

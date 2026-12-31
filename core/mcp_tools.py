@@ -165,7 +165,7 @@ class GittanTools:
             return {}
         return {
             "warning": "These hours may be too low. Many apps delete their history after about a month, and Gittan "
-            'keeps no copy unless "shadow_log": "on" is set in timelog_projects.json. Say so before the person approves them.'
+            'keeps no copy because "shadow_log" is "off" in timelog_projects.json. Say so before the person approves them.'
         }
 
     def _added(self, start: str, end: str, directory: Directory, projects: Optional[Set[str]]) -> Dict[str, Any]:

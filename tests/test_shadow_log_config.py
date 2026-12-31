@@ -1,6 +1,6 @@
 """Tests for the persistent shadow-log config default (GH-274).
 
-Precedence: explicit CLI flag > config setting > default off. The store sat
+Precedence: explicit CLI flag > config setting > default on (off without a config). The store sat
 empty for months because capture was flag-only — these tests pin the config
 seam so a durability feature never again depends on human flag memory.
 """
@@ -43,9 +43,16 @@ class ShadowLogConfigTests(unittest.TestCase):
         self._write_cfg({"projects": [], "shadow_log": "on"})
         self.assertEqual(shadow_log_config_setting(self.cfg), "on")
 
-    def test_config_setting_defaults_off(self):
+    def test_config_setting_defaults_on(self):
         self._write_cfg({"projects": []})
-        self.assertEqual(shadow_log_config_setting(self.cfg), "off")
+        self.assertEqual(shadow_log_config_setting(self.cfg), "on")
+        self.cfg.write_text("[]", encoding="utf-8")  # the older list format
+        self.assertEqual(shadow_log_config_setting(self.cfg), "on")
+
+    def test_config_setting_can_be_turned_off(self):
+        for value in ("off", False):
+            self._write_cfg({"projects": [], "shadow_log": value})
+            self.assertEqual(shadow_log_config_setting(self.cfg), "off")
 
     def test_config_setting_fails_closed(self):
         # missing file, malformed JSON, and junk values all read as off
@@ -66,7 +73,7 @@ class ShadowLogConfigTests(unittest.TestCase):
     def test_auto_defers_to_config(self):
         self._write_cfg({"projects": [], "shadow_log": "on"})
         self.assertEqual(resolve_shadow_log("auto", self.cfg), "on")
-        self._write_cfg({"projects": []})
+        self._write_cfg({"projects": [], "shadow_log": "off"})
         self.assertEqual(resolve_shadow_log("auto", self.cfg), "off")
 
     def test_auto_without_config_is_off(self):
@@ -110,18 +117,18 @@ class ShadowLogConfigTests(unittest.TestCase):
     def _row_texts(self, table):
         return [str(cell) for column in table.columns for cell in column._cells]
 
-    def test_doctor_row_warns_when_off(self):
-        self._write_cfg({"projects": []})
+    def test_doctor_row_is_neutral_when_off(self):
+        self._write_cfg({"projects": [], "shadow_log": "off"})
         table = Table()
         for _ in range(3):
             table.add_column()
         add_shadow_log_row(
-            table, self.cfg, ok_icon="OK", warn_icon="WARN", style_muted="dim", home=self.home
+            table, self.cfg, ok_icon="OK", na_icon="NA", style_muted="dim", home=self.home
         )
         text = " ".join(self._row_texts(table))
-        self.assertIn("WARN", text)
+        self.assertIn("NA", text)
         self.assertIn("Shadow log: off", text)
-        self.assertIn('"shadow_log": "on"', text)
+        self.assertIn('"shadow_log": "off"', text)
 
     def test_doctor_row_confirms_when_on(self):
         self._write_cfg({"projects": [], "shadow_log": "on"})
@@ -135,7 +142,7 @@ class ShadowLogConfigTests(unittest.TestCase):
         for _ in range(3):
             table.add_column()
         add_shadow_log_row(
-            table, self.cfg, ok_icon="OK", warn_icon="WARN", style_muted="dim", home=self.home
+            table, self.cfg, ok_icon="OK", na_icon="NA", style_muted="dim", home=self.home
         )
         text = " ".join(self._row_texts(table))
         self.assertIn("OK", text)

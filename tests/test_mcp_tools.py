@@ -126,10 +126,11 @@ class McpToolsTests(unittest.TestCase):
         self.assertEqual(load_records(data_dir=self.home), [])
 
     def test_old_hours_come_with_a_warning_unless_gittan_keeps_the_log(self):
+        self.config.projects_config.write_text(json.dumps({**CONFIG, "shadow_log": "off"}), encoding="utf-8")
         for tool in ("gittan_report", "gittan_reported_proposals"):
             self.assertIn("too low", self.call(tool, period=WEEK)["warning"])
             self.assertNotIn("warning", self.call(tool, period="today"))
-        self.config.projects_config.write_text(json.dumps({**CONFIG, "shadow_log": "on"}), encoding="utf-8")
+        self.config.projects_config.write_text(json.dumps(CONFIG), encoding="utf-8")
         self.assertNotIn("warning", self.call("gittan_report", period=WEEK))
 
     def test_the_same_period_is_read_once(self):

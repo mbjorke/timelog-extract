@@ -90,10 +90,10 @@ class IfEnabledGateTests(unittest.TestCase):
         self.assertEqual(summary["collected"], 0)
         self.assertFalse(self.store.exists())
 
-    def test_missing_setting_is_treated_as_off(self):
+    def test_missing_setting_captures(self):
         summary = self._capture(None, if_enabled=True)
-        self.assertEqual(summary["skipped_reason"], "shadow_log is not on")
-        self.assertFalse(self.store.exists())
+        self.assertIsNone(summary.get("skipped_reason"))
+        self.assertGreater(summary["appended"], 0)
 
     def test_gate_on_captures(self):
         summary = self._capture("on", if_enabled=True)

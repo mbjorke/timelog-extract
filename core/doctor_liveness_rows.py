@@ -39,8 +39,8 @@ def add_source_liveness_rows(
         table.add_row(
             "Source liveness",
             na_icon,
-            f"[{style_muted}]No shadow-log history — enable \"shadow_log\": \"on\" in "
-            f"timelog_projects.json to track per-source liveness.[/{style_muted}]",
+            f"[{style_muted}]No history kept yet — Gittan starts comparing sources once it "
+            f"has kept a few days of work.[/{style_muted}]",
         )
         return
     stale_floor = (today - timedelta(days=MAX_SILENT_GAP_DAYS)).isoformat()

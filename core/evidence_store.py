@@ -1,4 +1,4 @@
-"""Durable append-only JSONL evidence store (opt-in shadow log).
+"""Durable append-only JSONL evidence store (the shadow log).
 
 Slice 2 / item 3 of ``docs/specs/local-evidence-shadow-log.md``. Captures
 observed evidence into ``~/.gittan/evidence/events/YYYY-MM.jsonl`` so it survives
@@ -6,7 +6,8 @@ upstream source-log rotation, cache resets, and vendor retention limits.
 
 Properties:
 
-- **Opt-in only** — nothing is written unless the caller enables it.
+- **On by default, local only** — kept once Gittan has a projects config; ``"shadow_log": "off"``
+  there turns it off, and ``gittan evidence --erase`` deletes what is kept.
 - **Append-only**, one ``EvidenceRecord`` JSON per line.
 - **Idempotent** — dedup on fingerprint across already-stored records, so
   re-running a report never double-writes.
@@ -278,23 +279,23 @@ def shadow_log_config_setting(config_path: Any) -> str:
     """Read the persistent ``"shadow_log"`` key from the projects config.
 
     A durability feature must not depend on a per-run flag (GH-274: the store sat
-    empty for months because no run ever passed ``--shadow-log on``). Setting
-    ``"shadow_log": "on"`` top-level in ``timelog_projects.json`` opts in once.
-    Missing file, malformed JSON, or any value other than "on" reads as "off".
+    empty for months because no run ever passed ``--shadow-log on``), nor on a
+    person finding a JSON key: a config without the key keeps the log. Any value
+    other than "on", malformed JSON, or no config yet reads as "off".
     """
-    if not config_path:
+    if not config_path or not Path(config_path).expanduser().is_file():
         return "off"
     try:
         from core.config import load_projects_config_payload
 
-        payload = load_projects_config_payload(Path(config_path))
+        payload = load_projects_config_payload(Path(config_path).expanduser())
     except (OSError, ValueError):
         return "off"
-    return "on" if str(payload.get("shadow_log", "off")).strip().lower() == "on" else "off"
+    return "on" if str(payload.get("shadow_log", "on")).strip().lower() == "on" else "off"
 
 
 def resolve_shadow_log(shadow_log: Any, config_path: Any = None) -> str:
-    """Resolve the effective shadow-log state: CLI flag > config > default off.
+    """Resolve the effective shadow-log state: CLI flag > config > default on.
 
     An explicit "on"/"off" from the CLI always wins (so ``--shadow-log off`` can
     suppress a config-enabled capture for one run). Anything else — the "auto"
@@ -558,7 +559,7 @@ def _is_gittan_data_commit(canon_source: str, rec: Dict[str, Any], repo_names: f
 
 
 def resolve_shadow_replay(shadow_replay: Any, config_path: Any = None) -> str:
-    """``on``, ``off`` or ``auto``. ``auto`` stays only when the config keeps the log (``"shadow_log": "on"``)."""
+    """``on``, ``off`` or ``auto``. ``auto`` stays only when the config keeps the log, which it does unless it says ``"shadow_log": "off"``."""
     value = str(shadow_replay or "off").strip().lower()
     if value == "auto":
         return "auto" if shadow_log_config_setting(config_path) == "on" else "off"

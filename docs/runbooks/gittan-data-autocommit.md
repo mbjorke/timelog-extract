@@ -94,8 +94,8 @@ Uninstall: `launchctl unload ~/Library/LaunchAgents/sh.gittan.autocommit.plist`.
 Each tick, in order:
 
 1. **Captures** this device's session evidence (`gittan capture --if-enabled`).
-   Gated on `"shadow_log": "on"` in your projects config, so a timer never starts
-   writing evidence you did not enable. Best-effort: a missing binary or a failed
+   Gittan keeps this evidence by default; with `"shadow_log": "off"` in your
+   projects config the timer writes none. Best-effort: a missing binary or a failed
    capture never blocks the commit. Set `GITTAN_AUTOCOMMIT_CAPTURE=0` for the old
    commit-only behavior.
 2. **Pulls** (`--rebase --autostash`), if `GITTAN_AUTOCOMMIT_PUSH=1` and the

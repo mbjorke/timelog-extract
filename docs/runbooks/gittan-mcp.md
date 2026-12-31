@@ -63,9 +63,10 @@ is not counted twice.
 
 ### Older periods
 
-Many apps delete their history after about a month. With `"shadow_log": "on"` in
-`timelog_projects.json` Gittan keeps its own copy and counts it, here and in the
-web view. Without it, the assistant is told that old hours may be too low.
+Many apps delete their history after about a month. Gittan keeps its
+own copy on your computer and counts it, here and in the web view. With
+`"shadow_log": "off"` in `timelog_projects.json` it keeps none, and the assistant
+is told that old hours may be too low.
 
 ### Hours on the wrong customer
 

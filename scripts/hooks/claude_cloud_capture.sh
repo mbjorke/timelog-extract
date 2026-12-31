@@ -37,8 +37,8 @@ DATA_DIR="${GITTAN_HOME:-}"
 [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR/.git" ] || exit 0
 
 # Consent first, independently of gittan: "shadow_log": "on" in the projects
-# config, read the same way gittan reads it (missing, malformed or anything but
-# "on" is off). Checked before any capture, pull or push, so an opt-out stops
+# config. Stricter than gittan, which keeps the log on this computer unless told
+# not to: this hook pushes it to a remote, so a missing key is off here. Checked before any capture, pull or push, so an opt-out stops
 # publication even when capture itself fails before reaching its own check.
 # Like gittan: GITTAN_PROJECTS_CONFIG is stripped and "~" expanded, and a blank
 # value falls back to the data repo's config.

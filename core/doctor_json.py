@@ -37,7 +37,6 @@ FIXES: dict[str, str] = {
     "run_setup": "Run `gittan setup` once to create your project config.",
     "worklog_missing": "Create the worklog file, or set `worklog` paths in timelog_projects.json.",
     "cli_path": "Run `pipx ensurepath`, open a new terminal, then run `gittan doctor` again.",
-    "shadow_log": 'Add "shadow_log": "on" to timelog_projects.json so Gittan keeps its own copy of the evidence.',
     "capture_errors": "Run `gittan doctor` in a terminal to see the capture error, then reinstall Gittan's hooks with `gittan setup`.",
     "cli_shadow": "Another, older Gittan install runs instead of this one. Reinstall with `curl -fsSL https://gittan.sh/install | bash`, then open a new terminal.",
     "git_repo_missing": "A project's git_repo path no longer exists. Update git_repo in timelog_projects.json to the repository's current path.",
@@ -91,8 +90,6 @@ def fix_for(name: str, status: str, detail: str) -> Optional[dict[str, str]]:
         key = "worklog_missing"
     elif name.startswith("CLI"):
         key = "cli_shadow" if ("shadows" in low or "also on path" in low or "additional installs" in low) else "cli_path"
-    elif name == "Evidence store" and "shadow log: off" in low:
-        key = "shadow_log"
     elif name == "Git":
         key = "git_missing"
     elif name == "Claude Code history":

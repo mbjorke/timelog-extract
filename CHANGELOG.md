@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Upgrading: Gittan now keeps its own log of observed work on your computer without
+  being asked (`~/.gittan/evidence`), because apps delete their history after about a
+  month and hours went with it. It holds what reports already show, including page
+  titles and mail subjects or recipients. If you sync `~/.gittan` with git, the log goes
+  along. Turn it off with `"shadow_log": "off"` in `timelog_projects.json`, and delete it
+  with `gittan evidence --erase`.
+- Change: `gittan doctor` no longer warns when that log is off.
+
 ## 0.10.0 - 2026-12-30
 
 - Upgrading: `gittan serve` fetches web view 0.5.0 by itself when an older one is

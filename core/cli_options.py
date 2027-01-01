@@ -88,9 +88,9 @@ class TimelogRunOptions:
     lovable_noise_profile: str = DEFAULT_LOVABLE_NOISE_PROFILE
     invoice_mode: str = "baseline"
     invoice_ground_truth: Optional[str] = None
-    # Opt-in durable evidence shadow log (docs/specs/local-evidence-shadow-log.md).
+    # Durable evidence shadow log (docs/specs/local-evidence-shadow-log.md).
     # "auto" defers to the persistent "shadow_log" key in timelog_projects.json
-    # (GH-274); explicit "on"/"off" from the CLI always wins. Default state is off.
+    # (GH-274); explicit "on"/"off" from the CLI always wins. Kept unless the config says "off".
     shadow_log: str = "auto"
     # Restores stored evidence whose upstream source has rotated. "auto" does it
     # when the config keeps the log; see core/evidence_store.py::maybe_replay.

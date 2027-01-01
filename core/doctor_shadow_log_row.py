@@ -13,16 +13,15 @@ def add_shadow_log_row(
     config_path: Path,
     *,
     ok_icon: str,
-    warn_icon: str,
+    na_icon: str,
     style_muted: str,
     home: Optional[Path] = None,
 ) -> None:
     """Surface whether observed evidence is being captured durably.
 
-    Off is a recommendation, not an error: source logs (Cursor/Claude histories,
-    browser data) rotate, so without the shadow log old evidence silently decays.
-    The store sat empty for months because capture was flag-only (GH-274) — this
-    row makes that state visible before months are lost.
+    It is on by default, because source logs (Cursor/Claude histories, browser
+    data) rotate and old evidence would silently decay (GH-274). Off means the
+    person chose it, or there is no config yet: neutral, never a warning.
     """
     from core.evidence_store import shadow_log_config_setting, store_health
 
@@ -38,8 +37,8 @@ def add_shadow_log_row(
         return
     table.add_row(
         "Evidence store",
-        warn_icon,
+        na_icon,
         f"[{style_muted}]Shadow log: off — observed evidence decays as source logs rotate. "
-        f'Enable once with "shadow_log": "on" in timelog_projects.json '
+        f'It is kept once there is a timelog_projects.json without "shadow_log": "off" '
         f"(or per run: --shadow-log on).[/{style_muted}]",
     )

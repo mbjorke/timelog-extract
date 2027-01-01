@@ -90,10 +90,10 @@ class IfEnabledGateTests(unittest.TestCase):
         self.assertEqual(summary["collected"], 0)
         self.assertFalse(self.store.exists())
 
-    def test_missing_setting_is_treated_as_off(self):
+    def test_missing_setting_captures(self):
         summary = self._capture(None, if_enabled=True)
-        self.assertEqual(summary["skipped_reason"], "shadow_log is not on")
-        self.assertFalse(self.store.exists())
+        self.assertIsNone(summary.get("skipped_reason"))
+        self.assertGreater(summary["appended"], 0)
 
     def test_gate_on_captures(self):
         summary = self._capture("on", if_enabled=True)
@@ -201,10 +201,9 @@ class DeviceCoverageRowTests(unittest.TestCase):
         """The shadow-log row already explains that state — don't say it twice."""
         self.assertEqual(self._row({}, shadow_log="off").row_count, 0)
 
-    def test_prompts_for_capture_when_no_device_tagged_evidence_exists(self):
-        table = self._row({})
-        self.assertEqual(table.row_count, 1)
-        self.assertEqual(table.columns[1]._cells[0], "WARN")
+    def test_no_row_on_a_new_install_without_device_tagged_evidence(self):
+        """The log is on by default, so every new install starts here: not a fault."""
+        self.assertEqual(self._row({}).row_count, 0)
 
     def test_healthy_devices_render_ok(self):
         table = self._row({"laptop": {"last_observed_at": "2026-07-25T09:00:00+00:00"}})

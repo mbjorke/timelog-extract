@@ -126,11 +126,18 @@ class McpToolsTests(unittest.TestCase):
         self.assertEqual(load_records(data_dir=self.home), [])
 
     def test_old_hours_come_with_a_warning_unless_gittan_keeps_the_log(self):
+        self.config.projects_config.write_text(json.dumps({**CONFIG, "shadow_log": "off"}), encoding="utf-8")
         for tool in ("gittan_report", "gittan_reported_proposals"):
             self.assertIn("too low", self.call(tool, period=WEEK)["warning"])
             self.assertNotIn("warning", self.call(tool, period="today"))
-        self.config.projects_config.write_text(json.dumps({**CONFIG, "shadow_log": "on"}), encoding="utf-8")
-        self.assertNotIn("warning", self.call("gittan_report", period=WEEK))
+        # On, but the log began long after the week: what the apps had deleted by then is not in it.
+        self.config.projects_config.write_text(json.dumps(CONFIG), encoding="utf-8")
+        self.assertIn("had not started", self.call("gittan_report", period=WEEK)["warning"])
+        for captured, warned in (("2999-01-01", True), (MON, False)):
+            store = self.home / "evidence" / "events" / "2026-11.jsonl"
+            store.parent.mkdir(parents=True, exist_ok=True)
+            store.write_text(json.dumps({"captured_at": f"{captured}T09:00:00+00:00"}) + "\n", encoding="utf-8")
+            self.assertEqual("warning" in self.call("gittan_report", period=WEEK), warned, captured)
 
     def test_the_same_period_is_read_once(self):
         self.call("gittan_report", period=WEEK)

@@ -322,7 +322,7 @@ def _doctor_checks(
             table,
             projects_cfg,
             ok_icon=OK_ICON,
-            warn_icon=WARN_ICON,
+            na_icon=NA_ICON,
             style_muted=STYLE_MUTED,
             home=home,
         )

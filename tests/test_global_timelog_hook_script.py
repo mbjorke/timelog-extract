@@ -422,6 +422,21 @@ class GlobalTimelogHookScriptTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
 
+    def test_every_config_shape_without_the_key_keeps_the_commit(self):
+        """The hook reads the config itself, so it must agree with core about the default."""
+        from core.evidence_store import shadow_log_config_setting
+        from core.global_timelog_hook_script import _RESOLVER_PY
+
+        for config, kept in (([], True), ({}, True), ({"projects": []}, True), ({"shadow_log": "off"}, False)):
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "timelog_projects.json"
+                cfg_path.write_text(json.dumps(config), encoding="utf-8")
+                env = {"GITTAN_HOME": tmp, "HOME": tmp, "GITTAN_HOOK_REPO": "r", "GITTAN_HOOK_SUBJECT": "s", "GITTAN_HOOK_HASH": "abc"}
+                proc = subprocess.run([sys.executable, "-c", _RESOLVER_PY], capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len(list(Path(tmp).glob("spool/*.json"))) == 1, kept)
+                self.assertEqual(shadow_log_config_setting(cfg_path) == "on", kept)
+
     def test_same_commit_hash_in_two_repos_keeps_both_events(self):
         """Two repos can produce byte-identical commit objects, hence one hash.
 

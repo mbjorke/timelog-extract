@@ -101,12 +101,7 @@ def add_device_coverage_row(
     health = store_health(home=home)
     per_device = health.get("per_device") or {}
     if not per_device:
-        table.add_row(
-            "Device coverage",
-            warn_icon,
-            f"[{style_muted}]No device-tagged evidence yet. Run `gittan capture` on each "
-            f"machine you work from (see docs/runbooks/device-session-capture.md).[/{style_muted}]",
-        )
+        # The log is on by default, so a new install starts here: nothing to warn about yet.
         return
 
     # Reader's local calendar, not UTC date — same contract as `_days_since`.

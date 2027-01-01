@@ -17,7 +17,7 @@ def capture(
     home: Annotated[Optional[str], typer.Option("--home", help="Read session transcripts from this HOME instead of yours.")] = None,
     export: Annotated[Optional[str], typer.Option("--export", help="Write records to PATH instead of this device's ledger — for a device whose store is not the canonical one.")] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Report what would be captured; write nothing.")] = False,
-    if_enabled: Annotated[bool, typer.Option("--if-enabled", help="Do nothing unless \"shadow_log\" is on in config — for timers and hooks.")] = False,
+    if_enabled: Annotated[bool, typer.Option("--if-enabled", help="Do nothing when \"shadow_log\" is off in config — for timers and hooks.")] = False,
     source: Annotated[Optional[List[str]], typer.Option("--source", help="Capture only this source (repeatable). Default: all. Try an unknown name to list them.")] = None,
     projects_config: Annotated[Optional[str], typer.Option("--projects-config", help="Path to timelog_projects.json.")] = None,
 ) -> None:
@@ -92,7 +92,7 @@ def capture(
     if summary.get("skipped_reason"):
         console.print(
             f"[{STYLE_MUTED}]Capture skipped: {summary['skipped_reason']}. "
-            f'Enable with "shadow_log": "on" in timelog_projects.json.[/{STYLE_MUTED}]'
+            f'Gittan keeps it once there is a timelog_projects.json without "shadow_log": "off".[/{STYLE_MUTED}]'
         )
         return
 

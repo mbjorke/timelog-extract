@@ -1,4 +1,4 @@
-"""Durable append-only JSONL evidence store (opt-in shadow log).
+"""Durable append-only JSONL evidence store (the shadow log).
 
 Slice 2 / item 3 of ``docs/specs/local-evidence-shadow-log.md``. Captures
 observed evidence into ``~/.gittan/evidence/events/YYYY-MM.jsonl`` so it survives
@@ -6,7 +6,8 @@ upstream source-log rotation, cache resets, and vendor retention limits.
 
 Properties:
 
-- **Opt-in only** — nothing is written unless the caller enables it.
+- **On by default, local only** — kept once Gittan has a projects config; ``"shadow_log": "off"``
+  there turns it off, and ``gittan evidence --erase`` deletes what is kept.
 - **Append-only**, one ``EvidenceRecord`` JSON per line.
 - **Idempotent** — dedup on fingerprint across already-stored records, so
   re-running a report never double-writes.
@@ -26,7 +27,7 @@ import json
 import logging
 import re
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -278,23 +279,23 @@ def shadow_log_config_setting(config_path: Any) -> str:
     """Read the persistent ``"shadow_log"`` key from the projects config.
 
     A durability feature must not depend on a per-run flag (GH-274: the store sat
-    empty for months because no run ever passed ``--shadow-log on``). Setting
-    ``"shadow_log": "on"`` top-level in ``timelog_projects.json`` opts in once.
-    Missing file, malformed JSON, or any value other than "on" reads as "off".
+    empty for months because no run ever passed ``--shadow-log on``), nor on a
+    person finding a JSON key: a config without the key keeps the log. Any value
+    other than "on", malformed JSON, or no config yet reads as "off".
     """
-    if not config_path:
+    if not config_path or not Path(config_path).expanduser().is_file():
         return "off"
     try:
         from core.config import load_projects_config_payload
 
-        payload = load_projects_config_payload(Path(config_path))
+        payload = load_projects_config_payload(Path(config_path).expanduser())
     except (OSError, ValueError):
         return "off"
-    return "on" if str(payload.get("shadow_log", "off")).strip().lower() == "on" else "off"
+    return "on" if str(payload.get("shadow_log", "on")).strip().lower() == "on" else "off"
 
 
 def resolve_shadow_log(shadow_log: Any, config_path: Any = None) -> str:
-    """Resolve the effective shadow-log state: CLI flag > config > default off.
+    """Resolve the effective shadow-log state: CLI flag > config > default on.
 
     An explicit "on"/"off" from the CLI always wins (so ``--shadow-log off`` can
     suppress a config-enabled capture for one run). Anything else — the "auto"
@@ -348,6 +349,15 @@ def read_records(events_directory: Path) -> Iterable[Tuple[str, Dict[str, Any]]]
     for path in sorted(events_directory.glob("*.jsonl")):
         for rec in _read_month_records(path):
             yield path.stem, rec
+
+
+def kept_since(base_dir: Path) -> Optional[date]:
+    """The day the store first captured anything, or None when it is empty."""
+    days = [str(rec.get("captured_at") or "")[:10] for _, rec in read_records(events_dir(base_dir)) if isinstance(rec, dict)]
+    try:
+        return date.fromisoformat(min(day for day in days if day))
+    except ValueError:  # empty store, or a stamp nobody can read
+        return None
 
 
 def _chain_breaks(by_month: Dict[str, List[Dict[str, Any]]]) -> List[str]:
@@ -558,7 +568,7 @@ def _is_gittan_data_commit(canon_source: str, rec: Dict[str, Any], repo_names: f
 
 
 def resolve_shadow_replay(shadow_replay: Any, config_path: Any = None) -> str:
-    """``on``, ``off`` or ``auto``. ``auto`` stays only when the config keeps the log (``"shadow_log": "on"``)."""
+    """``on``, ``off`` or ``auto``. ``auto`` stays only when the config keeps the log, which it does unless it says ``"shadow_log": "off"``."""
     value = str(shadow_replay or "off").strip().lower()
     if value == "auto":
         return "auto" if shadow_log_config_setting(config_path) == "on" else "off"
@@ -661,12 +671,16 @@ def export_store(
 
 
 def erase_store(*, home: Optional[Path] = None, base_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """Delete the entire local evidence store (user-owned data erase)."""
+    """Delete the entire local evidence store (user-owned data erase).
+
+    The commits still waiting in the spool go too: the next capture would put
+    them back in the store the person just erased.
+    """
     base = base_dir if base_dir is not None else evidence_base_dir(home)
-    existed = base.exists()
-    if existed:
-        shutil.rmtree(base)
-    removed = existed and not base.exists()
+    existing = [path for path in (base, spool_dir_for_base(base)) if path.exists()]
+    for path in existing:
+        shutil.rmtree(path)
+    removed = bool(existing) and not any(path.exists() for path in existing)
     return {"removed": removed, "path": str(base)}
 
 

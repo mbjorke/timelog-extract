@@ -46,6 +46,11 @@ Spec and rationale: `docs/task-prompts/session-intent-binding-task.md`.
 log, report override after replay. See the task prompt and
 `tests/test_intent_store.py`.
 
+**Asked at the start (Claude Code):** the plugin in `claude-plugin/` runs
+`gittan chat-start` when a chat starts. When folder, repo and branch do not give a
+project, Claude asks once and saves the answer with `gittan_bind_session`. See
+`core/chat_start.py` and `tests/test_chat_start.py`.
+
 **Still draft here:** the **`url_hash`** key below, which is what a browser chat
 would need — it has no session id Gittan can see. The store accepts
 `key_kind: "url"`, but nothing produces such a key yet. Treat URL fields and

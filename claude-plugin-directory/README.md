@@ -25,13 +25,16 @@ web or on phones, because your hours are on your computer.
 - "What should I invoice?" Claude collects your approved hours as rows with date,
   description and hours. If your accounting tool is connected to Claude, it can put
   them in a draft there after you say yes.
-- "Write the email to Customer A for November." You read it and send it yourself.
+- "Write the email to Customer A for November." You read it and send it yourself. If an
+  email tool is connected to Claude and you ask for it, Claude can save it there as a draft.
 
 ## What is read, sent and saved
 
 - The plugin itself reads and sends nothing. Gittan does, once you have connected it.
 - Gittan's answers go to Claude: dates, hours, project names and customer names, names
   of AI chats, and titles of web pages if you ask to see them.
+- Claude sends data to another service only if you have connected one and say yes: an
+  invoice draft to your accounting tool, or an email draft to your email tool.
 - Your approvals, corrections and added time are saved in Gittan's folder on your computer.
 - Claude never sends an invoice or an email for you with this plugin.
 

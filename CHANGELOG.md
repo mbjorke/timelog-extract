@@ -15,6 +15,8 @@
   and the folder, repository and branch do not say. Once per chat, and the answer counts
   for that chat only. Turn it off with `"ask_about_chats": "off"` in
   `timelog_projects.json`.
+- Change: one Claude plugin instead of two. `claude-plugin-directory/` is gone, and the
+  plugin's texts no longer ask you to run `gittan mcp-setup`, which still exists.
 
 ## 0.10.0 - 2026-12-30
 

@@ -15,7 +15,6 @@ from core.mcp_tools import McpConfig, build_server
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "claude-plugin"
-DIRECTORY = ROOT / "claude-plugin-directory"
 START = PLUGIN / "server" / "start.sh"
 
 # Tools the skill leaves out on purpose, and why. A new tool goes here or in the skill.
@@ -60,38 +59,15 @@ class ClaudePluginTests(unittest.TestCase):
             manifest = json.loads((ROOT / entry["source"] / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
             self.assertEqual(entry["name"], manifest["name"])
 
+    def test_no_text_tells_the_user_to_connect_a_server(self):
+        # Claude's plugin directory refuses it: the plugin declares its server in .mcp.json.
+        for path in PLUGIN.rglob("*"):
+            if path.suffix in {".md", ".sh", ".json"}:
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"mcp-setup|claude mcp add", str(path))
+
     def test_no_bin_folder(self):
         # The Claude app and Cowork refuse a plugin that has one.
         self.assertFalse((PLUGIN / "bin").exists())
-
-
-class DirectoryPluginTests(unittest.TestCase):
-    """The variant for Claude's plugin directory, which takes no programs from an unverified publisher."""
-
-    def test_it_holds_only_text_and_the_icon(self):
-        files = {str(p.relative_to(DIRECTORY).as_posix()) for p in DIRECTORY.rglob("*") if not p.is_dir()}
-        self.assertEqual(
-            files,
-            {"README.md", ".claude-plugin/plugin.json", ".claude-plugin/icon.png", "skills/hours-to-invoice/SKILL.md"},
-        )
-        self.assertFalse(any(p.is_symlink() for p in DIRECTORY.rglob("*")))
-
-    def test_same_skill_as_the_full_plugin(self):
-        skill = Path("skills") / "hours-to-invoice" / "SKILL.md"
-        self.assertEqual(
-            (DIRECTORY / skill).read_text(encoding="utf-8"),
-            (PLUGIN / skill).read_text(encoding="utf-8"),
-            "Copy claude-plugin's SKILL.md to claude-plugin-directory.",
-        )
-
-    def test_same_manifest_apart_from_the_description(self):
-        full, listed = (
-            json.loads((folder / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-            for folder in (PLUGIN, DIRECTORY)
-        )
-        full.pop("description")
-        self.assertIn("connected to Claude", listed.pop("description"))
-        self.assertEqual(listed, full)
 
 
 @unittest.skipIf(sys.platform == "win32", "the start file is for Mac and Linux")
@@ -125,7 +101,7 @@ class StartFileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             done = self._start(Path(tmp), "/nowhere")
         self.assertEqual((done.returncode, done.stdout), (1, ""))
-        self.assertIn("gittan mcp-setup", done.stderr)
+        self.assertIn("https://gittan.sh", done.stderr)
 
 
 if __name__ == "__main__":

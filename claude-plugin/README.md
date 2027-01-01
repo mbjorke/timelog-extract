@@ -17,6 +17,7 @@ way from suggested hours to an invoice basis.
   them in a draft there after you say yes.
 - "Write the email to Customer A for November." Claude writes what the hours went to, in the
   way you usually write to that customer, and a list per day if you want one. You send it yourself.
+  If an email tool is connected to Claude and you ask for it, Claude can save it there as a draft.
 
 ## It asks while you remember
 
@@ -33,15 +34,14 @@ To turn it off, add `"ask_about_chats": "off"` to `timelog_projects.json`.
 Gittan on the same computer, in a version that has `gittan mcp` (0.8.0 or newer).
 The plugin starts the program you installed. It does not download or install anything.
 It looks on the PATH and in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
-If yours is somewhere else, as after `pip install --user` on a Mac, run
-`gittan mcp-setup claude-code` or `gittan mcp-setup claude-desktop` once: it saves the exact place.
+If yours is somewhere else, put its folder on the PATH.
 
 | Where you use Claude | What to do |
 | --- | --- |
 | Claude Code | Install the plugin |
 | Cowork, on your computer | Install the plugin |
-| Ordinary chats in the Claude desktop app | Install the plugin, then run `gittan mcp-setup claude-desktop` and restart Claude. Ordinary chats cannot start a plugin's program |
-| Windows | Run `gittan mcp-setup` for your app. The plugin's own start file is for Mac and Linux |
+| Ordinary chats in the Claude desktop app | Does not work from the plugin, because they cannot start a plugin's program. Use Cowork |
+| Windows | Does not work from the plugin, whose start file is for Mac and Linux |
 | The web and phones | Does not work, because the hours are on your computer |
 
 In Claude Code:
@@ -54,16 +54,11 @@ claude plugin install gittan@gittan
 In the Claude app: **Customize > Plugins > Add > Add marketplace**, then the address
 `https://github.com/mbjorke/timelog-extract`.
 
-If you already ran `gittan mcp-setup`, you may see Gittan's tools twice in Claude Code
-or Cowork. That does no harm, and Claude uses the connection you made yourself.
-Keep that connection if any of these is true:
+If you connected Gittan to Claude yourself before, you may see its tools twice in Claude
+Code or Cowork. That does no harm, and Claude uses the connection you made.
 
-- You use ordinary chats in the Claude desktop app, or Windows.
-- You have set `GITTAN_HOME` or `GITTAN_PROJECTS_CONFIG` in your shell. An app opened
-  from the Dock does not see them, so the plugin would read the standard folder
-  (`~/.gittan`) instead of yours. `gittan mcp-setup` saves them with the connection.
-
-Otherwise `gittan mcp-setup claude-code --remove` takes it away from Claude Code.
+An app opened from the Dock does not see `GITTAN_HOME` or `GITTAN_PROJECTS_CONFIG` from
+your shell, so the plugin then reads the standard folder, `~/.gittan`.
 
 ## What it runs, reads and sends
 
@@ -78,6 +73,8 @@ Otherwise `gittan mcp-setup claude-code --remove` takes it away from Claude Code
   rules are included when you ask why hours landed on a customer, and titles of web
   pages if you ask to see them.
   The question about a new chat gives Claude the names of your projects.
+- **Can put a draft in another service**, only when you say yes: an invoice draft in your
+  accounting tool, or an email draft in your email tool.
 - **Saves** your approvals, corrections, added time and changed sorting rules in Gittan's own folder
   on your computer, together with your answer word for word. Rules are backed up first.
   The ids of chats it has asked about are kept there too, so that it asks only once.

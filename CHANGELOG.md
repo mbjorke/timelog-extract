@@ -11,6 +11,11 @@
   on a remote; those you remove there.
 - Change: `gittan doctor` no longer warns when that log is off.
 
+- Feat: the Claude plugin asks which project a chat is for when it starts in Claude Code
+  and the folder, repository and branch do not say. Once per chat, and the answer counts
+  for that chat only. Turn it off with `"ask_about_chats": "off"` in
+  `timelog_projects.json`.
+
 ## 0.10.0 - 2026-12-30
 
 - Upgrading: `gittan serve` fetches web view 0.5.0 by itself when an older one is

@@ -32,6 +32,28 @@ def mcp(
     serve_stdio(build_server(default_config(Path(projects_config).expanduser(), gittan_data_dir())))
 
 
+@app.command("chat-start", hidden=True)
+def chat_start(
+    projects_config: Annotated[str, typer.Option(help="JSON config file")] = default_projects_config_option(),
+) -> None:
+    """Hook for Claude Code: ask which project a new chat is for, when Gittan cannot tell."""
+    import os
+
+    from core.chat_start import chat_start_note, hook_output
+    from core.config import gittan_data_dir
+
+    # A hook that fails shows an error in the person's chat. Better not to ask.
+    try:
+        event = json.loads(sys.stdin.read())
+        note = chat_start_note(
+            event, projects_config=Path(projects_config).expanduser(), data_dir=gittan_data_dir(), env=os.environ
+        )
+    except Exception:  # noqa: BLE001
+        return
+    if note:
+        typer.echo(hook_output(note))
+
+
 @app.command("mcp-setup")
 def mcp_setup(
     app_name: Annotated[

@@ -272,6 +272,7 @@ class GittanTools:
 
     def bind_session(self, args: Dict[str, Any]) -> Dict[str, Any]:
         from core.bridge_intent import INTENT_FILE, known_projects
+        from core.chat_start import asked_chats
         from core.intent_store import normalize_key, record_intent
 
         quote = _quote(args)
@@ -285,6 +286,7 @@ class GittanTools:
         if not isinstance(handles, list) or not 1 <= len(handles) <= MAX_SESSIONS:
             raise ToolError(f"sessions must be a list of 1-{MAX_SESSIONS} tool_handles. Nothing was saved.")
         keys: Dict[str, None] = {}
+        asked = asked_chats(self.config.data_dir)  # the plugin's hook asked about these when they started
         for handle in handles:
             if handle == THIS_CHAT:
                 if not self.config.session_id:
@@ -293,7 +295,7 @@ class GittanTools:
                         "gittan_pending_sessions once Gittan has read it. Nothing was saved."
                     )
                 keys[normalize_key(self.config.session_id)] = None
-            elif normalize_key(handle) in self.config.listed:
+            elif normalize_key(handle) in self.config.listed or normalize_key(handle) in asked:
                 keys[normalize_key(handle)] = None
             else:
                 raise ToolError(

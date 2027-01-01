@@ -18,6 +18,16 @@ way from suggested hours to an invoice basis.
 - "Write the email to Customer A for November." Claude writes what the hours went to, in the
   way you usually write to that customer, and a list per day if you want one. You send it yourself.
 
+## It asks while you remember
+
+When you start a chat in Claude Code and Gittan cannot tell from the folder, repository
+or branch which project it is for, Claude asks once, at the end of its first reply. Your
+answer counts for that chat only. Say that it is private, or ignore the question, and
+nothing is saved and it is not asked again in that chat. Needs a Gittan newer than 0.10.0;
+with an older one nothing is asked.
+
+To turn it off, add `"ask_about_chats": "off"` to `timelog_projects.json`.
+
 ## What you need
 
 Gittan on the same computer, in a version that has `gittan mcp` (0.8.0 or newer).
@@ -57,8 +67,9 @@ Otherwise `gittan mcp-setup claude-code --remove` takes it away from Claude Code
 
 ## What it runs, reads and sends
 
-- **Runs** `gittan mcp` on your computer, through `server/start.sh`. There are no hooks
-  and nothing runs in the background after Claude closes it.
+- **Runs** `gittan mcp` on your computer, through `server/start.sh`. When a Claude Code
+  chat starts it also runs `gittan chat-start`, through `hooks/chat-start.sh`. That takes about a
+  second or less and then ends. Nothing runs in the background after Claude closes it.
 - **Reads** what Gittan reads. If you have set a GitHub user name in Gittan, it asks
   GitHub for your activity, as `gittan report` does.
 - **Sends** what a tool answers to Claude: dates, hours, project names and customer
@@ -66,8 +77,10 @@ Otherwise `gittan mcp-setup claude-code --remove` takes it away from Claude Code
   chats without a project. The words and web addresses in your sorting
   rules are included when you ask why hours landed on a customer, and titles of web
   pages if you ask to see them.
+  The question about a new chat gives Claude the names of your projects.
 - **Saves** your approvals, corrections, added time and changed sorting rules in Gittan's own folder
   on your computer, together with your answer word for word. Rules are backed up first.
+  The ids of chats it has asked about are kept there too, so that it asks only once.
 - **Never** makes or sends an invoice by itself. Gittan has no prices and no keys to
   your accounting.
 

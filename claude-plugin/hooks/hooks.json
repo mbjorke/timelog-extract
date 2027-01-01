@@ -1,0 +1,17 @@
+{
+  "description": "Asks which project a chat is for when Gittan cannot tell",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/chat-start.sh"],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

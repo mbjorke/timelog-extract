@@ -8,7 +8,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 
 | Surface | Count |
 | --- | --- |
-| Commands | 51 |
+| Commands | 52 |
 | Command groups | 4 |
 | Collectors | 27 |
 | Per-project config fields | 18 |
@@ -20,6 +20,7 @@ Enumerated from the Typer app, the collector registry, and `normalize_profile`. 
 | — | `calendar-suggest` | Suggest project profiles from calendar title codes (read-only; no config written). | (no spec) |
 | — | `capture` | Capture this device's AI session evidence into the shadow log. | [device-session-capture-task](../task-prompts/device-session-capture-task.md) · built |
 | — | `cast` | Record a gittan status + doctor session as a structured semantic .cast file. | (no spec) |
+| — | `chat-start` | Hook for Claude Code: ask which project a new chat is for, when Gittan cannot tell. | (no spec) |
 | — | `customers-set` | Edit one customer file without prompts. Only the fields you pass change. | (no spec) |
 | — | `customers-show` | List customers: name, hourly rate, customer keys and the projects that bill to them. | (no spec) |
 | — | `doctor` | Check source access and local integration health, then print a diagnostic table. | (no spec) |

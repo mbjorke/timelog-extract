@@ -32,8 +32,10 @@ class TimelogTruthCheckScriptTests(unittest.TestCase):
             [
                 "bash",
                 str(SCRIPT),
+                # From today too: a fixed start is another year after New Year,
+                # and the script then refuses the window for that instead.
                 "--from",
-                "2026-01-01",
+                today,
                 "--to",
                 today,
             ],

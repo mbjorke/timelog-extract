@@ -15,9 +15,8 @@ Look for the tools whose names contain `gittan_` (search for them if your tools 
 
 If there are none, say that Gittan is not connected here, and give only the line that fits:
 
-- **The Claude desktop app, in an ordinary chat or in Cowork on this computer:** install Gittan from https://gittan.sh, run `gittan mcp-setup claude-desktop` in a terminal, then quit and reopen Claude.
-- **Claude Code:** install Gittan from https://gittan.sh, run `gittan mcp-setup claude-code` in a terminal and start a new session.
-- **Gittan is installed but does not know `mcp-setup`:** it is older than 0.8.0 and has to be updated first.
+- **Claude Code, or Cowork on this computer:** this plugin starts the Gittan program they installed, version 0.8.0 or newer. Get or update it from https://gittan.sh, then start a new session.
+- **An ordinary chat in the Claude desktop app:** it cannot start a plugin's program. Ask the same thing in Cowork or Claude Code.
 - **The web, a phone, or a session in the cloud:** it cannot work there, because the hours are read on the person's own computer.
 
 Then stop. Do not estimate hours from the conversation, the calendar or git, and do not run `gittan` in a terminal instead: other commands count differently and cannot save the person's answers.
